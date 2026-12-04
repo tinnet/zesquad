@@ -2547,7 +2547,7 @@ async fn the_roster_sorts_and_sums_up() {
     let (_, page) = app.get(&squad).await;
     assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"], "{page}");
     assert!(
-        page.contains("class=\"segment on\" aria-current=\"true\">level<"),
+        page.contains("class=\"segment on\" aria-current=\"true\">Level<"),
         "{page}"
     );
     assert!(!page.contains(">added<"), "{page}");
@@ -2559,7 +2559,7 @@ async fn the_roster_sorts_and_sums_up() {
     assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"]);
     let (_, page) = app.get(&format!("{squad}?sort=last-played")).await;
     assert!(
-        page.contains("aria-current=\"true\">last played<"),
+        page.contains("aria-current=\"true\">Last played<"),
         "{page}"
     );
     // An unknown sort, or the one there used to be, is the default rather than an error.

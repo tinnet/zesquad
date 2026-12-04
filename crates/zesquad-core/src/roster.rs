@@ -39,9 +39,9 @@ impl Sort {
     #[must_use]
     pub fn label(self) -> &'static str {
         match self {
-            Self::Name => "name",
-            Self::Level => "level",
-            Self::LastPlayed => "last played",
+            Self::Name => "Name",
+            Self::Level => "Level",
+            Self::LastPlayed => "Last played",
         }
     }
 
