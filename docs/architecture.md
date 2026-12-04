@@ -110,9 +110,11 @@ days (`viewed_at`, written at most hourly). A 404 on the guild shows "not on the
 404 status.
 
 The roster is parsed once per fetch, off the async threads, and kept in memory
-(`db::GuildCache`, the same kind of cache as the characters'). Searching, the class filter, sorting
-(rank, name, level) and paging are `zesquad_core::guild::page`, done per request on the parsed
-roster: every word typed has to appear in `name surname`. They're plain links and a GET form,
+(`db::GuildCache`, the same kind of cache as the characters'). Searching, the filters (class,
+level band: 60 or levelling, and rank number), sorting (rank, name, level) and paging are
+`zesquad_core::guild::page`, done per request on the parsed roster: every word typed has to
+appear in `name surname`. Ranks are numbers only, 0 the guild master: the roster doesn't name
+them (see `docs/battlenet-api.md`). They're plain links and a GET form,
 so they work without script; with htmx the search updates the table as you type and puts the
 search in the address bar.
 

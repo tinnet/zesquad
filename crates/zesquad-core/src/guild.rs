@@ -271,6 +271,73 @@ impl Sort {
     }
 }
 
+/// The highest level in WoW: Forever.
+pub const MAX_LEVEL: u64 = crate::discord::MAX_LEVEL;
+
+/// Which levels the guild roster shows.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Level {
+    #[default]
+    All,
+    /// At [`MAX_LEVEL`].
+    Max,
+    /// Below [`MAX_LEVEL`]. Members without a level are in neither band.
+    Levelling,
+}
+
+impl Level {
+    pub const ALL: [Self; 3] = [Self::All, Self::Max, Self::Levelling];
+
+    /// From a query; anything unknown is every level.
+    #[must_use]
+    pub fn parse(s: Option<&str>) -> Self {
+        let s = s.map(|s| s.trim().to_lowercase());
+        Self::ALL
+            .into_iter()
+            .find(|level| Some(level.as_str()) == s.as_deref())
+            .unwrap_or_default()
+    }
+
+    /// In the query string; empty for every level.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "",
+            Self::Max => "60",
+            Self::Levelling => "levelling",
+        }
+    }
+
+    /// What the level control says.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Max => "60",
+            Self::Levelling => "Levelling",
+        }
+    }
+
+    #[must_use]
+    pub fn matches(self, level: Option<u64>) -> bool {
+        match self {
+            Self::All => true,
+            Self::Max => level == Some(MAX_LEVEL),
+            Self::Levelling => level.is_some_and(|l| l < MAX_LEVEL),
+        }
+    }
+}
+
+/// Highest rank a link can ask for. The game has ten ranks, 0 to 9.
+const MAX_RANK: u64 = 9;
+
+/// A rank from a query: a number from 0 to 9, else `None` for every rank.
+#[must_use]
+pub fn parse_rank(s: Option<&str>) -> Option<u64> {
+    s.and_then(|s| s.trim().parse().ok())
+        .filter(|r| *r <= MAX_RANK)
+}
+
 /// Members per page.
 pub const PAGE_SIZE: usize = 50;
 
@@ -282,6 +349,9 @@ pub struct Query {
     pub search: String,
     /// A class key (`rogue`); `None` for every class.
     pub class: Option<String>,
+    pub level: Level,
+    /// A rank number; `None` for every rank.
+    pub rank: Option<u64>,
     pub sort: Sort,
     pub page: usize,
 }
@@ -300,14 +370,41 @@ impl Query {
             class: class
                 .map(|c| c.trim().to_lowercase())
                 .filter(|c| !c.is_empty()),
+            level: Level::All,
+            rank: None,
             sort: Sort::parse(sort),
             page: page.and_then(|p| p.parse().ok()).unwrap_or(1).max(1),
         }
     }
 
+    /// With the level band and rank from the query string too.
+    #[must_use]
+    pub fn filtered(self, level: Option<&str>, rank: Option<&str>) -> Self {
+        Self {
+            level: Level::parse(level),
+            rank: parse_rank(rank),
+            ..self
+        }
+    }
+
+    /// Whether it narrows the roster at all: a search, a class, a level band or a rank.
+    #[must_use]
+    pub fn narrows(&self) -> bool {
+        !self.search.is_empty()
+            || self.class.is_some()
+            || self.level != Level::All
+            || self.rank.is_some()
+    }
+
     fn matches(&self, m: &Member) -> bool {
+        self.matches_but_class(m) && self.class.as_deref().is_none_or(|c| m.class_key() == c)
+    }
+
+    /// Everything but the class, for counting each class's members.
+    fn matches_but_class(&self, m: &Member) -> bool {
         self.search.split_whitespace().all(|w| m.search.contains(w))
-            && self.class.as_deref().is_none_or(|c| m.class_key() == c)
+            && self.level.matches(m.level)
+            && self.rank.is_none_or(|r| m.rank == Some(r))
     }
 }
 
@@ -345,17 +442,32 @@ pub fn page<'a>(members: &'a [Member], query: &Query) -> Page<'a> {
     }
 }
 
-/// The classes in the roster with how many of each, in the order of [`class_name`]'s ids.
+/// The classes in the roster, in the order of [`class_name`]'s ids, with how many of each
+/// match `query` apart from its class (the search, level band and rank), so a class's count
+/// says what choosing it would show. A class nobody in the roster has is left out; one that
+/// only the search rules out is kept with 0.
 #[must_use]
-pub fn classes(members: &[Member]) -> Vec<(&'static str, usize)> {
+pub fn classes(members: &[Member], query: &Query) -> Vec<(&'static str, usize)> {
     (1..=11)
         .filter_map(class_name)
+        .filter(|class| members.iter().any(|m| m.class == Some(class)))
         .map(|class| {
-            let n = members.iter().filter(|m| m.class == Some(class)).count();
+            let n = members
+                .iter()
+                .filter(|m| m.class == Some(class) && query.matches_but_class(m))
+                .count();
             (class, n)
         })
-        .filter(|(_, n)| *n > 0)
         .collect()
+}
+
+/// The rank numbers in the roster, lowest (the guild master) first.
+#[must_use]
+pub fn ranks(members: &[Member]) -> Vec<u64> {
+    let mut ranks: Vec<u64> = members.iter().filter_map(|m| m.rank).collect();
+    ranks.sort_unstable();
+    ranks.dedup();
+    ranks
 }
 
 #[cfg(test)]
@@ -485,10 +597,71 @@ mod tests {
             names(&Query::new(None, Some("Rogue"), None, None)),
             ["Aerith", "Corwin"]
         );
+        let all = Query::new(None, None, None, None);
         assert_eq!(
-            classes(&members),
+            classes(&members, &all),
             [("Warrior", 1), ("Rogue", 2), ("Mage", 1)]
         );
+        // The counts follow the search, level and rank but not the class; a class the
+        // search rules out stays, with 0.
+        let rogue_search = Query::new(Some("cor"), Some("rogue"), None, None);
+        assert_eq!(
+            classes(&members, &rogue_search),
+            [("Warrior", 0), ("Rogue", 1), ("Mage", 0)]
+        );
+        assert_eq!(
+            classes(&members, &all.clone().filtered(Some("60"), None)),
+            [("Warrior", 1), ("Rogue", 1), ("Mage", 0)]
+        );
+        assert_eq!(ranks(&members), [0, 2, 5]);
+    }
+
+    #[test]
+    fn filters_by_level_band_and_rank() {
+        let members = vec![
+            member("Brannoc", 2, 60, 1),
+            member("Aerith", 0, 40, 4),
+            member("Corwin", 2, 60, 4),
+            member("Dagny", 5, 12, 8),
+        ];
+        let names = |level: Option<&str>, rank: Option<&str>| {
+            let q = Query::new(None, None, None, None).filtered(level, rank);
+            page(&members, &q)
+                .members
+                .iter()
+                .map(|m| m.name.as_str())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(Some("60"), None), ["Brannoc", "Corwin"]);
+        assert_eq!(names(Some(" Levelling "), None), ["Aerith", "Dagny"]);
+        assert_eq!(names(None, Some("2")), ["Brannoc", "Corwin"]);
+        assert_eq!(names(None, Some("0")), ["Aerith"]);
+        assert_eq!(names(Some("levelling"), Some("2")).len(), 0);
+        // Anything odd is every level and every rank.
+        assert_eq!(names(Some("59"), Some("ten")).len(), 4);
+        assert_eq!(names(Some(""), Some("10")).len(), 4);
+        assert_eq!(names(None, Some("-1")).len(), 4);
+    }
+
+    #[test]
+    fn level_bands_round_trip() {
+        for level in Level::ALL {
+            assert_eq!(Level::parse(Some(level.as_str())), level);
+        }
+        assert_eq!(Level::parse(None), Level::All);
+        assert!(!Level::Max.matches(None) && !Level::Levelling.matches(None));
+        assert!(Level::All.matches(None));
+        assert!(Level::Levelling.matches(Some(59)) && !Level::Levelling.matches(Some(60)));
+    }
+
+    #[test]
+    fn narrowing() {
+        let q = Query::new(None, None, Some("name"), Some("3"));
+        assert!(!q.narrows());
+        assert!(q.clone().filtered(Some("levelling"), None).narrows());
+        assert!(q.clone().filtered(None, Some("0")).narrows());
+        assert!(Query::new(Some("x"), None, None, None).narrows());
+        assert!(Query::new(None, Some("mage"), None, None).narrows());
     }
 
     #[test]
@@ -538,8 +711,10 @@ mod tests {
             members in prop::collection::vec(arb_member(), 0..180),
             search in "[a-z ]{0,4}",
             sort in prop::sample::select(Sort::ALL.to_vec()),
+            level in prop::sample::select(Level::ALL.to_vec()),
+            rank in prop::option::of(0u64..8),
         ) {
-            let q = |page| Query { search: search.clone(), class: None, sort, page };
+            let q = |page| Query { search: search.clone(), sort, page, level, rank, ..Query::default() };
             let first = page(&members, &q(1));
             let mut seen = 0;
             for n in 1..=first.pages {
@@ -547,10 +722,17 @@ mod tests {
                 prop_assert_eq!(p.page, n);
                 prop_assert!(p.members.len() <= PAGE_SIZE);
                 prop_assert!(p.members.iter().all(|m| query_matches(&search, m)));
+                prop_assert!(p.members.iter().all(|m| level.matches(m.level)));
+                prop_assert!(p.members.iter().all(|m| rank.is_none_or(|r| m.rank == Some(r))));
                 seen += p.members.len();
             }
             prop_assert_eq!(seen, first.matched);
             prop_assert!(first.matched <= members.len());
+            // The class counts add up to everyone the query matches but for its class.
+            let counted: usize = classes(&members, &q(1)).iter().map(|(_, n)| n).sum();
+            let known = page(&members, &q(1)).matched
+                - members.iter().filter(|m| m.class.is_none() && q(1).matches(m)).count();
+            prop_assert_eq!(counted, known);
         }
 
         #[test]

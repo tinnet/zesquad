@@ -7708,6 +7708,104 @@ async fn a_guild_roster_can_be_searched_filtered_and_sorted() {
 }
 
 #[tokio::test]
+async fn a_guild_roster_can_be_filtered_by_level_and_rank() {
+    let app = app(true).await;
+    let path = format!("/g/eu/{GUILD}");
+    let page = app.wait_for(&path, "Brannoc").await;
+    // The ranks in the roster, all of them first, and what the numbers mean.
+    assert!(
+        page.contains("<nav class=\"segmented\" aria-label=\"Level\">"),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!(
+            "<a href=\"{path}?level=levelling\" class=\"segment\">Levelling</a>"
+        )),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!(
+            "<a href=\"{path}?rank=0\" class=\"segment\" title=\"Guild Master\">0</a>"
+        )),
+        "{page}"
+    );
+    assert!(
+        page.contains(&format!(
+            "<a href=\"{path}?rank=6\" class=\"segment\">6</a>"
+        )),
+        "{page}"
+    );
+    assert!(
+        !page.contains("rank=2\""),
+        "no rank 2 in the roster: {page}"
+    );
+    assert!(page.contains("0 is the guild master"), "{page}");
+
+    // The fixture has one member at 60 and sixty below it.
+    let (_, top) = app.get(&format!("{path}?level=60")).await;
+    assert_eq!(roster_rows(&top), 1, "{top}");
+    assert!(top.contains("<td class=\"num\">60</td>"), "{top}");
+    assert!(
+        top.contains(&format!(
+            "<a href=\"{path}?level=60\" class=\"segment on\" aria-current=\"true\">60</a>"
+        )),
+        "{top}"
+    );
+    let (_, levelling) = app.get(&format!("{path}?level=levelling")).await;
+    assert_eq!(roster_rows(&levelling), 50, "{levelling}");
+    assert!(
+        !levelling.contains("<td class=\"num\">60</td>"),
+        "{levelling}"
+    );
+
+    let (_, gm) = app.get(&format!("{path}?rank=0")).await;
+    assert_eq!(roster_rows(&gm), 1, "{gm}");
+    assert!(gm.contains("Guild Master</td>"), "{gm}");
+
+    // Every link keeps the others, and the search form carries them.
+    let (_, both) = app
+        .get(&format!(
+            "{path}?q=a&class=rogue&level=levelling&rank=5&sort=name"
+        ))
+        .await;
+    for kept in [
+        "name=\"class\" value=\"rogue\"",
+        "name=\"level\" value=\"levelling\"",
+        "name=\"rank\" value=\"5\"",
+        "name=\"sort\" value=\"name\"",
+    ] {
+        assert!(
+            both.contains(&format!(
+                "<input type=\"hidden\" form=\"guild-search\" {kept}>"
+            )),
+            "{kept}: {both}"
+        );
+    }
+    assert!(
+        both.contains(&format!(
+            "href=\"{path}?q=a&#38;class=rogue&#38;level=levelling&#38;rank=5&#38;sort=level\""
+        )),
+        "sorting keeps the filters: {both}"
+    );
+    assert!(
+        both.contains(&format!(
+            "href=\"{path}?q=a&#38;class=rogue&#38;rank=5&#38;sort=name\" class=\"segment\">All</a>"
+        )),
+        "every level keeps the rest: {both}"
+    );
+    assert!(
+        both.contains(&format!(
+            "href=\"{path}?q=a&#38;level=levelling&#38;rank=5&#38;sort=name\""
+        )),
+        "every class keeps the rest: {both}"
+    );
+    // Odd values are ignored.
+    let (status, odd) = app.get(&format!("{path}?level=70&rank=99")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(roster_rows(&odd), 50);
+}
+
+#[tokio::test]
 async fn unknown_guilds_are_404() {
     let app = app(true).await;
     let path = "/g/eu/no-such-guild";

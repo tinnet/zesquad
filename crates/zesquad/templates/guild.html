@@ -28,11 +28,9 @@
 {%- endmatch %}
 
 {%- if total > 0 %}
-<form method="get" action="{{ base }}" class="add row guild-search" role="search"
+<form method="get" action="{{ base }}" class="add row guild-search" id="guild-search" role="search"
   hx-get="{{ base }}" hx-select="#guild-roster" hx-target="#guild-roster" hx-swap="outerHTML" hx-push-url="true"
   hx-trigger="input changed delay:300ms from:find input[name=q], submit">
-  {%- if !class_value().is_empty() %}<input type="hidden" name="class" value="{{ class_value() }}">{% endif %}
-  {%- if query.sort != GuildSort::default() %}<input type="hidden" name="sort" value="{{ sort_value() }}">{% endif %}
   <label class="grow">
     <span class="visually-hidden">Search members</span>
     <input type="search" name="q" value="{{ query.search }}" placeholder="Search members by name" autocomplete="off">
@@ -41,12 +39,36 @@
 </form>
 
 <section id="guild-roster">
+  {#- The filters a search keeps, in the search form though they're here. #}
+  {%- for (name, value) in kept() %}
+  <input type="hidden" form="guild-search" name="{{ name }}" value="{{ value }}">
+  {%- endfor %}
   <nav class="filters" aria-label="Filter by class">
     <a href="{{ class_link(None) }}" class="chip{% if is_class(None) %} on{% endif %}">all</a>
     {%- for c in classes %}
     <a href="{{ class_link(Some(c.key.as_str())) }}" class="chip{{ c.paint.class() }}{% if is_class(Some(c.key.as_str())) %} on{% endif %}" style="{{ c.paint.style() }}">{{ c.label }} {{ c.count }}</a>
     {%- endfor %}
   </nav>
+
+  <div class="overview-filters guild-filters">
+    <nav class="segmented" aria-label="Level">
+      <span class="segmented-label" aria-hidden="true">Level</span>
+      {%- for l in GuildLevel::ALL %}
+      <a href="{{ level_link(*l) }}" class="segment{% if is_level(*l) %} on{% endif %}"{% if is_level(*l) %} aria-current="true"{% endif %}>{{ l.label() }}</a>
+      {%- endfor %}
+    </nav>
+    {%- if ranks.len() > 1 %}
+    <nav class="segmented" aria-label="Rank" aria-describedby="rank-hint">
+      <span class="segmented-label" aria-hidden="true">Rank</span>
+      <a href="{{ rank_link(None) }}" class="segment{% if is_rank(None) %} on{% endif %}"{% if is_rank(None) %} aria-current="true"{% endif %}>All</a>
+      {%- for r in ranks %}
+      {%- let n = Some(r.clone()) %}
+      <a href="{{ rank_link(*n) }}" class="segment{% if is_rank(*n) %} on{% endif %}"{% if is_rank(*n) %} aria-current="true"{% endif %}{% if n == Some(0) %} title="Guild Master"{% endif %}>{{ r }}</a>
+      {%- endfor %}
+    </nav>
+    <p class="hint" id="rank-hint">Battle.net gives ranks as numbers, not the names the guild uses; 0 is the guild master.</p>
+    {%- endif %}
+  </div>
 
   <div class="overview row">
     <p class="summary grow">{{ summary() }}</p>

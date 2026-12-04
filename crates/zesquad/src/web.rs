@@ -23,7 +23,7 @@ use zesquad_core::auctions::{self, Money};
 use zesquad_core::candles;
 use zesquad_core::card;
 use zesquad_core::discord::Webhook;
-use zesquad_core::guild::{self, Slug, Sort as GuildSort};
+use zesquad_core::guild::{self, Level as GuildLevel, Slug, Sort as GuildSort};
 use zesquad_core::items;
 use zesquad_core::market;
 use zesquad_core::paging;
@@ -5676,6 +5676,8 @@ fn digest(svg: &str) -> String {
 struct GuildQuery {
     q: Option<String>,
     class: Option<String>,
+    level: Option<String>,
+    rank: Option<String>,
     sort: Option<String>,
     page: Option<String>,
 }
@@ -5714,6 +5716,8 @@ struct GuildPage {
     /// Every member, before the search.
     total: usize,
     classes: Vec<ClassChip>,
+    /// The rank numbers in the roster, for the rank filter.
+    ranks: Vec<u64>,
     query: guild::Query,
     members: Vec<GuildMemberView>,
     matched: usize,
@@ -5774,15 +5778,21 @@ impl GuildPage {
         }
     }
 
-    /// This page with the search kept and `class`, `sort` and `page` set; defaults left out.
-    fn link(&self, class: Option<&str>, sort: guild::Sort, page: usize) -> String {
+    /// This page with the query changed by `change` and back on its first page; defaults are
+    /// left out.
+    fn link(&self, change: impl FnOnce(&mut guild::Query)) -> String {
+        let mut q = self.query.clone();
+        q.page = 1;
+        change(&mut q);
         let parts: Vec<String> = [
-            Some(&self.query.search)
-                .filter(|q| !q.is_empty())
-                .map(|q| format!("q={}", urlencode(q))),
-            class.map(|c| format!("class={}", urlencode(c))),
-            (sort != guild::Sort::default()).then(|| format!("sort={}", sort.as_str())),
-            (page > 1).then(|| format!("page={page}")),
+            Some(&q.search)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!("q={}", urlencode(s))),
+            q.class.map(|c| format!("class={}", urlencode(&c))),
+            (q.level != guild::Level::All).then(|| format!("level={}", q.level.as_str())),
+            q.rank.map(|r| format!("rank={r}")),
+            (q.sort != guild::Sort::default()).then(|| format!("sort={}", q.sort.as_str())),
+            (q.page > 1).then(|| format!("page={}", q.page)),
         ]
         .into_iter()
         .flatten()
@@ -5796,17 +5806,27 @@ impl GuildPage {
 
     #[must_use]
     pub fn class_link(&self, key: Option<&str>) -> String {
-        self.link(key, self.query.sort, 1)
+        self.link(|q| q.class = key.map(str::to_owned))
     }
 
     #[must_use]
     pub fn sort_link(&self, sort: guild::Sort) -> String {
-        self.link(self.query.class.as_deref(), sort, 1)
+        self.link(|q| q.sort = sort)
+    }
+
+    #[must_use]
+    pub fn level_link(&self, level: guild::Level) -> String {
+        self.link(|q| q.level = level)
+    }
+
+    #[must_use]
+    pub fn rank_link(&self, rank: Option<u64>) -> String {
+        self.link(|q| q.rank = rank)
     }
 
     #[must_use]
     pub fn page_link(&self, page: usize) -> String {
-        self.link(self.query.class.as_deref(), self.query.sort, page)
+        self.link(|q| q.page = page)
     }
 
     #[must_use]
@@ -5820,13 +5840,30 @@ impl GuildPage {
     }
 
     #[must_use]
-    pub fn class_value(&self) -> &str {
-        self.query.class.as_deref().unwrap_or_default()
+    pub fn is_level(&self, level: guild::Level) -> bool {
+        self.query.level == level
     }
 
     #[must_use]
-    pub fn sort_value(&self) -> &'static str {
-        self.query.sort.as_str()
+    pub fn is_rank(&self, rank: Option<u64>) -> bool {
+        self.query.rank == rank
+    }
+
+    /// The query's filters other than the search, as hidden fields of the search form, so a
+    /// search keeps them. They sit with the roster (tied to the form by `form=`), so they're
+    /// swapped in with it when a filter changes.
+    #[must_use]
+    pub fn kept(&self) -> Vec<(&'static str, String)> {
+        let q = &self.query;
+        [
+            q.class.clone().map(|c| ("class", c)),
+            (q.level != guild::Level::All).then(|| ("level", q.level.as_str().to_owned())),
+            q.rank.map(|r| ("rank", r.to_string())),
+            (q.sort != guild::Sort::default()).then(|| ("sort", q.sort.as_str().to_owned())),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 }
 
@@ -5874,7 +5911,8 @@ async fn guild_page(
         q.class.as_deref(),
         q.sort.as_deref(),
         q.page.as_deref(),
-    );
+    )
+    .filtered(q.level.as_deref(), q.rank.as_deref());
     let data = &stored.data;
     let shown = guild::page(&data.members, &query);
     let members = shown
@@ -5890,7 +5928,7 @@ async fn guild_page(
             class_key: m.class_key(),
         })
         .collect();
-    let classes = guild::classes(&data.members)
+    let classes = guild::classes(&data.members, &query)
         .into_iter()
         .map(|(label, count)| {
             let key = label.to_lowercase();
@@ -5916,6 +5954,7 @@ async fn guild_page(
         answered: data.answered,
         total: data.members.len(),
         classes,
+        ranks: guild::ranks(&data.members),
         matched: shown.matched,
         page: shown.page,
         pages: shown.pages,
