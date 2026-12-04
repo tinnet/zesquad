@@ -334,7 +334,7 @@
       <g class="cell {{ c.class }}">
         <title>{{ tip }}</title>
         <rect class="base" x="{{ c.x }}" y="{{ c.y }}" width="{{ hw.c.cell_w }}" height="{{ hw.c.cell_h }}"/>
-        <rect class="tint" x="{{ c.x }}" y="{{ c.y }}" width="{{ hw.c.cell_w }}" height="{{ hw.c.cell_h }}" fill-opacity="{{ c.strength }}"/>
+        <rect class="tint" x="{{ c.x }}" y="{{ c.y }}" width="{{ hw.c.cell_w }}" height="{{ hw.c.cell_h }}" fill-opacity="{{ c.strength }}" style="--s: {{ c.strength }}"/>
       </g>
       {%- endfor %}
     </g>
@@ -351,7 +351,7 @@
     </g>
     <g transform="translate({{ hn.size }} 0)">
       {%- for c in hn.c.cells %}
-      <g class="c {{ c.class }}"><rect class="base" x="{{ c.x }}" y="{{ c.y }}" width="{{ hn.c.cell_w }}" height="{{ hn.c.cell_h }}"/><rect class="tint" x="{{ c.x }}" y="{{ c.y }}" width="{{ hn.c.cell_w }}" height="{{ hn.c.cell_h }}" fill-opacity="{{ c.strength }}"/></g>
+      <g class="c {{ c.class }}"><rect class="base" x="{{ c.x }}" y="{{ c.y }}" width="{{ hn.c.cell_w }}" height="{{ hn.c.cell_h }}"/><rect class="tint" x="{{ c.x }}" y="{{ c.y }}" width="{{ hn.c.cell_w }}" height="{{ hn.c.cell_h }}" fill-opacity="{{ c.strength }}" style="--s: {{ c.strength }}"/></g>
       {%- endfor %}
     </g>
   </svg>

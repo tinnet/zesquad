@@ -4669,6 +4669,9 @@ async fn an_items_page_draws_its_charts_again_for_a_phone() {
             "{chart} {label}"
         );
     }
+    // Each heatmap cell's strength as a property too, which the dark theme lifts along a curve.
+    assert!(svg("heatmap").contains(r#"fill-opacity="1" style="--s: 1""#));
+    assert!(svg("heatmap narrow").contains(r#"fill-opacity="1" style="--s: 1""#));
     // Fewer times along a phone's candles, so they don't run into each other.
     let times = |svg: &str| svg.matches("text-anchor=").count();
     assert!(times(&svg("candle-chart narrow")) < times(&svg("candle-chart")));
