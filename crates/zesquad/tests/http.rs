@@ -7614,7 +7614,19 @@ async fn a_guild_page_looks_the_guild_up_and_lists_its_members() {
         page.contains("<h1 class=\"squad-name\">Order of the Lantern</h1>"),
         "{page}"
     );
-    assert!(page.contains("61 members · Alliance"), "{page}");
+    // The count once: in the summary over the roster, not under the heading too (the
+    // preview's description still has it).
+    assert!(
+        page.contains("<meta name=\"description\" content=\"61 members · Alliance"),
+        "{page}"
+    );
+    assert!(page.contains("<p class=\"hint\">Alliance · "), "{page}");
+    assert!(
+        page.contains(&format!(
+            "<p class=\"summary grow\">61 members · <a href=\"{path}?level=60\">1 at level 60</a> · <a href=\"{path}?level=levelling\">60 levelling</a></p>"
+        )),
+        "{page}"
+    );
     assert!(
         page.contains("<title>Order of the Lantern · zesquad</title>"),
         "{page}"
@@ -7758,6 +7770,11 @@ async fn a_guild_roster_can_be_filtered_by_level_and_rank() {
         "{levelling}"
     );
 
+    // The summary counts what's shown, and the band already chosen isn't a link.
+    assert!(
+        top.contains("<p class=\"summary grow\">1 of 61 members · 1 at level 60</p>"),
+        "{top}"
+    );
     let (_, gm) = app.get(&format!("{path}?rank=0")).await;
     assert_eq!(roster_rows(&gm), 1, "{gm}");
     assert!(gm.contains("Guild Master</td>"), "{gm}");

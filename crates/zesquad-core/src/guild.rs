@@ -418,6 +418,9 @@ pub struct Page<'a> {
     pub page: usize,
     /// At least 1, even with nothing matched.
     pub pages: usize,
+    /// Of those that match, how many are at [`MAX_LEVEL`] and how many below it.
+    pub at_max: usize,
+    pub levelling: usize,
 }
 
 /// The members matching `query`, sorted, and the page of them it asks for. A page past the end
@@ -434,11 +437,14 @@ pub fn page<'a>(members: &'a [Member], query: &Query) -> Page<'a> {
         .take(PAGE_SIZE)
         .copied()
         .collect();
+    let band = |level: Level| matched.iter().filter(|m| level.matches(m.level)).count();
     Page {
         members,
         matched: matched.len(),
         page,
         pages,
+        at_max: band(Level::Max),
+        levelling: band(Level::Levelling),
     }
 }
 
@@ -633,6 +639,11 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(names(Some("60"), None), ["Brannoc", "Corwin"]);
+        // The page counts its matches at 60 and below.
+        let p = page(&members, &Query::new(None, None, None, None));
+        assert_eq!((p.at_max, p.levelling), (2, 2));
+        let p = page(&members, &Query::new(Some("a"), None, None, None));
+        assert_eq!((p.matched, p.at_max, p.levelling), (3, 1, 2));
         assert_eq!(names(Some(" Levelling "), None), ["Aerith", "Dagny"]);
         assert_eq!(names(None, Some("2")), ["Brannoc", "Corwin"]);
         assert_eq!(names(None, Some("0")), ["Aerith"]);
@@ -727,6 +738,7 @@ mod tests {
                 seen += p.members.len();
             }
             prop_assert_eq!(seen, first.matched);
+            prop_assert_eq!(first.at_max + first.levelling, first.matched);
             prop_assert!(first.matched <= members.len());
             // The class counts add up to everyone the query matches but for its class.
             let counted: usize = classes(&members, &q(1)).iter().map(|(_, n)| n).sum();

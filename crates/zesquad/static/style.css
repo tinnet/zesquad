@@ -422,6 +422,12 @@ details h3 { font-size: .95rem; margin: .75rem 0 .25rem; }
 .guild-filters .hint { margin: 0; font-size: .8rem; flex: 1 1 14rem; }
 .guild-roster tbody th { box-shadow: inset 4px 0 var(--class, var(--line)); padding-left: 1rem; }
 .guild-roster .surname { color: var(--muted); }
+/* The summary's counts that filter to them. */
+#guild-roster .summary a {
+  color: inherit; text-underline-offset: .15em;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+#guild-roster .summary a:hover { color: var(--text); text-decoration-color: currentColor; }
 .pager { gap: 1rem; margin: -.5rem 0 1.5rem; }
 .pager .hint { text-align: center; }
 a.guild { color: inherit; }

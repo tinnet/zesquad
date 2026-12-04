@@ -5721,6 +5721,9 @@ struct GuildPage {
     query: guild::Query,
     members: Vec<GuildMemberView>,
     matched: usize,
+    /// Of those matched, how many are at level 60 and how many below.
+    at_max: usize,
+    levelling: usize,
     page: usize,
     pages: usize,
 }
@@ -5740,13 +5743,32 @@ impl GuildPage {
             .unwrap_or_else(|| self.slug.to_string())
     }
 
-    /// "61 members · Alliance · founded 12 days ago · Europe", for the heading and previews.
+    /// "61 members · Alliance · founded 12 days ago · Europe", for previews.
     #[must_use]
     pub fn about(&self) -> String {
+        self.describe(true)
+    }
+
+    /// Under the heading: [`Self::about`] without the member count when the roster's summary
+    /// says it.
+    #[must_use]
+    pub fn facts(&self) -> String {
+        self.describe(self.total == 0)
+    }
+
+    /// The count is the roster's when there is one, so it agrees with the summary; the guild
+    /// document's `member_count` until then.
+    fn describe(&self, count: bool) -> String {
         let g = &self.guild;
-        let members = g.member_count.or(u64::try_from(self.total).ok());
+        let members = if self.total > 0 {
+            u64::try_from(self.total).ok()
+        } else {
+            g.member_count
+        };
         [
-            members.map(|n| format!("{n} member{}", if n == 1 { "" } else { "s" })),
+            members
+                .filter(|_| count)
+                .map(|n| format!("{n} member{}", if n == 1 { "" } else { "s" })),
             g.faction.as_deref().map(title_case),
             g.achievement_points
                 .filter(|p| *p > 0)
@@ -5767,15 +5789,40 @@ impl GuildPage {
         self.status == Status::Pending && !self.answered
     }
 
-    /// "12 of 61 members" with a search or class, else "61 members".
+    /// "12 of 61 members · 4 at level 60 · 8 levelling" with a filter, else "61 members · …",
+    /// each part with a link to show just those when it isn't already.
     #[must_use]
-    pub fn summary(&self) -> String {
+    pub fn summary(&self) -> Vec<(String, Option<String>)> {
         let plural = if self.total == 1 { "" } else { "s" };
-        if self.matched == self.total {
+        let count = if self.matched == self.total && !self.query.narrows() {
             format!("{} member{plural}", self.total)
         } else {
             format!("{} of {} member{plural}", self.matched, self.total)
-        }
+        };
+        let band = |n: usize, text: String, level: guild::Level| {
+            (n > 0).then(|| {
+                (
+                    text,
+                    (!self.is_level(level)).then(|| self.level_link(level)),
+                )
+            })
+        };
+        [
+            Some((count, None)),
+            band(
+                self.at_max,
+                format!("{} at level {}", self.at_max, guild::MAX_LEVEL),
+                guild::Level::Max,
+            ),
+            band(
+                self.levelling,
+                format!("{} levelling", self.levelling),
+                guild::Level::Levelling,
+            ),
+        ]
+        .into_iter()
+        .flatten()
+        .collect()
     }
 
     /// This page with the query changed by `change` and back on its first page; defaults are
@@ -5956,6 +6003,8 @@ async fn guild_page(
         classes,
         ranks: guild::ranks(&data.members),
         matched: shown.matched,
+        at_max: shown.at_max,
+        levelling: shown.levelling,
         page: shown.page,
         pages: shown.pages,
         members,

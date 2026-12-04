@@ -13,7 +13,7 @@
 <section class="squad-head">
   <h1 class="squad-name">{{ title() }}</h1>
   {%- if answered %}
-  <p class="hint">{{ about() }}{% if let Some(c) = checked %} · checked {{ c }}{% endif %}</p>
+  <p class="hint">{{ facts() }}{% if let Some(c) = checked %} · checked {{ c }}{% endif %}</p>
   {%- endif %}
 </section>
 
@@ -71,7 +71,10 @@
   </div>
 
   <div class="overview row">
-    <p class="summary grow">{{ summary() }}</p>
+    <p class="summary grow">
+      {%- for (text, link) in summary() %}{% if !loop.first %} · {% endif %}
+      {%- if let Some(link) = link %}<a href="{{ link }}">{{ text }}</a>{% else %}{{ text }}{% endif %}
+      {%- endfor %}</p>
     <nav class="sorts segmented" aria-label="Sort by">
       <span class="segmented-label" aria-hidden="true">Sort</span>
       {%- for s in GuildSort::ALL %}
