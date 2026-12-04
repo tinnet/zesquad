@@ -2,6 +2,38 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.04.2
+
+### Features
+
+- **web**: Show what to list an item at first, on wider auction pages ([088f0ea](https://github.com/tinnet/zesquad/commit/088f0eaf0e191f78f366301e7b1ca60956c1f954))
+- **web**: Say why a listing price is left out ([0f2eba7](https://github.com/tinnet/zesquad/commit/0f2eba78d5c87a42092fcbf4fce43c3787e2025a))
+- **web**: Explain gear's listing panel instead of leaving it out ([49f1c93](https://github.com/tinnet/zesquad/commit/49f1c93146692550679db6b97d1bf5d0919f8279))
+- **web**: Offer a shorter search when nothing is found ([d610772](https://github.com/tinnet/zesquad/commit/d610772e4a7910374f2a93ff8867eecd291e94e3))
+- **web**: Say how to read each auction chart and fold how it's worked out ([9de6213](https://github.com/tinnet/zesquad/commit/9de62132f5ae27a6d2e19830e8b76e342144bb6d))
+- **web**: Show each auction chart's figures as a table ([d02b6fb](https://github.com/tinnet/zesquad/commit/d02b6fb5c5d772b9d0f675588325e20f51c83768))
+- **web**: Say how fresh the market overview is and show more of a list ([5146384](https://github.com/tinnet/zesquad/commit/5146384f799dbf42c1d5d687140b0e39992a4a56))
+- **web**: Lead an auction search with the houses you were looking at ([3a3fd73](https://github.com/tinnet/zesquad/commit/3a3fd734812072176bad87f437a4132cd73cb371))
+
+### Fixes
+
+- **web**: Stop outliers leading the auction overview lists ([7670bcd](https://github.com/tinnet/zesquad/commit/7670bcd387dc55dd52439e1fb17d237ea9ffcf60))
+- **web**: Don't draw an item's thin market with confidence ([80aca82](https://github.com/tinnet/zesquad/commit/80aca8229875784de304663fdc04adc91c43e688))
+- **web**: Say the rising and falling hint once, above both lists ([a91b942](https://github.com/tinnet/zesquad/commit/a91b942e2380e2da355ceaddfd4adf3552bbfc41))
+- **web**: Keep the heading and crumbs right when searching from an item ([6d2a368](https://github.com/tinnet/zesquad/commit/6d2a368000677531874304e67a6f305af84992c0))
+- **web**: Stop the auction pages scrolling sideways on a phone ([d8400de](https://github.com/tinnet/zesquad/commit/d8400de6d13832fe9e5a4058caf45406e983026e))
+- **web**: Keep a move's change in view on a phone ([2ce196b](https://github.com/tinnet/zesquad/commit/2ce196b7e659b43547654fc4a64b2c1792cc5559))
+- **web**: Break an item's figures where they read ([b21e82a](https://github.com/tinnet/zesquad/commit/b21e82a16b54d1512d9e17c37f0c1bf5724085ca))
+- **web**: Read a price change as a percentage ([cef95b3](https://github.com/tinnet/zesquad/commit/cef95b3b059d05502bf9fe6ab34b9a1c814d74a2))
+- **web**: Say which faction is cheaper in faction gaps ([9effe9a](https://github.com/tinnet/zesquad/commit/9effe9ab5bc657cfe2fc2523fb8cd59c515927b6))
+- **web**: Call the median the typical price, and say why a change is missing ([1586495](https://github.com/tinnet/zesquad/commit/1586495bd61adf54b595e56c7a111ea7a3f46f5e))
+- **web**: Tell gold, silver and copper apart without their colour ([524ab12](https://github.com/tinnet/zesquad/commit/524ab12c14f2022a449d68effc8b28ad84e3e3ff))
+- **web**: Dim what an auction filter or search will replace while it loads ([85abd46](https://github.com/tinnet/zesquad/commit/85abd463c62d1b197b552e5f6eb6131f8f7e1549))
+- **web**: Keep the auction charts' labels readable on a phone ([2054592](https://github.com/tinnet/zesquad/commit/20545929935f8eda0d1e95c1683c98d78793c735))
+- **web**: Show a time-of-day heatmap's weak cells in the dark theme ([c01f556](https://github.com/tinnet/zesquad/commit/c01f556bf1f72511b8d1017c5a33ece9626566ee))
+- **web**: Fit an item's houses and listings on a phone without scrolling ([ddad242](https://github.com/tinnet/zesquad/commit/ddad24287a093c5ebc988615381f77cec3e30df7))
+- **web**: Put a search's regions a heading level under it from an item ([a17a772](https://github.com/tinnet/zesquad/commit/a17a772c01418e0ffe3cff7a69dee3399be3e492))
+
 ## 2026.12.04.1
 
 ### Features
