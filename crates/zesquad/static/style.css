@@ -15,12 +15,15 @@
   --dear: light-dark(#c0561a, #f08a4b);
   --alliance: light-dark(#1f4f9a, #6c9cf0);
   --horde: light-dark(#9a1f1f, #f07a6c);
-  /* Class colours: the game's own in dark, darkened in light where they'd vanish. */
-  --warrior: light-dark(#a6794a, #c69b6d); --paladin: light-dark(#d0679a, #f48cba); --hunter: light-dark(#5f8f2e, #aad372); --rogue: light-dark(#b39b00, #fff468); --priest: light-dark(#8a8a8a, #ffffff);
+  /* Class colours: the game's own in dark, darkened in light where they'd vanish. Priest's
+     white would vanish on light, and a plain grey reads as "no class": it's a cool silver. */
+  --warrior: light-dark(#a6794a, #c69b6d); --paladin: light-dark(#d0679a, #f48cba); --hunter: light-dark(#5f8f2e, #aad372); --rogue: light-dark(#b39b00, #fff468); --priest: light-dark(#8d9db4, #ffffff);
   --shaman: light-dark(#0070dd, #3a9bff); --mage: light-dark(#1a9cc2, #3fc7eb); --warlock: light-dark(#6566c9, #8788ee); --druid: light-dark(#d96500, #ff7c0a);
   /* The same, darker still in light where a class name is written in it: 4.5:1 on the card. */
   --warrior-text: light-dark(#946c42, var(--warrior)); --paladin-text: light-dark(#c54483, var(--paladin)); --hunter-text: light-dark(#558029, var(--hunter)); --rogue-text: light-dark(#857300, var(--rogue));
-  --priest-text: light-dark(#747474, var(--priest)); --shaman-text: var(--shaman); --mage-text: light-dark(#157f9e, var(--mage));
+  /* Priest's word: the silver darkened in light; in dark a white with a cool cast, so it
+     isn't the cream of the names beside it. */
+  --priest-text: light-dark(#4f6280, #d3e0f2); --shaman-text: var(--shaman); --mage-text: light-dark(#157f9e, var(--mage));
   --warlock-text: var(--warlock); --druid-text: light-dark(#bd5800, var(--druid));
   /* Item quality */
   /* Poor, uncommon and legendary a shade darker than the game's, for 4.5:1 on the card. */
