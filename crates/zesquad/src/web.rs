@@ -4199,7 +4199,16 @@ fn hours_chart(p: &time_of_day::Profile, zone: &Zone, now: i64) -> Option<HoursC
 struct Overview {
     /// Region, faction and ruleset, each a row of choices.
     filters: Vec<Filter>,
+    /// Rising and falling, side by side under the hint they share.
+    moves: Moves,
+    /// The other lists, each with its own hint.
     lists: Vec<OverviewList>,
+}
+
+/// The overview's rising and falling lists, read the same way: one hint for both.
+struct Moves {
+    hint: String,
+    lists: [OverviewList; 2],
 }
 
 /// One of the overview's filters: a name and its choices, one of them picked.
@@ -4304,6 +4313,7 @@ fn overview_filters(region: Region, scope: auctions::Scope) -> Vec<Filter> {
 
 struct OverviewList {
     title: &'static str,
+    /// Under the title; empty when a shared one says it (see [`Moves`]).
     hint: String,
     /// Said when the list is empty.
     empty: &'static str,
@@ -4397,9 +4407,10 @@ async fn overview(
         .into_iter()
         .map(|f| (f.id, f))
         .collect();
-    let lists = overview_lists(&ranked, (region, scope), &known);
+    let (moves, lists) = overview_lists(&ranked, (region, scope), &known);
     Ok(Overview {
         filters: overview_filters(region, scope),
+        moves,
         lists,
     })
 }
@@ -4442,7 +4453,7 @@ fn overview_lists(
     r: &Ranked,
     (region, scope): (Region, auctions::Scope),
     known: &HashMap<u32, db::FoundItem>,
-) -> Vec<OverviewList> {
+) -> (Moves, Vec<OverviewList>) {
     let on = |house: usize| Opens::House(r.houses[house]);
     let move_row = |m: &market::Move| {
         let way = if m.now > m.before { "up" } else { "down" };
@@ -4471,21 +4482,19 @@ fn overview_lists(
         market::MIN_SOLD,
     );
     let no_days = "Nothing yet: this needs two whole days of prices.";
-    vec![
-        OverviewList {
-            title: "Rising",
-            hint: moves_hint.clone(),
-            empty: no_days,
-            heads: vec!["Day before", "Last day", "Change"],
-            rows: r.rising.iter().map(move_row).collect(),
-        },
-        OverviewList {
-            title: "Falling",
-            hint: moves_hint,
-            empty: no_days,
-            heads: vec!["Day before", "Last day", "Change"],
-            rows: r.falling.iter().map(move_row).collect(),
-        },
+    let moves = Moves {
+        hint: moves_hint,
+        lists: [("Rising", &r.rising), ("Falling", &r.falling)].map(|(title, moves)| {
+            OverviewList {
+                title,
+                hint: String::new(),
+                empty: no_days,
+                heads: vec!["Day before", "Last day", "Change"],
+                rows: moves.iter().map(move_row).collect(),
+            }
+        }),
+    };
+    let lists = vec![
         gaps_list(r, (region, scope), known),
         OverviewList {
             title: "Under the vendor price",
@@ -4531,7 +4540,8 @@ fn overview_lists(
         },
         sold_list(r, (region, scope), known),
         crafts_list(r, known),
-    ]
+    ];
+    (moves, lists)
 }
 
 /// The overview's list of faction gaps.

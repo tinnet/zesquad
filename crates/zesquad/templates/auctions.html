@@ -10,6 +10,40 @@
 </span>
 {%- endmacro -%}
 
+{#- One of the overview's lists: its title, its hint when it has its own, its rows. -#}
+{%- macro list(l) %}
+<section class="overview-list">
+  <h3>{{ l.title }}</h3>
+  {%- if !l.hint.is_empty() %}
+  <p class="hint">{{ l.hint }}</p>
+  {%- endif %}
+  {%- if l.rows.is_empty() %}
+  <p class="empty">{{ l.empty }}</p>
+  {%- else %}
+  <div class="table-wrap">
+  <table class="data market">
+    <thead>
+      <tr><th>Item</th>{% for h in l.heads %}<th class="num">{{ h }}</th>{% endfor %}</tr>
+    </thead>
+    <tbody>
+      {%- for row in l.rows %}
+      <tr>
+        <th scope="row"{% if !row.quality.is_empty() %} class="q-{{ row.quality }}"{% endif %}><span class="item"><img class="item-icon" src="{{ row.icon }}" width="18" height="18" alt="" loading="lazy"><span class="item-text">
+          <a href="{{ row.link }}">{{ row.name }}</a>
+          {%- if !row.note.is_empty() %}<span class="sub note">{{ row.note }}</span>{% endif %}
+          {%- if !row.place.is_empty() %}<span class="sub {{ row.place_class }}">{{ row.place }}</span>{% endif %}</span></span></th>
+        {%- for f in row.figures %}
+        <td class="num {{ f.class }}">{{ f.text }}{% if let Some(m) = f.money %}{% call coins(m) %}{% endcall %}{% endif %}</td>
+        {%- endfor %}
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  </div>
+  {%- endif %}
+</section>
+{%- endmacro -%}
+
 {% block content %}
 <h1>Auction house</h1>
 {%- if !enabled %}
@@ -44,36 +78,11 @@
   {%- endfor %}
 </div>
 <div class="overview-grid">
-{%- for l in o.lists %}
-<section class="overview-list">
-  <h3>{{ l.title }}</h3>
-  <p class="hint">{{ l.hint }}</p>
-  {%- if l.rows.is_empty() %}
-  <p class="empty">{{ l.empty }}</p>
-  {%- else %}
-  <div class="table-wrap">
-  <table class="data market">
-    <thead>
-      <tr><th>Item</th>{% for h in l.heads %}<th class="num">{{ h }}</th>{% endfor %}</tr>
-    </thead>
-    <tbody>
-      {%- for row in l.rows %}
-      <tr>
-        <th scope="row"{% if !row.quality.is_empty() %} class="q-{{ row.quality }}"{% endif %}><span class="item"><img class="item-icon" src="{{ row.icon }}" width="18" height="18" alt="" loading="lazy"><span class="item-text">
-          <a href="{{ row.link }}">{{ row.name }}</a>
-          {%- if !row.note.is_empty() %}<span class="sub note">{{ row.note }}</span>{% endif %}
-          {%- if !row.place.is_empty() %}<span class="sub {{ row.place_class }}">{{ row.place }}</span>{% endif %}</span></span></th>
-        {%- for f in row.figures %}
-        <td class="num {{ f.class }}">{{ f.text }}{% if let Some(m) = f.money %}{% call coins(m) %}{% endcall %}{% endif %}</td>
-        {%- endfor %}
-      </tr>
-      {%- endfor %}
-    </tbody>
-  </table>
-  </div>
-  {%- endif %}
-</section>
-{%- endfor %}
+<div class="overview-pair">
+  <p class="hint shared">{{ o.moves.hint }}</p>
+  {%- for l in o.moves.lists %}{% call list(l) %}{% endcall %}{% endfor %}
+</div>
+{%- for l in o.lists %}{% call list(l) %}{% endcall %}{% endfor %}
 </div>
 {%- endif %}
 </section>

@@ -402,6 +402,9 @@ a.guild:hover { color: var(--text); }
 
 /* Market overview: small lists side by side, one column on a phone. */
 .overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(25rem, 100%), 1fr)); gap: .5rem 1.5rem; }
+/* Rising and falling: one row of the grid's columns, under the hint they share. */
+.overview-pair { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: inherit; }
+.overview-pair .hint.shared { grid-column: 1 / -1; margin: 1rem 0 -.5rem; font-size: .8rem; }
 .overview-list { min-width: 0; }
 .overview-list h3 { margin: 1rem 0 .1rem; }
 .overview-list .hint { margin: 0 0 .5rem; font-size: .8rem; }

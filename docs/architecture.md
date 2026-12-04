@@ -174,7 +174,7 @@ at Both or All is left out of the link, and an unknown value counts as all.
   Both days need 20 units on sale, 12 snapshots, 5 auctions on average (`auction_daily.auctions`)
   and 10 units sold (`auction_daily_sales`); single snapshots were too noisy to rank, and
   without the auctions and sales one seller's stack of 20 listed at a thousand times the going
-  price led Rising.
+  price led Rising. They sit side by side under the one hint they share.
 - **Faction gaps**: an item's median now on the Alliance and Horde houses of the same pool, each
   with at least five auctions and ten sold a day (over the 24 hours of Most sold), so an asking
   price nobody pays isn't a gap. Only the ruleset filter narrows it: a gap is between factions.

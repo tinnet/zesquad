@@ -4958,6 +4958,29 @@ async fn sold(db: &sqlx::SqlitePool, house: u32, at: i64, item: u32, n: u64) {
     .unwrap();
 }
 
+#[tokio::test]
+async fn rising_and_falling_share_one_hint() {
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    seed_overview(&app.db().await).await;
+    let (_, page) = app.get("/auctions").await;
+
+    // Rising and falling are read the same way: one hint, above both, said once.
+    let pair = &page[page.find(r#"<div class="overview-pair">"#).unwrap()..];
+    assert!(
+        pair.starts_with(
+            r#"<div class="overview-pair">
+  <p class="hint shared">The typical price over a whole day"#
+        ),
+        "{pair}"
+    );
+    assert_eq!(
+        page.matches("The typical price over a whole day").count(),
+        1
+    );
+}
+
 /// Each overview list on a page, as its title and the text of its rows.
 fn overview_lists(page: &str) -> Vec<(String, String)> {
     page.split(r#"<section class="overview-list">"#)
