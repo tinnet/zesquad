@@ -4359,6 +4359,8 @@ struct Figure {
     text: String,
     /// `up`, `down`, or empty.
     class: &'static str,
+    /// A change's starting price, shown under it on a phone, where its own column is left out.
+    was: Option<Money>,
 }
 
 impl Figure {
@@ -4371,6 +4373,7 @@ impl Figure {
             money: Some(money),
             text: String::new(),
             class,
+            was: None,
         }
     }
 
@@ -4392,6 +4395,7 @@ impl Figure {
             money: None,
             text,
             class,
+            was: None,
         }
     }
 }
@@ -4477,7 +4481,10 @@ fn overview_lists(
             vec![
                 Figure::money(m.before),
                 Figure::money(m.now),
-                Figure::text(market::change(m.before, m.now), way),
+                Figure {
+                    was: Some(Money::from_copper(m.before)),
+                    ..Figure::text(market::change(m.before, m.now), way)
+                },
             ],
         )
     };

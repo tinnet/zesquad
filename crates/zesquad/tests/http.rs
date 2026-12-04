@@ -4061,11 +4061,17 @@ async fn the_auction_overview_shows_moves_gaps_bargains_and_big_markets() {
     );
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let rows: Vec<String> = eu.iter().map(|(_, rows)| squash(rows)).collect();
+    // Each change also says what it was from, under it, for phones that leave out the
+    // column of the day before.
     assert_eq!(
-        rows[0], "Made-up Item 2589Horde PvP 1s 4s 50c ×4.5",
+        rows[0], "Made-up Item 2589Horde PvP 1s 4s 50c ×4.5 from 1s",
         "rising"
     );
-    assert_eq!(rows[1], "Light LeatherHorde PvP 50c 25c ÷2", "falling");
+    assert_eq!(
+        rows[1], "Light LeatherHorde PvP 50c 25c ÷2 from 50c",
+        "falling"
+    );
+    assert!(page.contains(r#"<span class="sub was">from "#));
     assert_eq!(
         rows[2], "Made-up Item 2589PvE houses 10c 50c ×5",
         "faction gaps"
@@ -4606,7 +4612,7 @@ async fn the_auction_overview_narrows_to_a_faction_and_a_ruleset() {
     assert_eq!(picked(&page), ["Europe", "Horde", "PvP"]);
     let rows = lists(&page);
     assert_eq!(
-        rows[0], "Made-up Item 2589Horde PvP 1s 4s 50c ×4.5",
+        rows[0], "Made-up Item 2589Horde PvP 1s 4s 50c ×4.5 from 1s",
         "rising"
     );
     assert_eq!(rows[3], "", "the bargains are on Alliance PvP");

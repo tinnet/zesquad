@@ -430,6 +430,8 @@ a.guild:hover { color: var(--text); }
 .data.market th a:hover, .prices th a:hover { text-decoration: underline; }
 .data td.up { color: var(--up); font-weight: 600; }
 .data td.down { color: var(--danger); font-weight: 600; }
+/* What a move was from: its own column, but under the change on a phone (see below). */
+.data .sub.was { display: none; font-weight: 400; }
 
 /* An item's page: its name, figures, a candle chart of its price and what's on sale where. */
 .item-head { display: flex; gap: .9rem; align-items: center; margin: 1.25rem 0 1rem; }
@@ -726,6 +728,10 @@ img.icon { display: block; object-fit: cover; }
   .overview-filters .segmented .segment { border-radius: 999px; }
   .overview-filters .segmented .segment + .segment { margin-left: 0; border-left: 1px solid var(--line); }
   .overview-filters .segmented .segment.on { border-color: var(--accent); }
+  /* Rising and falling keep the change in view: the day before goes under it. */
+  .data.market th, .data.market td { padding: .35rem .3rem; }
+  .overview-pair .data.market :is(th, td):nth-child(2) { display: none; }
+  .data .sub.was { display: block; }
 }
 .panel.crafting { padding: 1rem; margin-top: 1rem; }
 .panel.crafting > .sub { margin: -.25rem 0 .5rem; }
