@@ -563,6 +563,26 @@ img.icon { display: block; object-fit: cover; }
   .story .history .timeline li { grid-template-columns: 4.6rem 1.25rem 1fr; }
   .story .looks .look img { height: 5.5rem; }
 }
+/* Wide: the render fills the sheet behind both gear columns, item names over it. */
+@media (min-width: 40.01rem) {
+  .sheet:has(.figure.render) { grid-template-columns: 1fr 1fr; isolation: isolate; }
+  .sheet .figure.render {
+    grid-column: 1 / -1; grid-row: 1; position: relative; z-index: 0; pointer-events: none;
+    background: radial-gradient(ellipse 45% 55% at 50% 50%, color-mix(in srgb, var(--class, var(--line)) 22%, transparent), transparent 70%);
+  }
+  .sheet .figure.render img {
+    position: absolute; top: 0; left: 50%; transform: translateX(-50%);
+    height: 100%; width: auto; max-width: none; max-height: none;
+  }
+  .sheet:has(.figure.render) .slots-1 { grid-column: 1; grid-row: 1; z-index: 1; }
+  .sheet:has(.figure.render) .slots-2 { grid-column: 2; grid-row: 1; z-index: 1; }
+  .sheet:has(.figure.render) .slots-3 { border-top: 0; }
+  .sheet:has(.figure.render) :is(.slots-1, .slots-2) .n { max-width: 7.75rem; }
+  .sheet:has(.figure.render) :is(.slots-1, .slots-2) .n a { text-wrap: balance; }
+  .sheet:has(.figure.render) .slot :is(.n a, .s, .new-mark) {
+    text-shadow: 0 0 2px var(--card), 0 0 4px var(--card), 0 0 8px var(--card), 0 0 12px var(--card);
+  }
+}
 .history-note { margin: -.35rem 0 .6rem !important; }
 .char-head .copy-link { margin-left: .5rem; padding: .05rem .55rem; font-size: .8rem; vertical-align: .05em; }
 /* The empty slots, listed on narrow screens, where the sheet leaves them out. */
