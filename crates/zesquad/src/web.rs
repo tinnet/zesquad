@@ -5716,6 +5716,8 @@ struct GuildPage {
     /// Every member, before the search.
     total: usize,
     classes: Vec<ClassChip>,
+    /// How many match apart from the class, for the "All classes" filter.
+    any_class: usize,
     /// The rank numbers in the roster, for the rank filter.
     ranks: Vec<u64>,
     query: guild::Query,
@@ -5896,6 +5898,76 @@ impl GuildPage {
         self.query.rank == rank
     }
 
+    /// When nothing matches: what was looked for, as "No one called "ash" among the Priests."
+    #[must_use]
+    pub fn nobody(&self) -> String {
+        let q = &self.query;
+        let class = q.class.as_deref().map(|key| {
+            let label = self
+                .classes
+                .iter()
+                .find(|c| c.key == key)
+                .map_or_else(|| title_case(key), |c| c.label.to_owned());
+            format!(" among the {label}s")
+        });
+        let level = match q.level {
+            guild::Level::All => None,
+            guild::Level::Max => Some(format!(" at level {}", guild::MAX_LEVEL)),
+            guild::Level::Levelling => Some(" still levelling".to_owned()),
+        };
+        let said: String = [
+            Some(&q.search)
+                .filter(|s| !s.is_empty())
+                .map(|s| format!(" called \u{201c}{s}\u{201d}")),
+            class,
+            level,
+            q.rank.map(|r| format!(" at rank {r}")),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        format!("No one{said}.")
+    }
+
+    /// Links that widen a search that found nobody: one for each thing it narrowed by, then
+    /// one for everyone when it narrowed by more than one.
+    #[must_use]
+    pub fn widen(&self) -> Vec<(&'static str, String)> {
+        let q = &self.query;
+        let searching = !q.search.is_empty();
+        let ways: Vec<(&'static str, String)> = [
+            q.class.is_some().then(|| {
+                let text = if searching {
+                    "Search all classes"
+                } else {
+                    "All classes"
+                };
+                (text, self.class_link(None))
+            }),
+            searching.then(|| ("Clear search", self.link(|q| q.search.clear()))),
+            (q.level != guild::Level::All)
+                .then(|| ("All levels", self.level_link(guild::Level::All))),
+            q.rank.map(|_| ("All ranks", self.rank_link(None))),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        if ways.len() > 1 {
+            let sort = q.sort;
+            let everyone = self.link(|q| {
+                *q = guild::Query {
+                    sort,
+                    ..guild::Query::default()
+                };
+            });
+            ways.into_iter()
+                .chain([("Show everyone", everyone)])
+                .collect()
+        } else {
+            ways
+        }
+    }
+
     /// The query's filters other than the search, as hidden fields of the search form, so a
     /// search keeps them. They sit with the roster (tied to the form by `form=`), so they're
     /// swapped in with it when a filter changes.
@@ -5979,8 +6051,10 @@ async fn guild_page(
         .into_iter()
         .map(|(label, count)| {
             let key = label.to_lowercase();
+            // A class the search or filters leave nobody in is shown plain.
+            let chosen = query.class.as_deref() == Some(key.as_str());
             ClassChip {
-                paint: Paint(tags::default_colour(&key)),
+                paint: Paint(tags::default_colour(&key).filter(|_| count > 0 || chosen)),
                 label,
                 key,
                 count,
@@ -6000,6 +6074,13 @@ async fn guild_page(
         guild: data.guild.clone(),
         answered: data.answered,
         total: data.members.len(),
+        any_class: guild::count(
+            &data.members,
+            &guild::Query {
+                class: None,
+                ..query.clone()
+            },
+        ),
         classes,
         ranks: guild::ranks(&data.members),
         matched: shown.matched,

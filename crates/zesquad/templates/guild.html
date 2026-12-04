@@ -44,9 +44,9 @@
   <input type="hidden" form="guild-search" name="{{ name }}" value="{{ value }}">
   {%- endfor %}
   <nav class="filters" aria-label="Filter by class">
-    <a href="{{ class_link(None) }}" class="chip{% if is_class(None) %} on{% endif %}">all</a>
+    <a href="{{ class_link(None) }}" class="chip{% if is_class(None) %} on{% endif %}"{% if is_class(None) %} aria-current="true"{% endif %}>All classes {{ any_class }}</a>
     {%- for c in classes %}
-    <a href="{{ class_link(Some(c.key.as_str())) }}" class="chip{{ c.paint.class() }}{% if is_class(Some(c.key.as_str())) %} on{% endif %}" style="{{ c.paint.style() }}">{{ c.label }} {{ c.count }}</a>
+    <a href="{{ class_link(Some(c.key.as_str())) }}" class="chip{{ c.paint.class() }}{% if c.count == 0 %} none{% endif %}{% if is_class(Some(c.key.as_str())) %} on{% endif %}" style="{{ c.paint.style() }}"{% if is_class(Some(c.key.as_str())) %} aria-current="true"{% endif %}>{{ c.label }} {{ c.count }}</a>
     {%- endfor %}
   </nav>
 
@@ -84,7 +84,8 @@
   </div>
 
   {%- if members.is_empty() %}
-  <p class="empty">Nobody matches.</p>
+  <p class="empty">{{ nobody() }}
+    {%- for (text, href) in widen() %}{% if loop.first %} {% else %} · {% endif %}<a href="{{ href }}">{{ text }}</a>{% endfor %}</p>
   {%- else %}
   <div class="table-wrap">
     <table class="data guild-roster">

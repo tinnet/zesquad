@@ -467,6 +467,12 @@ pub fn classes(members: &[Member], query: &Query) -> Vec<(&'static str, usize)> 
         .collect()
 }
 
+/// How many members match `query`.
+#[must_use]
+pub fn count(members: &[Member], query: &Query) -> usize {
+    members.iter().filter(|m| query.matches(m)).count()
+}
+
 /// The rank numbers in the roster, lowest (the guild master) first.
 #[must_use]
 pub fn ranks(members: &[Member]) -> Vec<u64> {
@@ -620,6 +626,8 @@ mod tests {
             [("Warrior", 1), ("Rogue", 1), ("Mage", 0)]
         );
         assert_eq!(ranks(&members), [0, 2, 5]);
+        assert_eq!(count(&members, &rogue_search), 1);
+        assert_eq!(count(&members, &all), 4);
     }
 
     #[test]

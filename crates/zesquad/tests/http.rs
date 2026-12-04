@@ -7715,8 +7715,69 @@ async fn a_guild_roster_can_be_searched_filtered_and_sorted() {
     );
 
     let (_, nobody) = app.get(&format!("{path}?q=zzz&page=4")).await;
-    assert!(nobody.contains("Nobody matches."), "{nobody}");
+    assert!(
+        nobody.contains(&format!(
+            "<p class=\"empty\">No one called “zzz”. <a href=\"{path}\">Clear search</a></p>"
+        )),
+        "{nobody}"
+    );
     assert!(nobody.contains("0 of 61 members"), "{nobody}");
+}
+
+#[tokio::test]
+async fn a_guild_search_that_finds_nobody_says_what_it_looked_for() {
+    let app = app(true).await;
+    let path = format!("/g/eu/{GUILD}");
+    app.wait_for(&path, "Brannoc").await;
+    // Brannoc is a Warrior (see the fixture), so not among the Priests.
+    let (_, page) = app
+        .get(&format!("{path}?q=brannoc&class=priest&rank=0&sort=name"))
+        .await;
+    assert_eq!(roster_rows(&page), 0);
+    let empty = page.split("<p class=\"empty\">").nth(1).unwrap();
+    let empty = empty.split("</p>").next().unwrap();
+    assert!(
+        empty.starts_with("No one called “brannoc” among the Priests at rank 0."),
+        "{empty}"
+    );
+    for (link, text) in [
+        ("?q=brannoc&#38;rank=0&#38;sort=name", "Search all classes"),
+        ("?class=priest&#38;rank=0&#38;sort=name", "Clear search"),
+        ("?q=brannoc&#38;class=priest&#38;sort=name", "All ranks"),
+        ("?sort=name", "Show everyone"),
+    ] {
+        assert!(
+            empty.contains(&format!("<a href=\"{path}{link}\">{text}</a>")),
+            "{text}: {empty}"
+        );
+    }
+    let (_, levelling) = app.get(&format!("{path}?q=zzz&level=levelling")).await;
+    assert!(
+        levelling.contains("No one called “zzz” still levelling."),
+        "{levelling}"
+    );
+
+    // The class counts follow the search; "All classes" keeps it and says how many.
+    let (_, found) = app.get(&format!("{path}?q=brannoc")).await;
+    assert!(
+        found.contains(&format!(
+            "<a href=\"{path}?q=brannoc\" class=\"chip on\" aria-current=\"true\">All classes 5</a>"
+        )),
+        "{found}"
+    );
+    let counts: usize = found
+        .split("<nav class=\"filters\"")
+        .nth(1)
+        .unwrap()
+        .split("</nav>")
+        .next()
+        .unwrap()
+        .split("</a>")
+        .filter_map(|a| a.rsplit(' ').next()?.parse::<usize>().ok())
+        .sum();
+    assert_eq!(counts, 10, "All classes 5 and the classes' 5: {found}");
+    // A class the search leaves nobody in is plain.
+    assert!(found.contains("class=\"chip none\""), "{found}");
 }
 
 #[tokio::test]
