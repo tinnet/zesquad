@@ -44,7 +44,7 @@ body {
 main { max-width: 56rem; margin: 0 auto; padding: 0 1rem 4rem; }
 /* The auction pages: tables and charts, so wider; their prose still kept to a readable line. */
 .wide main, .wide header.site, .wide footer.site { max-width: 80rem; }
-.wide .hint, .wide .empty { max-width: 70ch; }
+.wide .hint, .wide .empty { max-width: 60ch; }
 
 header.site {
   max-width: 56rem; margin: 0 auto; padding: 1rem;
@@ -490,11 +490,13 @@ a.guild:hover { color: var(--text); }
 }
 /* What to list it at: three prices, then what's on sale as a ladder. */
 .panel.selling { padding: 1rem; margin-top: 1rem; }
-.picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .5rem; }
+.picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .75rem 1.5rem; }
 .gear-prices { margin: .5rem 0 0; padding-left: 1.25rem; max-width: 70ch; }
 .gear-prices li + li { margin-top: .35rem; }
 .selling .fewer { margin: .5rem 0 0; }
-.pick { border: 1px solid var(--line); border-radius: .6rem; padding: .6rem .8rem; }
+.selling .picks + .beside, .selling .fewer + .beside { margin-top: 1rem; }
+/* Columns under a rule each, not boxes inside the panel's box. */
+.pick { border-top: 2px solid var(--line); padding: .5rem 0 0; }
 .pick p { margin: 0; }
 .pick .pace { color: var(--muted); font-size: .72rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
 .pick .price { font-size: 1.3rem; font-weight: 600; font-variant-numeric: tabular-nums; margin: .1rem 0 .3rem; }
@@ -763,7 +765,7 @@ img.icon { display: block; object-fit: cover; }
 @media (max-width: 30rem) {
   .data .col-wide { display: none; }
   .data .col-phone { display: block; }
-  .data:has(.col-wide) th, .data:has(.col-wide) td { padding-inline: .45rem; }
+  .data:has(.col-wide) th, .data:has(.col-wide) td { padding-inline: .5rem; }
   .data:has(.col-wide) thead th { white-space: normal; vertical-align: bottom; }
 }
 
