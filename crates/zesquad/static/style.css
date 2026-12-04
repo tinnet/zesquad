@@ -796,6 +796,9 @@ img.icon { display: block; object-fit: cover; }
     padding: .3rem; margin-inline: -.3rem;
   }
   .filter-tags .chip, .class-filters .chip { flex: none; }
+  /* The chosen class next to "All classes", so a page opened on it shows it in view. */
+  .class-filters .chip:first-child { order: -2; }
+  .class-filters .chip.on { order: -1; }
   .member { grid-template-columns: 2.5rem minmax(0, 1fr); row-gap: .3rem; padding-right: 5.5rem; }
   .member .tags, .member .seen { grid-column: 2; justify-content: flex-start; text-align: left; }
   .seen span { display: inline; }
