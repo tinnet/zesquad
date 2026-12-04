@@ -101,7 +101,7 @@ button.danger:hover { color: var(--danger); border-color: var(--danger); }
 .grow { flex: 1 1 12rem; }
 
 .error { color: var(--danger); font-weight: 600; }
-.hint, .empty { color: var(--muted); font-size: .9rem; }
+.hint, .empty { color: var(--muted); font-size: .9rem; text-wrap: pretty; }
 
 .visually-hidden {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
