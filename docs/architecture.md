@@ -498,7 +498,9 @@ Every page names a picture for its preview (`og:image`, 1200 by 630, with
 `twitter:card=summary_large_image` so X shows it big): an item's page its **item card** (icon,
 name, house, typical price (the median on sale), the change over 24 hours, sales a day and units on sale, and the
 last 7 days' price line, with the snapshot's time in realm time), a squad's page its **squad
-card** (name, the roster's summary and how many of each class), a character's page its
+card** (name, the roster's summary and how many of each class), a guild's page its **guild
+card** (name, faction and region, how many members are at 60 and levelling, and a bar split by
+class, once the Armory has sent the roster), a character's page its
 **character card** (name, level, race and class, guild, faction and ruleset, talents and
 professions, the squad, and its newest render), and everything else the site's card. Text is
 laid out with Inter's advance widths kept in `card.rs` (measured by drawing them; a test checks
@@ -508,7 +510,7 @@ come only from what the server hands over (an item's icon, fetched from Blizzard
 character's kept render); the SVG can't name files.
 
 A card's URL names the data it shows, so a URL's picture never changes: an item's has its
-snapshot (`?region=&house=&at=`), a squad's a digest of the drawn card (`?v=`), a character's
+snapshot (`?region=&house=&at=`), a squad's and a guild's a digest of the drawn card (`?v=`), a character's
 a digest of the card and which render it shows, the site's the version. Served with a year's `immutable` cache, Cloudflare and the apps keep each one, and the
 server keeps the latest 64 drawn. Asked for with other data (an older snapshot, a changed
 squad), it redirects to the current card, cached for five minutes. A chat app fetches the page
@@ -516,7 +518,8 @@ when the link is posted, so it shows the card as of then; an old message keeps s
 price it was shared at, with its time on the card.
 
 Since a card is kept wherever it went, a squad's names no character: a squad can go private
-later, and its card can't be taken back. A character's card names only that character, whose
+later, and its card can't be taken back. A guild's names no member either. Asking for a guild's
+card never looks the guild up: one nobody opened the page of has none. A character's card names only that character, whose
 page link was what got shared. Private squads and their characters get the site's card, as
 their names aren't previewed either.
 

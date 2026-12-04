@@ -269,6 +269,42 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "writes a sample guild card for a look"]
+    fn guild_sample() {
+        let dir = std::env::var("CARD_DIR").unwrap();
+        let cards = Cards::new(false).unwrap();
+        let c = |k: &str, n: usize| {
+            (
+                k.to_owned(),
+                format!("{}{}", k[..1].to_uppercase(), &k[1..]),
+                n,
+            )
+        };
+        let guild = card::guild(&card::GuildCard {
+            name: "Order of the Lantern".into(),
+            faction: "HORDE".into(),
+            place: "Horde · Europe".into(),
+            summary: "801 members · 421 at 60 · 380 levelling".into(),
+            classes: vec![
+                c("shaman", 101),
+                c("druid", 101),
+                c("paladin", 91),
+                c("rogue", 91),
+                c("warrior", 89),
+                c("mage", 87),
+                c("hunter", 86),
+                c("priest", 82),
+                c("warlock", 73),
+            ],
+        });
+        std::fs::write(
+            format!("{dir}/guild.png"),
+            &*cards.draw("g", &guild, None).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn cards_are_drawn_as_png_and_kept() {
         let cards = Cards::new(false).unwrap();
         assert!(cards.kept("site").is_none());

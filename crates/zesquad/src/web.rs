@@ -87,6 +87,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auctions/items/{item}/card.png", get(item_card))
         .route("/card.png", get(site_card))
         .route("/g/{region}/{slug}", get(guild_page))
+        .route("/g/{region}/{slug}/card.png", get(guild_card))
         .route("/auth/login", get(start_login))
         .route("/auth/callback", get(finish_login))
         .route("/account", get(account_page))
@@ -5728,6 +5729,8 @@ struct GuildPage {
     levelling: usize,
     page: usize,
     pages: usize,
+    /// What its link-preview card shows, when it has one.
+    card_of: Option<card::GuildCard>,
 }
 
 impl GuildPage {
@@ -5743,6 +5746,15 @@ impl GuildPage {
             .name
             .clone()
             .unwrap_or_else(|| self.slug.name_guess())
+    }
+
+    /// The guild's link-preview card, once the Armory has sent its roster.
+    #[must_use]
+    pub fn card(&self) -> Option<CardMeta> {
+        let shown = self.card_of.as_ref()?;
+        let path = guild_card_path(self.region, &self.slug, &digest(&card::guild(shown)));
+        self.nav
+            .card(&path, format!("{}: {}", shown.name, shown.summary))
     }
 
     /// The title is only a guess from the link.
@@ -6088,7 +6100,9 @@ async fn guild_page(
     } else {
         StatusCode::OK
     };
+    let card_of = guild_card_of(region, &stored);
     let page = GuildPage {
+        card_of,
         nav,
         region,
         status: stored.status,
@@ -6115,6 +6129,87 @@ async fn guild_page(
         slug,
     };
     Ok((status, page).into_response())
+}
+
+/// A guild's link-preview card: its name, faction and region, how many members and how
+/// many of each class. Named by what it shows, like a squad's; guilds nobody opened have none
+/// (asking for one doesn't look it up).
+async fn guild_card(
+    State(state): State<AppState>,
+    Path((region, slug)): Path<(String, String)>,
+    Query(q): Query<CardQuery>,
+) -> Result<Response> {
+    let region = Region::try_from(region).map_err(|_| AppError::NotFound)?;
+    let slug = Slug::parse(&slug).map_err(|_| AppError::NotFound)?;
+    if !state.armory_enabled {
+        return Err(AppError::NotFound);
+    }
+    let stored = db::guild(&state.db, &state.guild_cache, region, &slug)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    let shown = guild_card_of(region, &stored).ok_or(AppError::NotFound)?;
+    let svg = card::guild(&shown);
+    let v = digest(&svg);
+    if q.v.as_deref() != Some(v.as_str()) {
+        return Ok(card_moved(&guild_card_path(region, &slug, &v)));
+    }
+    draw_card(
+        &state,
+        format!("guild/{}/{slug}/{v}", region.as_str()),
+        || svg,
+        None,
+    )
+    .await
+}
+
+fn guild_card_path(region: Region, slug: &Slug, v: &str) -> String {
+    format!("{}/card.png?v={v}", guild_path(region, slug))
+}
+
+/// What a guild's card shows, once the Armory has sent its roster: "801 members · 421 at 60 ·
+/// 380 levelling" and its classes, most first.
+fn guild_card_of(region: Region, stored: &db::GuildPage) -> Option<card::GuildCard> {
+    let data = &stored.data;
+    if stored.status == Status::NotFound || data.members.is_empty() {
+        return None;
+    }
+    let everyone = guild::Query::default();
+    let shown = guild::page(&data.members, &everyone);
+    let total = data.members.len();
+    let summary = [
+        Some(format!(
+            "{total} member{}",
+            if total == 1 { "" } else { "s" }
+        )),
+        (shown.at_max > 0).then(|| format!("{} at {}", shown.at_max, guild::MAX_LEVEL)),
+        (shown.levelling > 0).then(|| format!("{} levelling", shown.levelling)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
+    let mut classes: Vec<(String, String, usize)> = guild::classes(&data.members, &everyone)
+        .into_iter()
+        .filter(|(_, n)| *n > 0)
+        .map(|(label, n)| (label.to_lowercase(), label.to_owned(), n))
+        .collect();
+    classes.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+    let g = &data.guild;
+    let place = [
+        g.faction.as_deref().map(title_case),
+        Some(region.name().to_owned()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join(" · ");
+    Some(card::GuildCard {
+        name: g.name.clone()?,
+        faction: g.faction.clone().unwrap_or_default(),
+        place,
+        summary,
+        classes,
+    })
 }
 
 async fn healthz(State(state): State<AppState>) -> Response {

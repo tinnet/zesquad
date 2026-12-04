@@ -8064,6 +8064,41 @@ async fn a_big_guild_shows_a_hundred_a_page_and_jumps_between_pages() {
 }
 
 #[tokio::test]
+async fn a_guild_has_a_link_preview_card() {
+    let app = app(true).await;
+    let path = format!("/g/eu/{GUILD}");
+    let page = app.wait_for(&path, "Brannoc").await;
+    // Named by what it shows, said for people who can't see it.
+    let card = og_image(&page);
+    assert!(card.starts_with(&format!("{path}/card.png?v=")), "{card}");
+    assert!(
+        page.contains(
+            "og:image:alt\" content=\"Order of the Lantern: 61 members · 1 at 60 · 60 levelling\""
+        ),
+        "{page}"
+    );
+    let png = app.card(&card).await;
+    // A whole 1200 by 630 picture (the PNG header's width and height), with things drawn on it.
+    assert_eq!(&png[16..24], &[0, 0, 4, 176, 0, 0, 2, 118]);
+    assert!(png.len() > 10_000, "{} bytes", png.len());
+    assert_eq!(app.moved(&format!("{path}/card.png?v=old")).await, card);
+    assert_eq!(app.moved(&format!("{path}/card.png")).await, card);
+
+    // Asking for a card doesn't look a guild up; one nobody opened, or that isn't there, has
+    // none, and its page has the site's.
+    let lookups = app.fake.guild_lookups.load(Ordering::SeqCst);
+    let (status, _) = app.get("/g/us/never-opened/card.png?v=x").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(app.fake.guild_lookups.load(Ordering::SeqCst), lookups);
+    let missing = app
+        .wait_for("/g/eu/no-such-guild", "Not on the Armory")
+        .await;
+    assert!(og_image(&missing).starts_with("/card.png?v="), "{missing}");
+    let (status, _) = app.get("/g/eu/no-such-guild/card.png?v=x").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn unknown_guilds_are_404() {
     let app = app(true).await;
     let path = "/g/eu/no-such-guild";

@@ -220,6 +220,119 @@ pub fn squad(card: &SquadCard) -> String {
     close(svg)
 }
 
+/// What a guild's card shows. No member names, like a squad's.
+#[derive(Debug, Clone, Default)]
+pub struct GuildCard {
+    pub name: String,
+    /// `ALLIANCE` or `HORDE`, for the colour of the band and the place; empty when unknown.
+    pub faction: String,
+    /// `Horde · Europe`.
+    pub place: String,
+    /// `801 members · 421 at 60 · 380 levelling`.
+    pub summary: String,
+    /// How many of each class, most first: the class's key (for the colour), its name, and
+    /// the count.
+    pub classes: Vec<(String, String, usize)>,
+}
+
+/// Where a guild card's class bar is, and how tall.
+const BAR_TOP: f64 = 396.0;
+const BAR_HEIGHT: f64 = 44.0;
+/// The class names under the bar: their size, and the rows' spacing.
+const KEY_TEXT: f64 = 28.0;
+const KEY_ROW: f64 = 50.0;
+
+/// A guild's card as SVG: the name big at the top, its faction and region, the counts, and a
+/// bar split by class with a key under it.
+#[must_use]
+pub fn guild(card: &GuildCard) -> String {
+    let faction = faction_colour(&card.faction);
+    let mut svg = open(faction.unwrap_or(ACCENT), true);
+    let (name, size) = fit(
+        &card.name,
+        f64::from(WIDTH) - 2.0 * MARGIN - mark_room(),
+        (96.0, 44.0),
+        true,
+    );
+    svg.push_str(&text((MARGIN, MARGIN + 88.0), size, true, TEXT, &name));
+    svg.push_str(&text(
+        (MARGIN, MARGIN + 146.0),
+        34.0,
+        true,
+        faction.unwrap_or(MUTED),
+        &card.place,
+    ));
+    svg.push_str(&text(
+        (MARGIN, MARGIN + 200.0),
+        34.0,
+        false,
+        MUTED,
+        &card.summary,
+    ));
+    let total: usize = card.classes.iter().map(|(_, _, n)| n).sum();
+    if total == 0 {
+        return close(svg);
+    }
+    // The bar: a piece a class, as wide as its share, with a hairline gap between.
+    let full = f64::from(WIDTH) - 2.0 * MARGIN;
+    let _ = write!(
+        svg,
+        r#"<clipPath id="b"><rect x="{MARGIN}" y="{BAR_TOP}" width="{full}" height="{BAR_HEIGHT}" rx="10"/></clipPath><g clip-path="url(#b)">"#
+    );
+    let mut x = MARGIN;
+    let last = card.classes.len() - 1;
+    for (i, (key, _, n)) in card.classes.iter().enumerate() {
+        #[allow(clippy::cast_precision_loss)] // counts are far below 2^52
+        let wide = full * *n as f64 / total as f64;
+        let gap = if i == last { 0.0 } else { 3.0 };
+        let _ = write!(
+            svg,
+            r#"<rect x="{x:.1}" y="{BAR_TOP}" width="{w:.1}" height="{BAR_HEIGHT}" fill="{}"/>"#,
+            class_colour(key),
+            w = (wide - gap).max(1.0),
+        );
+        x += wide;
+    }
+    svg.push_str("</g>");
+    // The key: a dot and "89 Warrior" a class, in rows from the left; two rows at most.
+    let right = f64::from(WIDTH) - MARGIN;
+    let mut x = MARGIN;
+    let mut y = BAR_TOP + BAR_HEIGHT + 56.0;
+    let mut rows = 1;
+    for (key, class, n) in &card.classes {
+        let label = format!("{n} {class}");
+        let wide = 30.0 + width(&label, KEY_TEXT, false);
+        if x + wide > right && x > MARGIN {
+            if rows == 2 {
+                break;
+            }
+            rows += 1;
+            x = MARGIN;
+            y += KEY_ROW;
+        }
+        let _ = write!(
+            svg,
+            r#"<circle cx="{cx}" cy="{cy}" r="9" fill="{colour}"/><text x="{tx}" y="{y}" font-size="{KEY_TEXT}" fill="{TEXT}"><tspan font-weight="700" fill="{colour}">{n}</tspan> {}</text>"#,
+            escape(class),
+            colour = class_colour(key),
+            cx = x + 9.0,
+            cy = y - KEY_TEXT * 0.36,
+            tx = x + 30.0,
+        );
+        x += wide + 36.0;
+    }
+    close(svg)
+}
+
+/// A faction's colour, as the site's dark theme has it.
+fn faction_colour(faction: &str) -> Option<&'static str> {
+    match faction.to_ascii_uppercase().as_str() {
+        "ALLIANCE" => Some("#6c9cf0"),
+        "HORDE" => Some("#f07a6c"),
+        _ => None,
+    }
+}
+
 /// What a character's card shows. Shown only where the page may name the character.
 #[derive(Debug, Clone, Default)]
 pub struct CharacterCard {
@@ -576,6 +689,48 @@ mod tests {
             "{svg}"
         );
         assert!(svg.contains(r##"fill="#3fc7eb">2 Mage</text>"##), "{svg}");
+    }
+
+    #[test]
+    fn guild_cards_split_a_bar_by_class_and_name_nobody() {
+        let svg = guild(&GuildCard {
+            name: "Order of the Lantern".into(),
+            faction: "HORDE".into(),
+            place: "Horde · Europe".into(),
+            summary: "61 members · 1 at 60 · 60 levelling".into(),
+            classes: vec![
+                ("warrior".into(), "Warrior".into(), 40),
+                ("mage".into(), "Mage".into(), 20),
+                ("priest".into(), "Priest".into(), 1),
+            ],
+        });
+        assert!(svg.contains(">Order of the Lantern</text>"), "{svg}");
+        // The band and the place in the faction's colour.
+        assert!(svg.contains(r##"height="10" fill="#f07a6c""##), "{svg}");
+        assert!(
+            svg.contains(r##"fill="#f07a6c">Horde · Europe</text>"##),
+            "{svg}"
+        );
+        assert!(svg.contains(">61 members · 1 at 60 · 60 levelling</text>"));
+        // Each class's piece is as wide as its share of the 1056 across.
+        assert!(
+            svg.contains(r##"width="689.5" height="44" fill="#c69b6d""##),
+            "{svg}"
+        );
+        assert!(
+            svg.contains(r##"fill="#3fc7eb">20</tspan> Mage</text>"##),
+            "{svg}"
+        );
+        assert!(
+            svg.contains(r##"fill="#ffffff">1</tspan> Priest</text>"##),
+            "{svg}"
+        );
+        // Nobody's there yet: no bar.
+        let empty = guild(&GuildCard {
+            name: "New".into(),
+            ..GuildCard::default()
+        });
+        assert!(!empty.contains("clipPath"), "{empty}");
     }
 
     #[test]

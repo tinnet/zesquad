@@ -7,6 +7,15 @@
   <meta property="og:title" content="{{ title() }}">
   <meta property="og:description" content="{{ about }}">
 {%- endblock %}
+{% block card %}
+  {%- let card = card() %}
+  {%- if card.is_some() %}
+  {%- include "card_meta.html" %}
+  {%- else %}
+  {%- let card = nav.site_card() %}
+  {%- include "card_meta.html" %}
+  {%- endif %}
+{%- endblock %}
 {#- A member's class, a link to show just that class unless it's the one shown. #}
 {%- macro class_word(m) %}
 {%- if let Some(c) = m.class %}{% if is_class(Some(m.class_key.as_str())) %}{{ c }}{% else %}<a href="{{ class_link(Some(m.class_key.as_str())) }}" class="word">{{ c }}</a>{% endif %}{% endif %}
