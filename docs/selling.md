@@ -41,7 +41,9 @@ give the copper away.
   suggested: the ladder shows what's on sale, but no price there is one buyers pay.
 - **Without sales known**, only the fast price: matching the cheapest is the one thing that's
   sure to put a listing first in line.
-- Two paces landing on the same step show once.
+- Two paces landing on the same step show once, with a line saying why the other is missing:
+  buyers don't get through the units under the next step in its time, the next step is above
+  the reach, or nothing dearer is on sale.
 - **A vendor paying as much** as a sale leaves after the house's 5% cut is said: listing for
   less only costs the deposit.
 

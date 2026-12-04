@@ -42,7 +42,7 @@ pub fn ladder(offers: impl IntoIterator<Item = (u64, u64)>) -> Vec<Step> {
 }
 
 /// How soon a listing should sell.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Pace {
     Fast,
     Typical,
@@ -136,6 +136,59 @@ pub fn suggest(steps: &[Step], market: Market) -> Vec<Suggestion> {
         out.push(suggestion(pace, target, Some(rate), market.vendor));
     }
     out
+}
+
+/// Why [`suggest`] gave fewer than three prices, in a sentence; `None` with all three or
+/// none. A pace left out landed on the same step as the one before it.
+#[must_use]
+pub fn fewer(steps: &[Step], market: Market, picks: &[Suggestion]) -> Option<String> {
+    let last = picks.last()?;
+    let missing: Vec<Pace> = Pace::ALL
+        .into_iter()
+        .filter(|p| picks.iter().all(|s| s.pace != *p))
+        .collect();
+    let slowest = *missing.last()?;
+    let names = missing
+        .iter()
+        .map(|p| p.label().to_lowercase())
+        .collect::<Vec<_>>()
+        .join(" or ");
+    if market.per_hour.is_none_or(|r| r <= 0.0) {
+        let why = if market.per_hour.is_some() {
+            "nothing sold here over the last two weeks, so there's no telling how long a dearer \
+             listing would wait"
+        } else {
+            "too few hourly dumps compared yet to tell how fast it sells"
+        };
+        return Some(format!("No {names} price: {why}."));
+    }
+    // The pick a missing pace would have repeated: the one before it.
+    let same = picks
+        .iter()
+        .rev()
+        .find(|s| s.pace < missing[0])
+        .unwrap_or(last);
+    let why = match steps.iter().find(|s| s.price > same.price) {
+        None => "nothing dearer is on sale".to_owned(),
+        Some(next) if market.reach.is_some_and(|r| next.price > r) => format!(
+            "the next listing up, at {}, is dearer than buyers have paid in most hours",
+            money(next.price)
+        ),
+        Some(next) => format!(
+            "{} of buying doesn't get through the {} under the next listing up, at {}",
+            match slowest {
+                Pace::Fast => "an hour",
+                Pace::Typical => "eight hours",
+                Pace::Patient => "a day",
+            },
+            units(next.below),
+            money(next.price)
+        ),
+    };
+    Some(format!(
+        "No {names} price: it would be the same as the {} one, as {why}.",
+        same.pace.label().to_lowercase()
+    ))
 }
 
 /// Joining `step` at its price, at the front.
@@ -352,6 +405,63 @@ mod tests {
             },
         );
         assert_eq!(s.last().unwrap().price, 90_000);
+    }
+
+    #[test]
+    fn a_pace_left_out_says_why() {
+        let market = Market {
+            per_hour: Some(12.0),
+            reach: Some(125),
+            vendor: None,
+        };
+        let fewer_of = |market| fewer(&steps(), market, &suggest(&steps(), market));
+        assert_eq!(
+            fewer_of(market).as_deref(),
+            Some(
+                "No patient price: it would be the same as the typical one, as the next \
+                 listing up, at 9g, is dearer than buyers have paid in most hours."
+            )
+        );
+        let slow = Market {
+            per_hour: Some(0.1),
+            ..market
+        };
+        assert_eq!(
+            fewer_of(slow).as_deref(),
+            Some(
+                "No typical or patient price: it would be the same as the fast one, as a day \
+                 of buying doesn't get through the 10 units under the next listing up, at 1s \
+                 10c."
+            )
+        );
+        let unknown = Market {
+            per_hour: None,
+            ..market
+        };
+        assert_eq!(
+            fewer_of(unknown).as_deref(),
+            Some(
+                "No typical or patient price: too few hourly dumps compared yet to tell how \
+                 fast it sells."
+            )
+        );
+        assert!(
+            fewer_of(Market {
+                per_hour: Some(0.0),
+                ..market
+            })
+            .unwrap()
+            .contains("nothing sold here")
+        );
+        // All three, or none at all: nothing to explain.
+        let all = Market {
+            per_hour: Some(12.0),
+            reach: None,
+            vendor: None,
+        };
+        assert_eq!(suggest(&steps(), all).len(), 3);
+        assert_eq!(fewer_of(all), None);
+        assert_eq!(fewer(&[], market, &[]), None);
     }
 
     #[test]

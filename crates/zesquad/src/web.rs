@@ -3312,6 +3312,8 @@ struct Selling {
     per_day: Option<String>,
     /// How old the listings are: `25 minutes ago`.
     taken: String,
+    /// Why fewer than three prices are picked, when they are.
+    fewer: Option<String>,
 }
 
 /// What crafting the item costs and makes, for the few recipes priced
@@ -4057,6 +4059,7 @@ fn selling(
         vendor,
     };
     let picks = pricing::suggest(&steps, market);
+    let fewer = pricing::fewer(&steps, market, &picks);
     // The first steps, then only the picks', so a pick far up the ladder still shows.
     let pick_steps: Vec<usize> = picks
         .iter()
@@ -4113,6 +4116,7 @@ fn selling(
         rows,
         per_day: per_hour.map(|r| sales::rate(r * 24.0)),
         taken: ago(now - taken),
+        fewer,
     })
 }
 

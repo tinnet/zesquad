@@ -73,6 +73,9 @@
     {%- endfor %}
   </div>
   {%- endif %}
+  {%- if let Some(f) = sl.fewer %}
+  <p class="hint fewer">{{ f }}</p>
+  {%- endif %}
   <div class="beside">
   <div class="table-wrap">
   <table class="data ladder">

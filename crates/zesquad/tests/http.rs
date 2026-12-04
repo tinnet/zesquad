@@ -5686,6 +5686,45 @@ async fn an_items_tiles_say_what_they_are_and_why_one_is_missing() {
 }
 
 #[tokio::test]
+async fn a_price_left_out_of_listing_it_says_why() {
+    use zesquad_core::sales::{Listing, TimeLeft};
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let db = app.db().await;
+    let item = 424_245;
+    // 5 at 1s, 200 at 1s 10c, 3 at 5g; two sold an hour, none dearer than 1s 10c. Patient
+    // would wait at 1s 10c too, as nobody pays 5g.
+    let listing = |id, quantity, price| Listing {
+        id,
+        item,
+        quantity,
+        unit_price: Some(price),
+        time_left: TimeLeft::Long,
+        commodity: true,
+    };
+    let listings = [
+        listing(1, 5, 100),
+        listing(2, 200, 110),
+        listing(3, 3, 50_000),
+    ];
+    list_for_selling(&db, item, "Made-up Steady Item", &listings, 110).await;
+
+    let (_, page) = app
+        .get(&format!("/auctions/items/{item}?region=eu&house=110"))
+        .await;
+    let panel = selling_panel(&page);
+    assert_eq!(page.matches(r#"<div class="pick">"#).count(), 2, "{panel}");
+    assert!(
+        panel.contains(
+            "No patient price: it would be the same as the typical one, as the next listing \
+             up, at 5g, is dearer than buyers have paid in most hours."
+        ),
+        "{panel}"
+    );
+}
+
+#[tokio::test]
 async fn gear_gets_no_listing_panel() {
     use zesquad_core::sales::{Listing, TimeLeft};
     let app = app_with_auctions(true, None, true).await;
