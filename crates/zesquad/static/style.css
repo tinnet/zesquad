@@ -1,58 +1,36 @@
 /* zesquad: one small stylesheet, light and dark. */
 
 :root {
-  --bg: #f6f4ef;
-  --card: #ffffff;
-  --text: #1d1b16;
-  --muted: #6b665a;
-  --line: #e2ddd2;
-  --accent: #8a5a00;
-  --accent-text: #ffffff;
-  --danger: #a3262a;
-  --up: #1a7f37;
+  --bg: light-dark(#f6f4ef, #15140f);
+  --card: light-dark(#ffffff, #1f1d17);
+  --text: light-dark(#1d1b16, #ece8dc);
+  --muted: light-dark(#6b665a, #a39d8d);
+  --line: light-dark(#e2ddd2, #34312a);
+  --accent: light-dark(#8a5a00, #e0a63a);
+  --accent-text: light-dark(#ffffff, #1d1b16);
+  --danger: light-dark(#a3262a, #ff6b6b);
+  --up: light-dark(#1a7f37, #4ac26b);
   /* Cheaper and dearer than usual, on the time-of-day heatmap: neither good nor bad. */
-  --cheap: #2563b0;
-  --dear: #c0561a;
-  --alliance: #1f4f9a;
-  --horde: #9a1f1f;
-  /* Class colours, darkened where the game's own would vanish on a light background. */
-  --warrior: #a6794a; --paladin: #d0679a; --hunter: #5f8f2e; --rogue: #b39b00; --priest: #8a8a8a;
-  --shaman: #0070dd; --mage: #1a9cc2; --warlock: #6566c9; --druid: #d96500;
-  /* The same, darker still where a class name is written in it: 4.5:1 on the card. */
-  --warrior-text: #946c42; --paladin-text: #c54483; --hunter-text: #558029; --rogue-text: #857300;
-  --priest-text: #747474; --shaman-text: var(--shaman); --mage-text: #157f9e;
-  --warlock-text: var(--warlock); --druid-text: #bd5800;
+  --cheap: light-dark(#2563b0, #5fa0ee);
+  --dear: light-dark(#c0561a, #f08a4b);
+  --alliance: light-dark(#1f4f9a, #6c9cf0);
+  --horde: light-dark(#9a1f1f, #f07a6c);
+  /* Class colours: the game's own in dark, darkened in light where they'd vanish. */
+  --warrior: light-dark(#a6794a, #c69b6d); --paladin: light-dark(#d0679a, #f48cba); --hunter: light-dark(#5f8f2e, #aad372); --rogue: light-dark(#b39b00, #fff468); --priest: light-dark(#8a8a8a, #ffffff);
+  --shaman: light-dark(#0070dd, #3a9bff); --mage: light-dark(#1a9cc2, #3fc7eb); --warlock: light-dark(#6566c9, #8788ee); --druid: light-dark(#d96500, #ff7c0a);
+  /* The same, darker still in light where a class name is written in it: 4.5:1 on the card. */
+  --warrior-text: light-dark(#946c42, var(--warrior)); --paladin-text: light-dark(#c54483, var(--paladin)); --hunter-text: light-dark(#558029, var(--hunter)); --rogue-text: light-dark(#857300, var(--rogue));
+  --priest-text: light-dark(#747474, var(--priest)); --shaman-text: var(--shaman); --mage-text: light-dark(#157f9e, var(--mage));
+  --warlock-text: var(--warlock); --druid-text: light-dark(#bd5800, var(--druid));
   /* Item quality */
   /* Poor, uncommon and legendary a shade darker than the game's, for 4.5:1 on the card. */
-  --q-poor: #757575; --q-common: var(--text); --q-uncommon: #198800; --q-rare: #0062c4;
-  --q-epic: #8a2fd0; --q-legendary: #b75c00;
+  --q-poor: light-dark(#757575, #9d9d9d); --q-common: var(--text); --q-uncommon: light-dark(#198800, #1eff00); --q-rare: light-dark(#0062c4, #3a9bff);
+  --q-epic: light-dark(#8a2fd0, #b65cff); --q-legendary: light-dark(#b75c00, #ff8000);
+  /* Every colour is light-dark(light, dark): the system picks, unless the theme switch did. */
   color-scheme: light dark;
 }
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #15140f;
-    --card: #1f1d17;
-    --text: #ece8dc;
-    --muted: #a39d8d;
-    --line: #34312a;
-    --accent: #e0a63a;
-    --accent-text: #1d1b16;
-    --danger: #ff6b6b;
-    --up: #4ac26b;
-    --cheap: #5fa0ee;
-    --dear: #f08a4b;
-    --alliance: #6c9cf0;
-    --horde: #f07a6c;
-    --warrior: #c69b6d; --paladin: #f48cba; --hunter: #aad372; --rogue: #fff468; --priest: #ffffff;
-    --shaman: #3a9bff; --mage: #3fc7eb; --warlock: #8788ee; --druid: #ff7c0a;
-    /* The game's own colours read on the dark card as they are. */
-    --warrior-text: var(--warrior); --paladin-text: var(--paladin); --hunter-text: var(--hunter);
-    --rogue-text: var(--rogue); --priest-text: var(--priest); --shaman-text: var(--shaman);
-    --mage-text: var(--mage); --warlock-text: var(--warlock); --druid-text: var(--druid);
-    --q-poor: #9d9d9d; --q-uncommon: #1eff00; --q-rare: #3a9bff; --q-epic: #b65cff; --q-legendary: #ff8000;
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 
@@ -83,6 +61,18 @@ footer.site a { color: var(--muted); }
 .prose li { margin: .25rem 0; }
 .account .login { text-decoration: none; font-weight: 600; }
 .account .login:hover { text-decoration: underline; }
+/* The theme switch: quiet, after the account links (or where they'd be). */
+.theme-switch { display: flex; align-self: center; }
+.account:empty + .theme-switch { margin-left: auto; }
+.theme-switch .theme-option {
+  padding: .1rem .55rem; border: 1px solid var(--line); border-radius: 0; background: var(--card);
+  color: var(--muted); font-size: .75rem; font-weight: 400;
+}
+.theme-switch .theme-option + .theme-option { border-left: 0; }
+.theme-switch .theme-option:first-of-type { border-radius: 999px 0 0 999px; }
+.theme-switch .theme-option:last-of-type { border-radius: 0 999px 999px 0; }
+.theme-switch .theme-option:hover { color: var(--accent); }
+.theme-switch .theme-option.on { background: var(--line); color: var(--text); }
 
 h1 { font-size: 1.6rem; margin: 1rem 0 .5rem; }
 a { color: var(--accent); }
@@ -696,6 +686,7 @@ img.icon { display: block; object-fit: cover; }
   .squad-name { font-size: 1.25rem; }
   /* Phones: filters and sorts that are easier to hit with a thumb. */
   .filters .chip, .segmented .segment { min-height: 2.5rem; display: inline-flex; align-items: center; }
+  .theme-switch .theme-option { min-height: 1.75rem; padding: .2rem .75rem; }
   .chip { padding: .25rem .65rem; }
   .chip .x { padding: 0 .3rem; margin-right: -.3rem; font-size: 1.05rem; line-height: 1; }
   .actions button.quiet { padding: .4rem .8rem; }

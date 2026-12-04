@@ -1117,7 +1117,8 @@ async fn the_front_page_shows_what_the_site_has() {
     assert!(cards[0].contains(r#"<a href="/squads" class="button">Start a squad</a>"#));
     assert!(cards[1].contains(r#"<h2><a href="/auctions">Auction house</a></h2>"#));
     // No squad form or lists of its own; those are on the squads page.
-    assert!(!page.contains("<form"), "{page}");
+    let main = page.split("<main>").nth(1).unwrap();
+    assert!(!main.contains("<form"), "{main}");
 
     let example = page.split("What a squad looks like").nth(1).unwrap();
     assert_eq!(example.matches("class=\"member ").count(), 3, "{example}");
@@ -1193,6 +1194,115 @@ async fn the_recent_cookie_is_secure_behind_https() {
             .unwrap()
             .contains("; Secure")
     );
+}
+
+#[tokio::test]
+async fn the_theme_switch_remembers_a_fixed_theme() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+
+    // Every page offers it, following the system until picked.
+    let (_, page) = app.get(&squad).await;
+    assert!(page.contains(r#"class="theme-switch"#), "{page}");
+    assert!(page.contains(r#"<html lang="en">"#), "{page}");
+    assert!(
+        page.contains(r#"value="auto" class="theme-option on" aria-pressed="true""#),
+        "{page}"
+    );
+
+    // Picking one sets the cookie and goes back to the page.
+    let r = app
+        .post("/theme", &[("theme", "dark"), ("next", &squad)])
+        .await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    assert_eq!(r.headers()[header::LOCATION], squad.as_str());
+    let set = r.headers()[header::SET_COOKIE].to_str().unwrap().to_owned();
+    assert!(
+        set.starts_with("zesquad_theme=dark;") && set.contains("SameSite=Lax"),
+        "{set}"
+    );
+    let page = app
+        .get_with(&squad, "zesquad_theme=dark")
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        page.contains(r#"<html lang="en" data-theme="dark">"#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"value="dark" class="theme-option on" aria-pressed="true""#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r##"content="#15140f" data-for="dark" media="all""##),
+        "{page}"
+    );
+
+    // Auto forgets it; a cookie it doesn't know is auto too, and so is anywhere but here.
+    let r = app
+        .post(
+            "/theme",
+            &[("theme", "auto"), ("next", "https://evil.example/")],
+        )
+        .await;
+    assert_eq!(r.headers()[header::LOCATION], "/");
+    let set = r.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(
+        set.starts_with("zesquad_theme=;") && set.contains("Max-Age=0"),
+        "{set}"
+    );
+    let page = app
+        .get_with(&squad, "zesquad_theme=<b>")
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(page.contains(r#"<html lang="en">"#), "{page}");
+}
+
+#[tokio::test]
+async fn the_password_page_has_the_theme_switch_too() {
+    let app = app_with(false, Some(PASSWORD)).await;
+    // Picking needs no session, and the login page shows the pick.
+    let r = app
+        .post(
+            "/theme",
+            &[("theme", "light"), ("next", "/login?next=%2Fsquads")],
+        )
+        .await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    assert_eq!(r.headers()[header::LOCATION], "/login?next=%2Fsquads");
+    let page = app
+        .get_with("/login?next=%2Fsquads", "zesquad_theme=light")
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert!(
+        page.contains(r#"<html lang="en" data-theme="light">"#),
+        "{page}"
+    );
+    assert!(
+        page.contains(r#"name="next" value="/login?next=%2Fsquads""#),
+        "{page}"
+    );
+}
+
+#[tokio::test]
+async fn the_theme_cookie_is_secure_behind_https() {
+    let app = app(false).await;
+    let r = app
+        .http
+        .post(format!("{}/theme", app.base))
+        .header("x-forwarded-proto", "https")
+        .form(&[("theme", "light")])
+        .send()
+        .await
+        .unwrap();
+    let set = r.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(set.contains("; Secure"), "{set}");
 }
 
 #[tokio::test]

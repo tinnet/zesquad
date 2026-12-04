@@ -31,6 +31,7 @@ pub mod sparkline;
 pub mod squad_id;
 pub mod tags;
 pub mod text;
+pub mod theme;
 pub mod time_of_day;
 
 pub use name::{CharacterName, NameError};

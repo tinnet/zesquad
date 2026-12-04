@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en"{% if nav.theme.is_fixed() %} data-theme="{{ nav.theme.as_str() }}"{% endif %}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -16,13 +16,15 @@
   {%- endblock %}
   <meta property="og:site_name" content="zesquad">
   <meta property="og:type" content="website">
-  <meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#15140f" media="(prefers-color-scheme: dark)">
+  {#- The browser's own bar: the system's colours, or the picked theme's (theme.js swaps these). #}
+  <meta name="theme-color" content="#f6f4ef" data-for="light" media="{% match nav.theme %}{% when Theme::Auto %}(prefers-color-scheme: light){% when Theme::Light %}all{% when Theme::Dark %}not all{% endmatch %}">
+  <meta name="theme-color" content="#15140f" data-for="dark" media="{% match nav.theme %}{% when Theme::Auto %}(prefers-color-scheme: dark){% when Theme::Light %}not all{% when Theme::Dark %}all{% endmatch %}">
   <link rel="icon" href="{{ crate::assets::base() }}/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="{{ crate::assets::base() }}/style.css">
   <script src="{{ crate::assets::base() }}/htmx-2.0.11.min.js" defer></script>
   <script src="{{ crate::assets::base() }}/slow-down.js" defer></script>
   <script src="{{ crate::assets::base() }}/time-zone.js" defer></script>
+  <script src="{{ crate::assets::base() }}/theme.js" defer></script>
 </head>
 <body>
   <header class="site">
@@ -39,6 +41,12 @@
       <form method="post" action="/logout"><button type="submit" class="quiet">Log out</button></form>
       {%- endif %}
     </div>
+    <form method="post" action="/theme" class="theme-switch" role="group" aria-label="Colour theme">
+      <input type="hidden" name="next" value="{{ nav.here }}">
+      {%- for t in Theme::ALL %}
+      <button type="submit" name="theme" value="{{ t.as_str() }}" class="theme-option{% if nav.theme == t %} on{% endif %}" aria-pressed="{{ nav.theme == t }}">{{ t.label() }}</button>
+      {%- endfor %}
+    </form>
   </header>
   <main>
     {% block content %}{% endblock %}

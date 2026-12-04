@@ -379,6 +379,14 @@ either.
 Static files are served under `/static/<version>/` with a one-year cache in release builds, so a
 new version is never stuck behind old CSS.
 
+Every colour in `style.css` is a `light-dark()` pair, so the page follows the system's light or
+dark setting. The header's switch (Auto, Light, Dark; `zesquad_core::theme`) pins one: it posts
+to `/theme`, which keeps the pick in a `zesquad_theme` cookie for a year (Auto clears it) and
+redirects back, and pages then render `data-theme` on `<html>`, which sets `color-scheme`, and
+the matching `theme-color`. `static/theme.js` does the same in place, without the round trip,
+so a squad page being polled isn't reloaded. `/theme` needs no session, so the shared-password
+page has the switch too.
+
 A character's page (`/s/{squad}/c/{page_id}`, `character.html`) belongs to the squad, so it's
 seen by whoever can see the squad and 404s for a character the squad doesn't have. `page_id`
 is 16 random hex digits per squad and character (`characters.page_id`), so pages can't be

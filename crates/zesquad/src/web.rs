@@ -33,6 +33,7 @@ use zesquad_core::roster::{self as order, Sort};
 use zesquad_core::sales;
 use zesquad_core::sparkline::{Sparkline, sparkline};
 use zesquad_core::tags::{self, CharacterTag, Colour, TagGroup};
+use zesquad_core::theme::{self, Theme};
 use zesquad_core::time_of_day::{self, Zone};
 use zesquad_core::{CharacterName, MAX_TAG, Region, SquadName, Tag, parse_tags, split_tags};
 
@@ -75,7 +76,9 @@ pub fn router(state: AppState) -> Router {
         .route("/static/{version}/{*path}", get(crate::assets::serve))
         .route("/login", get(login_page).post(login))
         // Logging out needs no session: it only clears the cookie.
-        .route("/logout", post(logout));
+        .route("/logout", post(logout))
+        // Nor does picking a theme, which the login page offers too.
+        .route("/theme", post(set_theme));
     let protected = Router::new()
         .route("/", get(index))
         .route("/auctions", get(auctions_page))
@@ -268,6 +271,8 @@ pub struct Nav {
     pub user: Option<db::User>,
     /// This page, to come back to after logging in.
     pub here: String,
+    /// The colour theme this browser picked.
+    pub theme: Theme,
     origin: Option<String>,
 }
 
@@ -292,7 +297,23 @@ impl Nav {
             login: state.login.is_some(),
             user,
             here: zesquad_core::redirect::safe_next(Some(here)).to_owned(),
+            theme: Self::theme_of(headers),
             origin: host.and_then(|host| zesquad_core::link::origin(https, host)),
+        }
+    }
+
+    /// The theme the request's cookie asks for.
+    fn theme_of(headers: &HeaderMap) -> Theme {
+        crate::auth::cookie(headers, theme::COOKIE).map_or(Theme::Auto, Theme::parse)
+    }
+
+    /// For the shared-password page, which shows no account links: just the theme switch,
+    /// coming back to `here`.
+    fn bare(headers: &HeaderMap, here: String) -> Self {
+        Self {
+            here,
+            theme: Self::theme_of(headers),
+            ..Self::default()
         }
     }
 
@@ -1047,13 +1068,17 @@ struct LoginQuery {
     next: Option<String>,
 }
 
-async fn login_page(State(state): State<AppState>, Query(q): Query<LoginQuery>) -> Response {
+async fn login_page(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<LoginQuery>,
+) -> Response {
     let next = zesquad_core::redirect::safe_next(q.next.as_deref()).to_owned();
     if state.auth.is_none() {
         return Redirect::to(&next).into_response();
     }
     LoginPage {
-        nav: Nav::default(),
+        nav: Nav::bare(&headers, login_path(&next)),
         next,
         wrong: false,
     }
@@ -1064,6 +1089,38 @@ async fn login_page(State(state): State<AppState>, Query(q): Query<LoginQuery>) 
 struct LoginForm {
     password: String,
     next: Option<String>,
+}
+
+/// The shared-password page, coming back to `next` after.
+fn login_path(next: &str) -> String {
+    format!("/login?next={}", urlencode(next))
+}
+
+#[derive(Deserialize)]
+struct ThemeForm {
+    theme: String,
+    next: Option<String>,
+}
+
+/// Remembers the theme picked in the header, then goes back to the page it was picked on. With
+/// script, `theme.js` sets the cookie itself and this isn't asked.
+async fn set_theme(headers: HeaderMap, Form(form): Form<ThemeForm>) -> Response {
+    let next = zesquad_core::redirect::safe_next(form.next.as_deref()).to_owned();
+    let picked = Theme::parse(&form.theme);
+    let secure = crate::auth::secure(&headers);
+    let cookie = if picked.is_fixed() {
+        format!(
+            "{}={}; Path=/; Max-Age=31536000; SameSite=Lax{secure}",
+            theme::COOKIE,
+            picked.as_str()
+        )
+    } else {
+        format!(
+            "{}=; Path=/; Max-Age=0; SameSite=Lax{secure}",
+            theme::COOKIE
+        )
+    };
+    ([(header::SET_COOKIE, cookie)], Redirect::to(&next)).into_response()
 }
 
 async fn login(
@@ -1081,7 +1138,7 @@ async fn login(
     }
     crate::auth::wrong_password_delay().await;
     let page = LoginPage {
-        nav: Nav::default(),
+        nav: Nav::bare(&headers, login_path(&next)),
         next,
         wrong: true,
     };
