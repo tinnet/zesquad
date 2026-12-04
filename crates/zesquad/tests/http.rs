@@ -4181,7 +4181,7 @@ async fn the_auction_overview_shows_moves_gaps_bargains_and_big_markets() {
     let us = overview_lists(&page);
     assert!(page.contains("Nothing yet: this needs two whole days of prices."));
     assert!(
-        page.contains("The typical price over a whole day. Biggest first"),
+        page.contains("The typical price over a whole day, biggest first"),
         "no day named"
     );
     assert!(us[0].1.is_empty() && us[1].1.is_empty());
@@ -4511,6 +4511,33 @@ async fn an_items_page_shows_its_hours_of_the_day() {
     // Nine in ten cells are at 0%, so the scale is the least it goes, 10%: a copper either
     // way doesn't read as a pattern.
     assert!(page.contains("full colour at ±10% or more"));
+    // Each chart says how to read it, and folds how it's worked out with the doc on it.
+    let folds = method_folds(&page);
+    let docs: Vec<&str> = folds.iter().map(|(_, doc)| doc.as_str()).collect();
+    assert_eq!(
+        docs,
+        [
+            "architecture.md#an-items-page",
+            "time-of-day.md",
+            "time-of-day.md"
+        ],
+        "candles, time of day, heatmap"
+    );
+    assert!(
+        folds[0]
+            .0
+            .contains("Each candle opens where the one before closed")
+    );
+    assert!(
+        folds[1]
+            .0
+            .contains("measured against the median of the 24 hours around it")
+    );
+    assert!(
+        folds[2]
+            .0
+            .contains("within nine hours of the first or last snapshot kept")
+    );
 
     // Read in US Eastern time, Light Leather's dip is at 22:00, and the links keep the clock.
     let (_, page) = app
@@ -5053,6 +5080,66 @@ async fn rising_and_falling_share_one_hint() {
 }
 
 #[tokio::test]
+async fn the_overview_folds_how_its_lists_are_worked_out() {
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    seed_overview(&app.db().await).await;
+    let (_, page) = app.get("/auctions").await;
+
+    // Each long hint says how to read its list; the thresholds wait in a fold, with the doc
+    // that explains them in full. Short ones stay as they are.
+    let overview = &page[page.find(r#"<div class="overview-grid">"#).unwrap()..];
+    let folds =
+        method_folds(&overview[..overview.find(r#"<details class="collecting">"#).unwrap()]);
+    let docs: Vec<&str> = folds.iter().map(|(_, doc)| doc.as_str()).collect();
+    assert_eq!(
+        docs,
+        [
+            "architecture.md#auction-prices",
+            "architecture.md#auction-prices",
+            "architecture.md#sales",
+            "crafting.md",
+        ]
+    );
+    assert!(
+        folds[0]
+            .0
+            .contains("Only items with 20 units in 5 auctions up and 10 sold on both days"),
+        "{}",
+        folds[0].0
+    );
+    assert!(
+        folds[1]
+            .0
+            .contains("Only items with 5 auctions up and 10 sold a day on each side"),
+        "{}",
+        folds[1].0
+    );
+    assert!(
+        folds[2].0.contains("ones bought within the hour"),
+        "{}",
+        folds[2].0
+    );
+    assert!(folds[3].0.contains("5% cut"), "{}", folds[3].0);
+
+    // How prices are collected links its docs too.
+    let collecting = &page[page.find(r#"<details class="collecting">"#).unwrap()..];
+    for doc in [
+        "architecture.md#auction-prices",
+        "architecture.md#sales",
+        "battlenet-api.md#auction-houses",
+    ] {
+        assert!(
+            collecting.contains(&format!(
+                r#"href="https://github.com/tinnet/zesquad/blob/main/docs/{doc}""#
+            )),
+            "{doc}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn the_auction_pages_get_a_wider_column() {
     let app = app_with_auctions(true, None, true).await;
     app.wait_for("/auctions/items/2318?region=eu", "Light Leather")
@@ -5113,12 +5200,31 @@ fn overview_lists(page: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Where each overview list's rows link, in order.
+/// The method folds in a part of a page: each one's text and the doc it links to, on GitHub.
+fn method_folds(part: &str) -> Vec<(String, String)> {
+    const DOCS: &str = "https://github.com/tinnet/zesquad/blob/main/docs/";
+    part.split(r#"<details class="method"#)
+        .skip(1)
+        .map(|d| {
+            let d = &d[..d.find("</details>").unwrap()];
+            assert!(d.contains("<summary>How it's worked out</summary>"), "{d}");
+            let href = d
+                .split(r#"<a href=""#)
+                .nth(1)
+                .map_or("", |a| &a[..a.find('"').unwrap()]);
+            assert!(href.starts_with(DOCS), "{d}");
+            (text_of(d), href[DOCS.len()..].to_owned())
+        })
+        .collect()
+}
+
+/// Where each overview list's rows link, in order (not its hint's doc link).
 fn overview_links(page: &str) -> Vec<Vec<String>> {
     page.split(r#"<section class="overview-list">"#)
         .skip(1)
         .map(|s| {
-            s[..s.find("</section>").unwrap()]
+            let s = &s[..s.find("</section>").unwrap()];
+            s[s.find("<tbody>").unwrap_or(s.len())..]
                 .split(r#"<a href=""#)
                 .skip(1)
                 .map(|a| a[..a.find('"').unwrap()].replace("&#38;", "&"))
@@ -5625,6 +5731,20 @@ async fn the_selling_ladder_skips_to_picks_far_up_it() {
         "{text}"
     );
     assert_eq!(table.matches("<tr").count(), 1 + 10 + 4 + 1, "{table}");
+    // How to read the ladder, then how the waits are worked out, folded, with the doc.
+    let selling = &page[page.find(r#"<section class="panel selling">"#).unwrap()..];
+    let selling = &selling[..selling.find("</section>").unwrap()];
+    assert!(selling.contains("match a price rather than undercut it. The waits are a best case."));
+    let folds = method_folds(selling);
+    assert_eq!(folds.len(), 1);
+    assert_eq!(folds[0].1, "selling.md");
+    assert!(
+        folds[0]
+            .0
+            .contains("A listing sells once the units under it are bought"),
+        "{}",
+        folds[0].0
+    );
 
     // What to list it at comes first, under the figures; then the charts it's read from,
     // then the other houses.
@@ -5907,6 +6027,16 @@ async fn a_crafted_items_page_prices_its_reagents() {
         page.contains(r#"href="/auctions/items/249399?region=eu&#38;house=110&#38;res=hour""#),
         "{page}"
     );
+    assert!(
+        text.contains(
+            "How it's worked out The cut is 5% of each sale: Classic's, not verified on Forever."
+        ),
+        "{text}"
+    );
+    let crafting = &page[page.find(r#"<section class="panel crafting">"#).unwrap()..];
+    let folds = method_folds(&crafting[..crafting.find("</section>").unwrap()]);
+    assert_eq!(folds.len(), 1);
+    assert_eq!(folds[0].1, "crafting.md");
 
     // Felcloth isn't on sale: no profit to work out.
     let (_, page) = app.get("/auctions/items/14342?region=eu&house=110").await;

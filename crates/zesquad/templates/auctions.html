@@ -12,13 +12,28 @@
 </span>
 {%- endmacro -%}
 
+{#- A list's hint: how to read it, then how it's worked out folded under it (native, no
+    script), with the doc that explains it in full. -#}
+{%- macro hint(h, class) %}
+  {%- if !h.read.is_empty() %}
+  <p class="hint{{ class }}">{{ h.read }}</p>
+  {%- endif %}
+  {%- if !h.method.is_empty() %}
+  <details class="method{{ class }}">
+    <summary>How it's worked out</summary>
+    <p class="hint">{{ h.method }}</p>
+    {%- if let Some((href, what)) = h.doc %}
+    <p class="hint doc">In full: <a href="{{ href }}">{{ what }}</a>, on GitHub.</p>
+    {%- endif %}
+  </details>
+  {%- endif %}
+{%- endmacro -%}
+
 {#- One of the overview's lists: its title, its hint when it has its own, its rows. -#}
 {%- macro list(l) %}
 <section class="overview-list">
   <h3>{{ l.title }}</h3>
-  {%- if !l.hint.is_empty() %}
-  <p class="hint">{{ l.hint }}</p>
-  {%- endif %}
+  {%- call hint(l.hint, "") %}{% endcall %}
   {%- if l.rows.is_empty() %}
   <p class="empty">{{ l.empty }}</p>
   {%- else %}
@@ -89,7 +104,7 @@
 </div>
 <div class="overview-grid">
 <div class="overview-pair">
-  <p class="hint shared">{{ o.moves.hint }}</p>
+  {%- call hint(o.moves.hint, " shared") %}{% endcall %}
   {%- for l in o.moves.lists %}{% call list(l) %}{% endcall %}{% endfor %}
 </div>
 {%- for l in o.lists %}{% call list(l) %}{% endcall %}{% endfor %}
@@ -104,6 +119,7 @@
 {%- if enabled %}
 <p class="hint">Prices are collected from Battle.net about hourly. Snapshots are kept for two weeks, then only daily prices. Sales are estimated by matching each auction from one hourly dump to the next.</p>
 {%- endif %}
+<p class="hint doc">In full, on GitHub: <a href="{{ docs::PRICES }}">how prices are collected and ranked</a>, <a href="{{ docs::SALES }}">how sales are estimated</a> and <a href="{{ docs::BATTLENET }}">what Battle.net's auction data holds</a>.</p>
 <div class="table-wrap">
 <table class="data">
   <thead>

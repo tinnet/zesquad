@@ -4369,6 +4369,44 @@ fn hours_chart(p: &time_of_day::Profile, zone: &Zone, now: i64) -> Option<HoursC
 
 // ---- auction overview ----
 
+/// The method docs the auction pages link to, on GitHub as the repo is public.
+mod docs {
+    pub const SELLING: &str = "https://github.com/tinnet/zesquad/blob/main/docs/selling.md";
+    pub const TIME_OF_DAY: &str = "https://github.com/tinnet/zesquad/blob/main/docs/time-of-day.md";
+    pub const CRAFTING: &str = "https://github.com/tinnet/zesquad/blob/main/docs/crafting.md";
+    pub const PRICES: &str =
+        "https://github.com/tinnet/zesquad/blob/main/docs/architecture.md#auction-prices";
+    pub const ITEM_PAGE: &str =
+        "https://github.com/tinnet/zesquad/blob/main/docs/architecture.md#an-items-page";
+    pub const SALES: &str =
+        "https://github.com/tinnet/zesquad/blob/main/docs/architecture.md#sales";
+    pub const BATTLENET: &str =
+        "https://github.com/tinnet/zesquad/blob/main/docs/battlenet-api.md#auction-houses";
+}
+
+/// A list's note: one sentence on how to read it, and how it's worked out folded under it.
+struct Hint {
+    read: String,
+    /// Behind "How it's worked out"; empty when there's nothing more to say.
+    method: String,
+    /// The doc that explains it in full: its link and what it explains.
+    doc: Option<(&'static str, &'static str)>,
+}
+
+impl Hint {
+    fn read(read: impl Into<String>) -> Self {
+        Self {
+            read: read.into(),
+            method: String::new(),
+            doc: None,
+        }
+    }
+
+    fn none() -> Self {
+        Self::read(String::new())
+    }
+}
+
 /// What's going on in some of a region's houses, when nothing was searched.
 struct Overview {
     /// Region, faction and ruleset, each a row of choices.
@@ -4381,7 +4419,7 @@ struct Overview {
 
 /// The overview's rising and falling lists, read the same way: one hint for both.
 struct Moves {
-    hint: String,
+    hint: Hint,
     lists: [OverviewList; 2],
 }
 
@@ -4488,7 +4526,7 @@ fn overview_filters(region: Region, scope: auctions::Scope) -> Vec<Filter> {
 struct OverviewList {
     title: &'static str,
     /// Under the title; empty when a shared one says it (see [`Moves`]).
-    hint: String,
+    hint: Hint,
     /// Said when the list is empty.
     empty: &'static str,
     /// The figure columns' headers.
@@ -4620,16 +4658,20 @@ fn item_row(
 }
 
 /// The overview's gaps hint, with [`market::MIN_AUCTIONS`] and [`market::MIN_SOLD`].
-fn gaps_hint() -> String {
-    format!(
-        "The same item now on both factions' houses of a ruleset, the side where it's \
-         cheaper, and by how much. Biggest first by the difference times the units \
-         on sale. Only items with {} auctions up and {} sold a day \
-         on each side. A neutral auction house can carry it across. The faction filter doesn't \
-         narrow this one: it always compares both.",
-        market::MIN_AUCTIONS,
-        market::MIN_SOLD,
-    )
+fn gaps_hint() -> Hint {
+    Hint {
+        read: "The same item now on both factions' houses of a ruleset, whatever the faction \
+               filter, and the side where it's cheaper. A neutral auction house can carry it \
+               across."
+            .to_owned(),
+        method: format!(
+            "Biggest first by the difference times the units on sale. Only items with {} \
+             auctions up and {} sold a day on each side.",
+            market::MIN_AUCTIONS,
+            market::MIN_SOLD,
+        ),
+        doc: Some((docs::PRICES, "how the overview's lists are made")),
+    }
 }
 
 fn overview_lists(
@@ -4659,23 +4701,28 @@ fn overview_lists(
         let label = auctions::day_label;
         format!(": {} against {}, UTC", label(day), label(day - 1))
     });
-    let moves_hint = format!(
-        "The typical price over a whole day{days}. Biggest first by the money involved, the \
-         change times the units on sale. Only items with {} units in {} auctions up and {} sold \
-         on both days. A rise to {big} times the price or more reads ×{big} and up rather \
-         than a percentage.",
-        market::MIN_UNITS,
-        market::MIN_AUCTIONS,
-        market::MIN_SOLD,
-        big = market::BIG_RISE,
-    );
+    let moves_hint = Hint {
+        read: format!(
+            "The typical price over a whole day{days}, biggest first by the money involved."
+        ),
+        method: format!(
+            "The money involved is the change times the units on sale. Only items with {} \
+             units in {} auctions up and {} sold on both days. A rise to {big} times the price \
+             or more reads ×{big} and up rather than a percentage.",
+            market::MIN_UNITS,
+            market::MIN_AUCTIONS,
+            market::MIN_SOLD,
+            big = market::BIG_RISE,
+        ),
+        doc: Some((docs::PRICES, "how the overview's lists are made")),
+    };
     let no_days = "Nothing yet: this needs two whole days of prices.";
     let moves = Moves {
         hint: moves_hint,
         lists: [("Rising", &r.rising), ("Falling", &r.falling)].map(|(title, moves)| {
             OverviewList {
                 title,
-                hint: String::new(),
+                hint: Hint::none(),
                 empty: no_days,
                 heads: vec!["Day before", "Last day", "Change"],
                 rows: moves.iter().map(move_row).collect(),
@@ -4686,7 +4733,7 @@ fn overview_lists(
         gaps_list(r, (region, scope), known),
         OverviewList {
             title: "Under the vendor price",
-            hint: "Listings now that cost less than a vendor pays for them.".to_owned(),
+            hint: Hint::read("Listings now that cost less than a vendor pays for them."),
             empty: "Nothing is listed below what a vendor pays right now.",
             heads: vec!["Cheapest", "Vendor pays", "Profit"],
             rows: r
@@ -4701,12 +4748,12 @@ fn overview_lists(
         },
         OverviewList {
             title: "Biggest markets",
-            hint: format!(
+            hint: Hint::read(format!(
                 "What's on sale now in {}, by its worth at the median price. Only items with \
                  {} auctions up.",
                 scope.houses(),
                 market::MIN_AUCTIONS,
-            ),
+            )),
             empty: "No prices yet.",
             heads: vec!["Units", "Worth"],
             rows: r
@@ -4790,14 +4837,20 @@ fn sold_list(
 ) -> OverviewList {
     OverviewList {
         title: "Most sold",
-        hint: format!(
-            "What sold for the most over the last 24 hours in {}, per day: units in all of them \
-             together (an item's page counts one house, over a week), worth the typical price \
-             now or what they asked, whichever is less. An estimate: auctions gone from one \
-             hourly dump to the next while they still had hours left, so bought or cancelled \
-             (gear relisted counts again); ones bought within the hour aren't seen.",
-            scope.houses()
-        ),
+        hint: Hint {
+            read: format!(
+                "What sold for the most over the last 24 hours in {}, per day. An estimate: \
+                 Battle.net doesn't say what sold.",
+                scope.houses()
+            ),
+            method: "Units in all of them together (an item's page counts one house, over a \
+                     week), worth the typical price now or what they asked, whichever is less. \
+                     Sold means gone from one hourly dump to the next while it still had hours \
+                     left, so bought or cancelled (gear relisted counts again); ones bought \
+                     within the hour aren't seen."
+                .to_owned(),
+            doc: Some((docs::SALES, "how sales are estimated")),
+        },
         empty: "Nothing yet: this needs a few hours of hourly dumps to compare.",
         heads: vec!["Units a day", "Worth a day"],
         rows: r
@@ -4828,12 +4881,17 @@ fn crafts_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList 
     };
     OverviewList {
         title: "Cooldown crafts",
-        hint: format!(
-            "Crafts that can only be made every day or few: the reagents bought at their median \
-             price now against the result sold at its, less the auction house's {}% cut. Each \
-             in its most profitable house.",
-            market::CUT_PERCENT
-        ),
+        hint: Hint {
+            read: "Crafts that can only be made every day or few, each in its most profitable \
+                   house."
+                .to_owned(),
+            method: format!(
+                "The reagents bought at their median price now against the result sold at its, \
+                 less the auction house's {}% cut.",
+                market::CUT_PERCENT
+            ),
+            doc: Some((docs::CRAFTING, "how a craft's profit is worked out")),
+        },
         empty: "No house has these crafts' reagents and results on sale.",
         heads: vec!["Reagents", "Sells for", "Profit"],
         rows: r

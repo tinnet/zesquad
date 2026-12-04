@@ -162,6 +162,11 @@ price in each house now, a line of it over the last seven days (an SVG path draw
 each name is what a vendor pays (the tooltip's price; see Items in `docs/battlenet-api.md`).
 Money is shown with coins like the game, empty coins left out.
 
+Each list and chart on the auction pages has a hint that says in a sentence how to read it;
+how it's worked out (thresholds, estimates, caveats) is folded under it in a native
+`<details>` ("How it's worked out"), linking the doc here that explains it in full on GitHub
+(`web::docs`). Move or rename a heading those links point at and update them.
+
 Without a search the page shows a market overview of one region (`?region=`, the default region
 first), ranked in `zesquad_core::market`, eight items a list, each linking to its page (below). Three
 rows of filters above it, Region, Faction (`?faction=alliance|horde`) and Ruleset

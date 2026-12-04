@@ -321,6 +321,13 @@ form.htmx-request button { cursor: progress; }
 .actions { display: flex; gap: .4rem; justify-content: flex-end; }
 
 details summary { cursor: pointer; color: var(--muted); font-size: .9rem; }
+summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: .2rem; }
+/* How a chart or list is worked out: folded under the line that says how to read it. */
+.method { margin: .35rem 0 0; }
+.method > summary { width: fit-content; font-size: .8rem; }
+.method > summary:hover { color: var(--text); }
+.method > .hint { margin: .35rem 0 0; font-size: .8rem; }
+.method[open] { margin-bottom: .5rem; }
 details h3 { font-size: .95rem; margin: .75rem 0 .25rem; }
 .collecting { margin: 2.5rem 0 1rem; }
 .collecting .error { font-size: inherit; }
@@ -419,10 +426,13 @@ a.guild:hover { color: var(--text); }
 .overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(28rem, 100%), 1fr)); gap: .5rem 2rem; }
 /* Rising and falling: one row of the grid's columns, under the hint they share. */
 .overview-pair { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: inherit; }
-.overview-pair .hint.shared { grid-column: 1 / -1; margin: 1rem 0 -.5rem; font-size: .8rem; }
+.overview-pair .hint.shared { grid-column: 1 / -1; margin: 1rem 0 0; font-size: .8rem; }
+.overview-pair .method.shared { grid-column: 1 / -1; margin-bottom: -.5rem; }
 .overview-list { min-width: 0; }
 .overview-list h3 { margin: 1rem 0 .1rem; }
 .overview-list .hint { margin: 0 0 .5rem; font-size: .8rem; }
+.overview-list .method { margin: -.25rem 0 .5rem; }
+.overview-list .method > .hint { margin: .35rem 0 0; }
 .overview-list .table-wrap { margin: 0; }
 .data.market { font-size: .85rem; }
 .data.market th, .data.market td { padding: .35rem .5rem; }
@@ -452,10 +462,11 @@ a.guild:hover { color: var(--text); }
 /* A note in parts breaks between them, not inside one: "09:24 CET," over "5 minutes ago". */
 .stat-tile dd.note > span { white-space: nowrap; }
 .panel.candles { padding: 1rem; margin-top: 1rem; }
-/* Wide: a chart or table with its notes beside it, rather than stretched under them. */
+/* Wide: a chart or table with its notes beside it, rather than stretched under them;
+   narrow, as the notes are a line on how to read it and a fold. */
 @media (min-width: 66rem) {
-  .beside { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 20rem); gap: .5rem 1.5rem; align-items: start; }
-  .beside > .hint { margin-top: 0; }
+  .beside { display: grid; grid-template-columns: minmax(0, 1fr) minmax(13rem, 16rem); gap: .5rem 1.5rem; align-items: start; }
+  .beside > .hint, .beside > .notes > .hint:first-child { margin-top: 0; }
   .beside > .heatmap { margin-top: 0; }
   .beside + .beside { margin-top: 1.25rem; }
 }
