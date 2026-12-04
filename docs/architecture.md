@@ -275,7 +275,9 @@ their notes beside them.
 - The chart is SVG drawn on the server like the sparklines, the candles evenly spaced (gaps in
   collecting are left out, like a trading chart), the price levels round numbers just outside
   the range, a dashed line at the last close. Each candle's figures are its `<title>`, so
-  hovering shows them without script.
+  hovering shows them without script; for keyboards, touch and screen readers the last 24
+  candles' figures are also a table folded under the chart ("Show the figures"), as are the
+  time of day's hours and the heatmap's cells. Candle times are UTC.
 - Time of day (`zesquad_core::time_of_day`, `db::item_hours`): the two weeks' snapshots by
   hour of the day on the visitor's clock (picked with `?tz=`, else the browser's from
   `static/time-zone.js`, else realm time). Each snapshot is measured against

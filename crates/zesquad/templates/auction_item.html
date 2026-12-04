@@ -164,7 +164,7 @@
     {%- endfor %}
   </svg>
   <div class="notes">
-  <p class="hint">Over {{ span }}: hollow green candles closed higher, solid red ones lower. Hover a candle for its figures.</p>
+  <p class="hint">Over {{ span }}, times in UTC: hollow green candles closed higher, solid red ones lower. Hover a candle for its figures, or show them as a table under the chart.</p>
   <details class="method">
     <summary>How it's worked out</summary>
     <p class="hint">Each candle opens where the one before closed and closes at the last snapshot's median; the wicks reach the highest and lowest median in between. Under it, units on sale at each candle's end (a day's average, for days older than a week), then units sold, estimated from auctions gone between hourly dumps.</p>
@@ -172,6 +172,21 @@
   </details>
   </div>
   </div>
+  {#- The tooltips' figures, for keyboards, touch and screen readers. #}
+  <details class="figures">
+    <summary>Show the figures</summary>
+    <div class="table-wrap">
+    <table class="data figures">
+      <caption>{% if ch.candles > ch.figures.len() %}The last {{ ch.figures.len() }} of {{ ch.candles }} candles{% else %}Every candle{% endif %}, newest first</caption>
+      <thead><tr><th>Candle (UTC)</th><th class="num">Open</th><th class="num">High</th><th class="num">Low</th><th class="num">Close</th><th class="num">Lowest listing</th><th class="num">On sale</th><th class="num">Sold</th></tr></thead>
+      <tbody>
+        {%- for f in ch.figures %}
+        <tr><th scope="row">{{ f.when }}</th><td class="num">{% call coins(f.open) %}{% endcall %}</td><td class="num">{% call coins(f.high) %}{% endcall %}</td><td class="num">{% call coins(f.low) %}{% endcall %}</td><td class="num">{% call coins(f.close) %}{% endcall %}</td><td class="num">{% call coins(f.lowest) %}{% endcall %}</td><td class="num">{{ f.on_sale }}</td><td class="num">{{ f.sold }}</td></tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+    </div>
+  </details>
   {%- else %}
   <p class="empty">Nothing collected for this item in this house over {{ span }}.</p>
   {%- endif %}
@@ -216,7 +231,7 @@
     <path class="house" d="{{ b.house }}"/>
   </svg>
   <div class="notes">
-  <p class="hint">Each hour of the day in {{ zone }}. Where the shaded band sits wholly under 0%, that hour is reliably cheaper to buy in; wholly over it, dearer. Hover an hour for its figures.</p>
+  <p class="hint">Each hour of the day in {{ zone }}. Where the shaded band sits wholly under 0%, that hour is reliably cheaper to buy in; wholly over it, dearer. Hover an hour for its figures, or show them as a table under the chart.</p>
   <details class="method">
     <summary>How it's worked out</summary>
     <p class="hint">Over the snapshots kept (about two weeks), every snapshot is measured against the median of the 24 hours around it, so a price drifting over the week doesn't read as a time of day. The line is the lowest listing's typical distance from that, across the days, and the band its middle half. The dashed line is the median listing's. Under it, units of this item sold an hour (estimated, see the candles), and the whole house's as a line on its own scale, for when people trade at all.</p>
@@ -224,6 +239,23 @@
   </details>
   </div>
   </div>
+  <details class="figures">
+    <summary>Show the figures</summary>
+    <div class="table-wrap">
+    <table class="data figures">
+      <caption>Each hour of the day in {{ zone }}: the lowest listing's and the median's typical distance from the 24 hours around them, with the middle half under it</caption>
+      <thead><tr><th>Hour</th><th class="num">Lowest listing</th><th class="num">Median</th><th class="num">On sale</th><th class="num">Sold an hour</th><th class="num">House sold an hour</th></tr></thead>
+      <tbody>
+        {%- for f in hc.hour_figures %}
+        <tr><th scope="row">{{ f.hour }}</th>
+          <td class="num">{{ f.lowest.0 }}{% if !f.lowest.1.is_empty() %}<span class="sub">{{ f.lowest.1 }}</span>{% endif %}</td>
+          <td class="num">{{ f.median.0 }}{% if !f.median.1.is_empty() %}<span class="sub">{{ f.median.1 }}</span>{% endif %}</td>
+          <td class="num">{{ f.on_sale }}</td><td class="num">{{ f.sold }}</td><td class="num">{{ f.house_sold }}</td></tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+    </div>
+  </details>
   {%- endif %}
   {%- if let Some(h) = hc.heat %}
   <div class="beside">
@@ -256,6 +288,20 @@
   </details>
   </div>
   </div>
+  <details class="figures">
+    <summary>Show the figures</summary>
+    <div class="table-wrap">
+    <table class="data figures heat">
+      <caption>The lowest listing against the 24 hours around it, a row a day and a column an hour, in {{ zone }}; blank where nothing was measured</caption>
+      <thead><tr><th>Day</th>{% for hour in 0..24 %}<th class="num">{{ "{:02}"|format(hour) }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {%- for (day, cells) in hc.heat_figures %}
+        <tr><th scope="row">{{ day }}</th>{% for c in cells %}<td class="num">{{ c }}</td>{% endfor %}</tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+    </div>
+  </details>
   {%- endif %}
   {%- else if thin %}
   <p class="empty">Not enough trade in this item in this house to read the time of day: under {{ market::MIN_AUCTIONS }} auctions on sale or {{ market::MIN_SOLD }} sold a day, a few sellers' or buyers' habits would pass for a pattern.</p>

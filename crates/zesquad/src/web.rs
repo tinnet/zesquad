@@ -3343,6 +3343,40 @@ struct ItemChart {
     label_x: f64,
     /// Each candle's tooltip, in the bars' order.
     tips: Vec<String>,
+    /// The last [`FIGURE_CANDLES`] candles' figures as a table, newest first.
+    figures: Vec<CandleFigures>,
+    /// Candles in all.
+    candles: usize,
+}
+
+/// A candle's figures, for the table under the chart: what its tooltip says, for keyboards,
+/// touch and screen readers.
+struct CandleFigures {
+    /// When it starts, UTC: `Tue 24 Nov 14:00`.
+    when: String,
+    open: Money,
+    high: Money,
+    low: Money,
+    close: Money,
+    lowest: Money,
+    on_sale: u64,
+    sold: u64,
+}
+
+/// Candles in the figures table: a day of hourly ones.
+const FIGURE_CANDLES: usize = 24;
+
+/// An hour of the day's figures, for the table under the time of day chart.
+struct HourFigures {
+    /// `04:00`.
+    hour: String,
+    /// The lowest listing's and the median's distance from the 24 hours around them, with
+    /// their middle half: `−20%`, `−22% to −18%`; `–` and empty with too few days.
+    lowest: (String, String),
+    median: (String, String),
+    on_sale: String,
+    sold: String,
+    house_sold: String,
 }
 
 /// The listing panel, for what's on sale now.
@@ -3474,6 +3508,8 @@ struct HoursChart {
     label_x: f64,
     /// Each hour's tooltip, midnight first.
     tips: Vec<String>,
+    /// Each hour's figures as a table, midnight first.
+    hour_figures: Vec<HourFigures>,
     heat: Option<time_of_day::Heatmap>,
     /// Room left of the heatmap for the days.
     heat_left: f64,
@@ -3481,6 +3517,9 @@ struct HoursChart {
     heat_height: f64,
     /// Each cell's tooltip, in the cells' order.
     heat_tips: Vec<String>,
+    /// The heatmap as a table: a row a day (its label and each hour's percentage, empty
+    /// where nothing was measured), oldest first.
+    heat_figures: Vec<(String, Vec<String>)>,
     /// The heatmap's scale, both ways: `±10%`.
     heat_scale: String,
 }
@@ -4089,6 +4128,21 @@ fn item_stats(
 
 fn item_chart(candles: &[candles::Candle], res: candles::Resolution) -> Option<ItemChart> {
     let c = candles::chart(candles, res, CHART_SIZE)?;
+    let figures = candles
+        .iter()
+        .rev()
+        .take(FIGURE_CANDLES)
+        .map(|k| CandleFigures {
+            when: res.describe(k.start),
+            open: Money::from_copper(k.open),
+            high: Money::from_copper(k.high),
+            low: Money::from_copper(k.low),
+            close: Money::from_copper(k.close),
+            lowest: Money::from_copper(k.lowest),
+            on_sale: k.quantity,
+            sold: k.sold,
+        })
+        .collect();
     let tips = candles
         .iter()
         .map(|k| {
@@ -4112,6 +4166,8 @@ fn item_chart(candles: &[candles::Candle], res: candles::Resolution) -> Option<I
         height: CHART_SIZE.bottom() + CHART_LABELS_H,
         label_x: CHART_SIZE.plot_w + 6.0,
         tips,
+        figures,
+        candles: candles.len(),
     })
 }
 
@@ -4290,6 +4346,52 @@ async fn crafting(
     }))
 }
 
+/// The time of day chart's figures as tables: each hour's, and the heatmap's a row a day.
+/// `rate` writes a rate to so many digits.
+fn hour_figures(
+    p: &time_of_day::Profile,
+    rate: impl Fn(Option<f64>, usize) -> String,
+) -> (Vec<HourFigures>, Vec<(String, Vec<String>)>) {
+    use time_of_day::percent;
+    let middle = |s: Option<time_of_day::Spread>| {
+        s.map_or_else(
+            || ("–".to_owned(), String::new()),
+            |s| {
+                (
+                    percent(s.mid),
+                    format!("{} to {}", percent(s.low), percent(s.high)),
+                )
+            },
+        )
+    };
+    let hour_figures = p
+        .hours
+        .iter()
+        .map(|h| HourFigures {
+            hour: format!("{:02}:00", h.hour),
+            lowest: middle(h.lowest),
+            median: middle(h.median),
+            on_sale: h.on_sale.map_or_else(|| "–".to_owned(), |n| n.to_string()),
+            sold: rate(h.sold, 1),
+            house_sold: rate(h.house_sold, 0),
+        })
+        .collect();
+    let heat_figures = p
+        .days
+        .iter()
+        .map(|&day| {
+            let mut hours = vec![String::new(); 24];
+            for c in p.cells.iter().filter(|c| c.day == day) {
+                if let Some(cell) = usize::try_from(c.hour).ok().and_then(|h| hours.get_mut(h)) {
+                    *cell = percent(c.pct);
+                }
+            }
+            (auctions::day_label(day), hours)
+        })
+        .collect();
+    (hour_figures, heat_figures)
+}
+
 /// The hours of the day laid out, with each hour's and each cell's tooltip.
 fn hours_chart(p: &time_of_day::Profile, zone: &Zone, now: i64) -> Option<HoursChart> {
     use time_of_day::percent;
@@ -4332,6 +4434,7 @@ fn hours_chart(p: &time_of_day::Profile, zone: &Zone, now: i64) -> Option<HoursC
             )
         })
         .collect();
+    let (hour_figures, heat_figures) = hour_figures(p, rate);
     let heat_tips = heat.as_ref().map_or_else(Vec::new, |h| {
         h.cells
             .iter()
@@ -4355,6 +4458,7 @@ fn hours_chart(p: &time_of_day::Profile, zone: &Zone, now: i64) -> Option<HoursC
         height: HOURS_SIZE.bottom() + CHART_LABELS_H,
         label_x: HOURS_SIZE.plot_w + 6.0,
         tips,
+        hour_figures,
         heat_left: HEAT_LABELS_W,
         heat_width: HEAT_LABELS_W + HOURS_SIZE.plot_w,
         heat_height: heat.as_ref().map_or(0.0, |h| h.height) + CHART_LABELS_H,
@@ -4362,6 +4466,7 @@ fn hours_chart(p: &time_of_day::Profile, zone: &Zone, now: i64) -> Option<HoursC
             .as_ref()
             .map_or_else(String::new, |h| percent(h.scale).replace('+', "±")),
         heat_tips,
+        heat_figures,
         band,
         heat,
     })

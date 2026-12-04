@@ -758,3 +758,12 @@ img.icon { display: block; object-fit: cover; }
 p.back { margin: -.25rem 0 1rem; font-size: .9rem; }
 p.back a { text-decoration: none; }
 p.back a:hover { text-decoration: underline; }
+/* A chart's figures as a table, folded under it like how it's worked out. */
+.figures { margin: .75rem 0 0; }
+.figures > summary { width: fit-content; font-size: .8rem; }
+.figures > summary:hover { color: var(--text); }
+.figures .table-wrap { margin: .5rem 0 0; }
+.data.figures { font-size: .8rem; }
+.data.figures th, .data.figures td { padding: .3rem .6rem; }
+.data.figures caption { text-align: left; color: var(--muted); padding: 0 0 .35rem; caption-side: top; max-width: 70ch; }
+.data.figures.heat th, .data.figures.heat td { padding: .3rem .4rem; }

@@ -4559,6 +4559,89 @@ async fn an_items_page_shows_its_hours_of_the_day() {
     assert!(page.contains(r#"href="/auctions/items/2589?region=eu&#38;house=113&#38;res=hour""#));
 }
 
+#[tokio::test]
+async fn an_items_chart_figures_are_tables_too() {
+    use zesquad_core::auctions::DAY;
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let today = zesquad::db::now().div_euclid(DAY) * DAY;
+    seed_hours(&app.db().await, today).await;
+    let (_, page) = app.get("/auctions/items/2589?region=eu&house=113").await;
+
+    // What the tooltips say, in a table under each chart, for keyboards, touch and screen
+    // readers; the hints say how to get them, and the candles' that they're on UTC.
+    assert!(page.contains("a candle an hour, times in UTC:"));
+    assert!(page.contains("Hover a candle for its figures, or show them as a table"));
+    assert!(page.contains("Hover an hour for its figures, or show them as a table"));
+    let tables = figure_tables(&page);
+    assert_eq!(tables.len(), 3, "candles, hours, heatmap");
+
+    // The candles: the last day's, newest first, as the tooltips have them.
+    let (caption, rows) = &tables[0];
+    assert!(caption.starts_with("The last 24 of "), "{caption}");
+    assert!(caption.ends_with(" candles, newest first"), "{caption}");
+    assert_eq!(rows.len(), 24);
+    let candles = titles(&page, "<g class=\"bar ");
+    let newest = candles.last().unwrap();
+    assert!(newest.starts_with(&rows[0][0]), "{newest} {:?}", rows[0]);
+    assert_eq!(rows[0].len(), 8);
+    assert!(page.contains("<th>Candle (UTC)</th>"));
+
+    // The hours on the page's clock, and the heatmap a row a day.
+    let (caption, hours) = &tables[1];
+    assert!(caption.starts_with("Each hour of the day in Central European time"));
+    assert_eq!(hours.len(), 24);
+    assert_eq!(hours[4][0], "04:00");
+    assert!(
+        hours[4][1].starts_with("−20%−20% to −20%"),
+        "{:?}",
+        hours[4]
+    );
+    assert_eq!(hours[4][3..], ["30", "3.0", "100"]);
+    let (_, days) = &tables[2];
+    assert_eq!(days[0].len(), 25, "a day and its 24 hours");
+    let fours: Vec<&str> = days.iter().map(|d| d[5].as_str()).collect();
+    assert!(
+        fours.iter().filter(|p| **p == "−20%").count() >= 4,
+        "{fours:?}"
+    );
+    assert!(
+        days.iter().all(|d| d[11].is_empty() || d[11] == "0%"),
+        "{days:?}"
+    );
+}
+
+/// Each chart's figures table on an item's page: its caption, and each row's cells' text.
+fn figure_tables(page: &str) -> Vec<(String, Vec<Vec<String>>)> {
+    page.split(r#"<details class="figures">"#)
+        .skip(1)
+        .map(|d| {
+            let d = &d[..d.find("</details>").unwrap()];
+            assert!(d.contains("<summary>Show the figures</summary>"), "{d}");
+            let caption = &d[d.find("<caption>").unwrap() + 9..d.find("</caption>").unwrap()];
+            let body = &d[d.find("<tbody>").unwrap()..d.find("</tbody>").unwrap()];
+            let rows = body
+                .split("<tr>")
+                .skip(1)
+                .map(|r| {
+                    r.split("</t")
+                        .filter_map(|c| c.rfind("<t").map(|_| c))
+                        .map(|c| {
+                            let c = &c[c.find("<t").unwrap()..];
+                            text(&c[c.find('>').unwrap() + 1..])
+                                .split_whitespace()
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        })
+                        .collect()
+                })
+                .collect();
+            (caption.to_owned(), rows)
+        })
+        .collect()
+}
+
 /// The `<title>` of each SVG group starting with `group`, in order.
 fn titles(page: &str, group: &str) -> Vec<String> {
     page.split(group)

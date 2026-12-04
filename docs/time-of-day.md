@@ -17,11 +17,12 @@ rows) and `web::hours_chart` (the tooltips). This page explains the choices behi
    - Under them, bars are this item's estimated units sold an hour. A faint line is the whole
      house's, on its own scale, to show when people trade at all.
    - Hovering an hour shows its figures: both spreads, how many days are behind them, the units
-     on sale, and both sales rates.
+     on sale, and both sales rates. The same are a table folded under the chart.
 2. **Heatmap.** A row a day and a column an hour, coloured by how far that hour's lowest listing
    was from the 24 hours around it: blue cheaper, orange dearer. Colour is full at the scale in
    the caption (a round percentage at or above nine cells in ten, and never under 10%,
-   `MIN_HEAT_SCALE`). Hovering a cell shows the price and the deviation.
+   `MIN_HEAT_SCALE`). Hovering a cell shows the price and the deviation; a table folded under it has every
+   cell's deviation, a row a day.
 
 Small or thin data mustn't look sure of itself. The band chart's percent levels are at least 5%
 apart (`MIN_LEVEL_STEP`), so a price that barely moves is drawn flat rather than as a wave
