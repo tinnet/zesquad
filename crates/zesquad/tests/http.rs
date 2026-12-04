@@ -4064,11 +4064,11 @@ async fn the_auction_overview_shows_moves_gaps_bargains_and_big_markets() {
     // Each change also says what it was from, under it, for phones that leave out the
     // column of the day before.
     assert_eq!(
-        rows[0], "Made-up Item 2589Horde PvP 1s 4s 50c ×4.5 from 1s",
+        rows[0], "Made-up Item 2589Horde PvP 1s 4s 50c +350% from 1s",
         "rising"
     );
     assert_eq!(
-        rows[1], "Light LeatherHorde PvP 50c 25c ÷2 from 50c",
+        rows[1], "Light LeatherHorde PvP 50c 25c −50% from 50c",
         "falling"
     );
     assert!(page.contains(r#"<span class="sub was">from "#));
@@ -4205,7 +4205,7 @@ async fn pages_have_link_preview_cards() {
     // snapshot it shows.
     let (_, page) = app.get("/auctions/items/2589?region=eu&house=113").await;
     assert!(
-        page.contains(r#"<meta property="og:description" content="4s 50c in Horde PvP (Europe), ×4.5 in 24 hours."#),
+        page.contains(r#"<meta property="og:description" content="4s 50c in Horde PvP (Europe), +350% in 24 hours."#),
         "{page}"
     );
     assert!(page.contains(r#"<meta property="og:title" content="Made-up Item 2589">"#));
@@ -4353,7 +4353,7 @@ async fn an_item_has_a_page_with_its_price_as_candles() {
     // 4s 50c now, against 1s a day before.
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        squash(&text(&page)).contains("24 hours×4.5"),
+        squash(&text(&page)).contains("24 hours+350%"),
         "{}",
         text(&page)
     );
@@ -4612,7 +4612,7 @@ async fn the_auction_overview_narrows_to_a_faction_and_a_ruleset() {
     assert_eq!(picked(&page), ["Europe", "Horde", "PvP"]);
     let rows = lists(&page);
     assert_eq!(
-        rows[0], "Made-up Item 2589Horde PvP 1s 4s 50c ×4.5 from 1s",
+        rows[0], "Made-up Item 2589Horde PvP 1s 4s 50c +350% from 1s",
         "rising"
     );
     assert_eq!(rows[3], "", "the bargains are on Alliance PvP");

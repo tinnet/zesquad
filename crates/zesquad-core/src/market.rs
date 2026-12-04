@@ -472,27 +472,40 @@ pub fn thin(auctions_now: Option<u64>, sold_a_day: Option<f64>) -> bool {
         || sold_a_day.is_some_and(|s| s < MIN_SOLD as f64)
 }
 
-/// A change for people: `+35%` and `−20%` for small ones, `±0%` for none to speak of, `×2.5`
-/// and `÷225` from doubling or halving up.
+/// A change for people, always as a percentage (`+35%`, `−20%`, `±0%` for none to speak of)
+/// until it rises ten times or more: `+14500%` reads as noise, so that's `×146`. Prices never
+/// reach zero, so a fall stops at `−99%`.
 #[must_use]
 pub fn change(before: u64, now: u64) -> String {
     let r = ratio(now, before);
-    if r >= 2.0 {
-        format!("×{}", times(r))
-    } else if r <= 0.5 {
-        format!("÷{}", times(1.0 / r))
+    if r >= BIG_RISE {
+        return format!("×{}", times(r));
+    }
+    let pct = ((r - 1.0) * 100.0).round();
+    // A fall under half a percent rounds to -0, which would read `+-0%`.
+    if pct == 0.0 {
+        "±0%".to_owned()
+    } else if pct > 0.0 {
+        format!("+{pct:.0}%")
     } else {
-        let pct = ((r - 1.0) * 100.0).round();
-        // A fall under half a percent rounds to -0, which would read `+-0%`.
-        if pct == 0.0 {
-            "±0%".to_owned()
-        } else if pct > 0.0 {
-            format!("+{pct:.0}%")
-        } else {
-            format!("−{:.0}%", -pct)
-        }
+        format!("−{:.0}%", (-pct).min(99.0))
     }
 }
+
+/// How much cheaper `cheap` is than `dear`, for people, as a fall reads in [`change`]: `86%`,
+/// at most `99%`, and `under 1%` for a hair.
+#[must_use]
+pub fn cheaper(dear: u64, cheap: u64) -> String {
+    let pct = ((1.0 - ratio(cheap, dear)) * 100.0).round();
+    if pct < 1.0 {
+        "under 1%".to_owned()
+    } else {
+        format!("{:.0}%", pct.min(99.0))
+    }
+}
+
+/// From this many times the price up, [`change`] says `×10` rather than `+900%`.
+pub const BIG_RISE: f64 = 10.0;
 
 /// A factor for people: one decimal under ten (`2.5`), whole from ten up (`225`).
 #[must_use]
@@ -913,11 +926,15 @@ mod tests {
     fn changes_read_well() {
         assert_eq!(change(100, 135), "+35%");
         assert_eq!(change(100, 80), "−20%");
-        assert_eq!(change(100, 250), "×2.5");
-        assert_eq!(change(100, 200), "×2");
+        assert_eq!(change(100, 250), "+150%");
+        assert_eq!(change(100, 200), "+100%");
+        assert_eq!(change(100, 999), "+899%");
+        assert_eq!(change(100, 1000), "×10");
         assert_eq!(change(2, 450), "×225");
-        assert_eq!(change(450, 2), "÷225");
-        assert_eq!(change(100, 40), "÷2.5");
+        assert_eq!(change(100, 40), "−60%");
+        assert_eq!(change(100, 2), "−98%");
+        // Never all of it: the price is still there.
+        assert_eq!(change(450, 2), "−99%");
         assert_eq!(change(100, 100), "±0%");
         assert_eq!(change(1000, 999), "±0%");
         assert_eq!(change(1000, 1001), "±0%");
@@ -987,13 +1004,15 @@ mod tests {
         }
 
         #[test]
-        fn changes_never_panic_and_say_which_way(before in 1u64..u64::MAX / 2, now in 1u64..u64::MAX / 2) {
+        fn changes_never_panic_and_say_which_way(before in 1u64..u64::MAX / 20, now in 1u64..u64::MAX / 20) {
             let c = change(before, now);
-            if now > before * 2 {
+            prop_assert!(!c.contains('÷') && c != "−100%", "{}", c);
+            if now >= before * 10 {
                 prop_assert!(c.starts_with('×'), "{}", c);
-            }
-            if now * 2 < before {
-                prop_assert!(c.starts_with('÷'), "{}", c);
+            } else if now > before + before / 100 {
+                prop_assert!(c.starts_with('+') && c.ends_with('%'), "{}", c);
+            } else if now + now / 100 < before {
+                prop_assert!(c.starts_with('−') && c.ends_with('%'), "{}", c);
             }
         }
     }

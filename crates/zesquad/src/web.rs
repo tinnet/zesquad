@@ -4497,10 +4497,12 @@ fn overview_lists(
     let moves_hint = format!(
         "The typical price over a whole day{days}. Biggest first by the money involved, the \
          change times the units on sale. Only items with {} units in {} auctions up and {} sold \
-         on both days.",
+         on both days. A rise to {big} times the price or more reads ×{big} and up rather \
+         than a percentage.",
         market::MIN_UNITS,
         market::MIN_AUCTIONS,
         market::MIN_SOLD,
+        big = market::BIG_RISE,
     );
     let no_days = "Nothing yet: this needs two whole days of prices.";
     let moves = Moves {
