@@ -6057,10 +6057,10 @@ async fn guild_page(
         .into_iter()
         .map(|(label, count)| {
             let key = label.to_lowercase();
-            // A class the search or filters leave nobody in is shown plain.
+            // Only the chosen class is filled in its colour; the others show it as a dot.
             let chosen = query.class.as_deref() == Some(key.as_str());
             ClassChip {
-                paint: Paint(tags::default_colour(&key).filter(|_| count > 0 || chosen)),
+                paint: Paint(tags::default_colour(&key).filter(|_| chosen)),
                 label,
                 key,
                 count,

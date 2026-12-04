@@ -44,10 +44,12 @@
   {%- for (name, value) in kept() %}
   <input type="hidden" form="guild-search" name="{{ name }}" value="{{ value }}">
   {%- endfor %}
-  <nav class="filters" aria-label="Filter by class">
-    <a href="{{ class_link(None) }}" class="chip{% if is_class(None) %} on{% endif %}"{% if is_class(None) %} aria-current="true"{% endif %}>All classes {{ any_class }}</a>
+  {#- Quiet: a dot in the class's colour and a muted count; the chosen one filled in it. #}
+  <nav class="filters class-filters" aria-label="Filter by class">
+    <a href="{{ class_link(None) }}" class="chip{% if is_class(None) %} on{% endif %}"{% if is_class(None) %} aria-current="true"{% endif %}>All classes <span class="n">{{ any_class }}</span></a>
     {%- for c in classes %}
-    <a href="{{ class_link(Some(c.key.as_str())) }}" class="chip{{ c.paint.class() }}{% if is_class(Some(c.key.as_str())) %} on{% else if c.count == 0 %} none{% endif %}" style="{{ c.paint.style() }}"{% if is_class(Some(c.key.as_str())) %} aria-current="true"{% endif %}>{{ c.label }} {{ c.count }}</a>
+    {%- let chosen = is_class(Some(c.key.as_str())) %}
+    <a href="{{ class_link(Some(c.key.as_str())) }}" class="chip class-{{ c.key }}{{ c.paint.class() }}{% if chosen %} on{% else if c.count == 0 %} none{% endif %}"{% if chosen %} style="{{ c.paint.style() }}" aria-current="true"{% endif %}>{{ c.label }} <span class="n">{{ c.count }}</span></a>
     {%- endfor %}
   </nav>
 

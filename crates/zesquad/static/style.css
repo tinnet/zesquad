@@ -427,8 +427,18 @@ details h3 { font-size: .95rem; margin: .75rem 0 .25rem; }
 .guild-filters .hint { margin: 0; font-size: .8rem; flex: 1 1 14rem; }
 .guild-roster tbody th { box-shadow: inset 4px 0 var(--class, var(--line)); padding-left: 1rem; }
 .guild-roster .surname { color: var(--muted); }
-/* A class the search or filters leave nobody in. */
-#guild-roster .chip.none { color: var(--muted); border-style: dashed; }
+/* The class filter is quiet beside the data: each class a dot in its colour, the count
+   muted; only the chosen one is filled in it. A class the search or filters leave nobody in
+   is dashed, its dot hollow. */
+.class-filters .chip[class*="class-"]::before {
+  content: ""; flex: none; width: .5rem; height: .5rem; border-radius: 50%; background: var(--class);
+}
+.class-filters .chip.coloured::before { display: none; }
+.class-filters .chip .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+.class-filters .chip.on .n { color: inherit; opacity: .8; }
+.class-filters .chip:not(.on):hover { border-color: color-mix(in srgb, var(--class, var(--accent)) 55%, var(--line)); }
+.class-filters .chip.none { color: var(--muted); border-style: dashed; }
+.class-filters .chip.none::before { background: none; box-shadow: inset 0 0 0 1.5px var(--class); }
 /* The summary's counts that filter to them. */
 #guild-roster .summary a {
   color: inherit; text-underline-offset: .15em;
@@ -777,15 +787,35 @@ img.icon { display: block; object-fit: cover; }
   #roster.has-members { display: flex; flex-direction: column; }
   #roster.has-members > * { min-width: 0; }
   #roster.has-members > .adding { order: 1; margin-top: 1rem; }
-  /* The squad's own tags in one row that scrolls sideways. */
-  .filter-tags { flex-wrap: nowrap; overflow-x: auto; padding-bottom: .2rem; scrollbar-width: thin; }
-  .filter-tags .chip { flex: none; }
+  /* The squad's own tags, and a guild's classes, in one row that scrolls sideways; room
+     around them for a chosen one's ring. */
+  .filter-tags, .class-filters {
+    flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin;
+    padding: .3rem; margin-inline: -.3rem;
+  }
+  .filter-tags .chip, .class-filters .chip { flex: none; }
   .member { grid-template-columns: 2.5rem minmax(0, 1fr); row-gap: .3rem; padding-right: 5.5rem; }
   .member .tags, .member .seen { grid-column: 2; justify-content: flex-start; text-align: left; }
   .seen span { display: inline; }
   .seen span + .checked::before { content: " · "; }
   .more-body { padding-left: 0; }
   .filter-groups > div { grid-template-columns: 1fr; gap: .2rem; }
+}
+
+/* A row that scrolls sideways fades out at an edge that has more beyond it, as a table's
+   shades do; where the browser can't tell (no scroll-driven animations), it doesn't. */
+@property --fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes edge-fade {
+  from { --fade-start: 0px; --fade-end: 1.75rem; }
+  10%, 90% { --fade-start: 1.75rem; --fade-end: 1.75rem; }
+  to { --fade-start: 1.75rem; --fade-end: 0px; }
+}
+@supports (animation-timeline: scroll()) {
+  .filter-tags, .class-filters {
+    mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+    animation: edge-fade linear both; animation-timeline: scroll(self inline);
+  }
 }
 
 /* A table column a phone folds into its neighbour, so the table fits without scrolling:

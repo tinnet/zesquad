@@ -7708,7 +7708,10 @@ async fn a_guild_roster_can_be_searched_filtered_and_sorted() {
     assert_eq!(roster_rows(&surname), 1, "{surname}");
 
     let (_, rogues) = app.get(&format!("{path}?class=rogue")).await;
-    assert!(rogues.contains("class=\"chip coloured on\""), "{rogues}");
+    assert!(
+        rogues.contains("class=\"chip class-rogue coloured on\""),
+        "{rogues}"
+    );
     let rows = roster_rows(&rogues);
     assert!(rows > 0 && rows < 61, "{rows}");
     assert_eq!(
@@ -7784,7 +7787,10 @@ async fn a_guild_search_that_finds_nobody_says_what_it_looked_for() {
         );
     }
     // The class chosen keeps its colour, even with nobody in it.
-    assert!(page.contains("class=\"chip coloured on\""), "{page}");
+    assert!(
+        page.contains("class=\"chip class-priest coloured on\""),
+        "{page}"
+    );
     let (_, levelling) = app.get(&format!("{path}?q=zzz&level=levelling")).await;
     assert!(
         levelling.contains("No one called “zzz” still levelling."),
@@ -7795,23 +7801,35 @@ async fn a_guild_search_that_finds_nobody_says_what_it_looked_for() {
     let (_, found) = app.get(&format!("{path}?q=brannoc")).await;
     assert!(
         found.contains(&format!(
-            "<a href=\"{path}?q=brannoc\" class=\"chip on\" aria-current=\"true\">All classes 5</a>"
+            "<a href=\"{path}?q=brannoc\" class=\"chip on\" aria-current=\"true\">All classes <span class=\"n\">5</span></a>"
         )),
         "{found}"
     );
-    let counts: usize = found
-        .split("<nav class=\"filters\"")
+    let chips = found
+        .split("<nav class=\"filters class-filters\"")
         .nth(1)
         .unwrap()
         .split("</nav>")
         .next()
-        .unwrap()
+        .unwrap();
+    let counts: usize = chips
         .split("</a>")
-        .filter_map(|a| a.rsplit(' ').next()?.parse::<usize>().ok())
+        .filter_map(|a| {
+            a.strip_suffix("</span>")?
+                .rsplit('>')
+                .next()?
+                .parse::<usize>()
+                .ok()
+        })
         .sum();
     assert_eq!(counts, 10, "All classes 5 and the classes' 5: {found}");
-    // A class the search leaves nobody in is plain.
-    assert!(found.contains("class=\"chip none\""), "{found}");
+    // Quiet until chosen: each class a dot in its colour, none filled in it; a class the
+    // search leaves nobody in is plainer still.
+    assert!(
+        chips.contains("class=\"chip class-rogue\"") && !chips.contains("coloured"),
+        "{chips}"
+    );
+    assert!(chips.contains(" none\">"), "{chips}");
 }
 
 #[tokio::test]
