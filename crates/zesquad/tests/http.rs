@@ -4015,6 +4015,83 @@ async fn a_search_that_finds_nothing_offers_a_way_on() {
     assert!(page.contains(r#"<a href="/auctions?region=eu">← Market overview</a>"#));
 }
 
+/// The houses heading a search's price tables, region by region, a `*` marking those that
+/// lead.
+fn search_houses(page: &str) -> Vec<Vec<String>> {
+    page.split(r#"<table class="data prices">"#)
+        .skip(1)
+        .map(|t| {
+            let head = &t[..t.find("</thead>").unwrap()];
+            head.split(r#"<th class="num faction-"#)
+                .skip(1)
+                .map(|th| {
+                    let (class, rest) = th.split_once('"').unwrap();
+                    let label = &rest[1..rest.find("</th>").unwrap()];
+                    let lead = if class.ends_with(" lead") { "*" } else { "" };
+                    format!("{label}{lead}")
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn a_search_leads_with_the_houses_filtered_or_looked_at() {
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+
+    // Unfiltered, every house as followed, none marked, the overview's region first.
+    let (_, page) = app.get("/auctions?q=light").await;
+    let all = ["Alliance PvP", "Alliance PvE", "Horde PvP", "Horde PvE"];
+    assert_eq!(search_houses(&page), [all, all]);
+    assert!(!page.contains(" first, as"));
+    assert!(page.contains("<h3>Europe</h3>"));
+    let (_, page) = app.get("/auctions?q=light&region=us").await;
+    assert!(page.find("<h3>Americas</h3>").unwrap() < page.find("<h3>Europe</h3>").unwrap());
+
+    // Filtered, the overview's houses lead its region's table, marked, and the hint says why;
+    // the way back keeps the filter.
+    let (_, page) = app.get("/auctions?q=light&region=eu&faction=horde").await;
+    assert_eq!(
+        search_houses(&page)[0],
+        ["Horde PvP*", "Horde PvE*", "Alliance PvP", "Alliance PvE"]
+    );
+    assert_eq!(search_houses(&page)[1], all, "the other region as it was");
+    assert!(page.contains("Both Horde houses first, as the overview is filtered."));
+    assert!(page.contains(
+        r#"<p class="back"><a href="/auctions?region=eu&#38;faction=horde">← Market overview</a></p>"#
+    ));
+
+    // From an item's page, the house it was on.
+    let (_, page) = app
+        .get("/auctions/items/2318?region=us&house=114&q=light")
+        .await;
+    assert_eq!(
+        search_houses(&page)[0],
+        ["Horde PvE*", "Alliance PvP", "Alliance PvE", "Horde PvP"]
+    );
+    assert!(page.contains("The Horde PvE house first, as you were looking at it."));
+    assert!(page.find("<h3>Americas</h3>").unwrap() < page.find("<h3>Europe</h3>").unwrap());
+
+    // "/" jumps to the box: a script of its own, which the pages load and the box names.
+    for path in ["/auctions", "/auctions/items/2318?region=us"] {
+        let (_, page) = app.get(path).await;
+        assert!(page.contains(r#"aria-keyshortcuts="/""#), "{path}");
+        let script = page
+            .split(r#"<script src=""#)
+            .find_map(|s| {
+                s.split('"')
+                    .next()
+                    .filter(|h| h.ends_with("/search-key.js"))
+            })
+            .unwrap_or_else(|| panic!("no search-key.js: {path}"));
+        let (status, js) = app.get(script).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(js.contains(r#"event.key === "/""#));
+    }
+}
+
 #[tokio::test]
 async fn the_overview_says_how_fresh_it_is_and_shows_more_when_asked() {
     use zesquad_core::auctions::{DAY, ItemPrices, Snapshot, day_label};

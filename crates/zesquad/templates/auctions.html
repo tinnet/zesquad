@@ -79,7 +79,7 @@
   hx-trigger="input changed delay:300ms from:find input[name=q], submit">
   <label class="grow">
     <span class="visually-hidden">Search items</span>
-    <input type="search" name="q" value="{% if let Some(f) = results %}{{ f.query }}{% endif %}" placeholder="Search items by name" autocomplete="off">
+    <input type="search" name="q" value="{% if let Some(f) = results %}{{ f.query }}{% endif %}" placeholder="Search items by name" autocomplete="off" aria-keyshortcuts="/">
   </label>
   <button type="submit">Search</button>
 </form>
@@ -92,6 +92,9 @@
 {%- endfor %}
 {%- if let Some(found) = results %}
 <h2>Items matching “{{ found.query }}”</h2>
+{%- if !found.is_empty() %}
+<p class="back"><a href="{{ found.back }}">← Market overview</a></p>
+{%- endif %}
 {% include "auction_results.html" %}
 {%- else if let Some(o) = overview %}
 <h2>Market overview</h2>
@@ -152,4 +155,5 @@
 <p class="hint">Item details: {{ items.forever + items.classic }} of {{ items.seen }} known ({{ items.forever }} from Forever's item data, {{ items.classic }} from Classic's), {{ items.missing }} in neither, {{ items.icons }} with icons
 {%- if items.failed > 0 %}, {{ items.failed }} not looked up yet after an error{% endif %}.</p>
 </details>
+<script src="{{ crate::assets::base() }}/search-key.js" defer></script>
 {% endblock %}

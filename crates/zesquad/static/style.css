@@ -769,6 +769,9 @@ p.back a:hover { text-decoration: underline; }
 .hint.fresh { margin: -.25rem 0 .75rem; font-size: .8rem; }
 /* A list's link to more of its rows, or fewer again. */
 .overview-list .toggle { margin: .35rem 0 0; font-size: .8rem; }
+/* A search's houses that lead, as filtered or as picked on an item's page: underlined in
+   their faction's colour. */
+.prices thead th.lead { box-shadow: inset 0 -2px currentColor; }
 /* A chart's figures as a table, folded under it like how it's worked out. */
 .figures { margin: .75rem 0 0; }
 .figures > summary { width: fit-content; font-size: .8rem; }

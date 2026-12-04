@@ -2891,9 +2891,55 @@ struct PriceSearch {
     back: String,
     /// With nothing found: a shorter search that finds something, and its link.
     shorter: Option<(String, String)>,
+    /// Which houses lead each table and why, when a filter or a house picked them: `The
+    /// Horde PvP house first, as you were looking at it.`
+    led: Option<String>,
+}
+
+/// The houses a search's tables lead with: a region's first, its houses in a scope first
+/// among them, and the sentence saying so.
+struct Lead {
+    region: Region,
+    scope: auctions::Scope,
+    why: Option<String>,
+}
+
+impl Lead {
+    /// As the overview a search was made from is filtered.
+    fn filtered(region: Region, scope: auctions::Scope) -> Self {
+        let why = (scope.faction.is_some() || scope.pool.is_some()).then(|| {
+            let houses = scope.houses();
+            let mut first = houses.chars();
+            let houses = first.next().map_or_else(String::new, |c| {
+                c.to_uppercase().chain(first).collect::<String>()
+            });
+            format!("{houses} first, as the overview is filtered.")
+        });
+        Self { region, scope, why }
+    }
+
+    /// The house an item's page was on.
+    fn house(house: auctions::House) -> Self {
+        Self {
+            region: house.region,
+            scope: auctions::Scope {
+                faction: Some(house.faction),
+                pool: Some(house.pool),
+            },
+            why: Some(format!(
+                "The {} house first, as you were looking at it.",
+                house.label()
+            )),
+        }
+    }
 }
 
 impl PriceSearch {
+    /// Whether nothing was found.
+    fn is_empty(&self) -> bool {
+        self.regions.iter().all(|r| r.rows.is_empty())
+    }
+
     /// Offers the first shorter search ([`items::shorter`]) that finds something, linked by
     /// `href`, when nothing was found.
     async fn offer_shorter(
@@ -2901,7 +2947,7 @@ impl PriceSearch {
         db: &SqlitePool,
         href: impl Fn(&str) -> String,
     ) -> anyhow::Result<Self> {
-        if self.regions.iter().any(|r| !r.rows.is_empty()) {
+        if !self.is_empty() {
             return Ok(self);
         }
         for shorter in items::shorter(&self.query) {
@@ -2944,6 +2990,8 @@ struct HouseView {
 struct RegionPrices {
     region: Region,
     houses: Vec<auctions::House>,
+    /// Whether each house leads (see [`Lead`]), in the houses' order.
+    leads: Vec<bool>,
     rows: Vec<PriceRow>,
 }
 
@@ -3046,10 +3094,16 @@ async fn auctions_page(
             PriceSearch {
                 query,
                 more,
-                regions: region_prices(&found, &prices, (since, now)),
+                regions: region_prices(
+                    &found,
+                    &prices,
+                    (since, now),
+                    &Lead::filtered(region, scope),
+                ),
                 spark: (SPARK_WIDTH, SPARK_HEIGHT),
                 back: overview_href(region, scope),
                 shorter: None,
+                led: Lead::filtered(region, scope).why,
             }
             .offer_shorter(&state.db, |q| {
                 format!(
@@ -3074,11 +3128,11 @@ async fn auctions_page(
     })
 }
 
-/// Items whose names match `query`, and their prices over the last [`PRICE_DAYS`]; `back` is
-/// the overview to lead back to, `href` links another search.
+/// Items whose names match `query`, and their prices over the last [`PRICE_DAYS`], led by
+/// `lead`'s houses; `back` is the overview to lead back to, `href` links another search.
 async fn price_search(
     db: &SqlitePool,
-    query: String,
+    (query, lead): (String, Lead),
     (back, href): (String, impl Fn(&str) -> String),
     now: i64,
 ) -> anyhow::Result<PriceSearch> {
@@ -3092,33 +3146,41 @@ async fn price_search(
     PriceSearch {
         query,
         more,
-        regions: region_prices(&found, &prices, (since, now)),
+        regions: region_prices(&found, &prices, (since, now), &lead),
         spark: (SPARK_WIDTH, SPARK_HEIGHT),
         back,
         shorter: None,
+        led: lead.why,
     }
     .offer_shorter(db, href)
     .await
 }
 
-/// The `found` items' prices, a table per region with a cell per house, over `window`.
+/// The `found` items' prices, a table per region with a cell per house, over `window`:
+/// `lead`'s region first, and its houses first in their table.
 fn region_prices(
     found: &[db::FoundItem],
     prices: &[HousePrices],
     window: (i64, i64),
+    lead: &Lead,
 ) -> Vec<RegionPrices> {
+    let leads = |h: &auctions::House| h.region == lead.region && lead.scope.contains(*h);
+    let mut ordered: Vec<&HousePrices> = prices.iter().collect();
+    // Stable: otherwise as followed.
+    ordered.sort_by_key(|p| (p.house.region != lead.region, !leads(&p.house)));
     let mut regions: Vec<RegionPrices> = Vec::new();
     for HousePrices {
         house,
         series,
         sold,
         ..
-    } in prices
+    } in ordered
     {
         if regions.last().is_none_or(|r| r.region != house.region) {
             regions.push(RegionPrices {
                 region: house.region,
                 houses: Vec::new(),
+                leads: Vec::new(),
                 rows: found
                     .iter()
                     .map(|f| PriceRow {
@@ -3136,6 +3198,7 @@ fn region_prices(
             continue;
         };
         region.houses.push(*house);
+        region.leads.push(leads(house));
         for (row, f) in region.rows.iter_mut().zip(found) {
             row.cells.push(price_cell(f.id, series, sold, window));
         }
@@ -3690,9 +3753,7 @@ async fn item_page(
         )
     };
     if let Some(query) = search {
-        let here = head.here();
-        let href = |q: &str| format!("{here}&q={}", urlencode(q));
-        let found = price_search(&state.db, query, (head.back.clone(), href), now).await?;
+        let found = item_search(&state.db, &head, (query, house), now).await?;
         return Ok(ItemSearchPage { nav, head, found }.into_response());
     }
 
@@ -3743,6 +3804,25 @@ async fn item_page(
         houses: houses_now(houses, id, house, res, picked, now),
     }
     .into_response())
+}
+
+/// A search from an item's page (`head`, on `house`): led by that house, another search
+/// linked from the page as it is.
+async fn item_search(
+    db: &SqlitePool,
+    head: &ItemHead,
+    (query, house): (String, auctions::House),
+    now: i64,
+) -> anyhow::Result<PriceSearch> {
+    let here = head.here();
+    let href = |q: &str| format!("{here}&q={}", urlencode(q));
+    price_search(
+        db,
+        (query, Lead::house(house)),
+        (head.back.clone(), href),
+        now,
+    )
+    .await
 }
 
 /// Item `id`'s readings in `house`, from a week before its last for the tiles, and its

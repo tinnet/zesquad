@@ -162,7 +162,10 @@ price in each house now, a line of it over the last seven days (an SVG path draw
 each name is what a vendor pays (the tooltip's price; see Items in `docs/battlenet-api.md`).
 Money is shown with coins like the game, empty coins left out; the coins differ in shape and
 lightness as well as colour (gold a full coin, silver a ring, copper a smaller dark one), and
-their letters are there for screen readers and copying.
+their letters are there for screen readers and copying. A search made from a filtered overview
+puts the filtered houses first in each table, underlined, and the overview's region first; one
+made from an item's page leads with the house it was on. `/` jumps to the search box and Escape
+empties it (`static/search-key.js`); without script it's a plain form.
 
 Each list and chart on the auction pages has a hint that says in a sentence how to read it;
 how it's worked out (thresholds, estimates, caveats) is folded under it in a native

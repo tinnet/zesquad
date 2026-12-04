@@ -5,7 +5,7 @@
   {%- if let Some((word, href)) = found.shorter %}, such as <a href="{{ href }}">“{{ word }}”</a>{% endif %}. A few names may not be looked up yet.</p>
 <p class="back"><a href="{{ found.back }}">← Market overview</a></p>
 {%- else %}
-<p class="hint">Typical price per unit (the median of what's on sale: half cost less), from each house's latest snapshot, how it moved over the last 7 days, its lowest and highest in that time, and about how many sell a day (auctions gone between hourly dumps while they still had hours left, so bought or cancelled).{% if found.more %} Only the first {{ found.regions[0].rows.len() }} matches are shown; type more to narrow it down.{% endif %}</p>
+<p class="hint">{% if let Some(led) = found.led %}{{ led }} {% endif %}Typical price per unit (the median of what's on sale: half cost less), from each house's latest snapshot, how it moved over the last 7 days, its lowest and highest in that time, and about how many sell a day (auctions gone between hourly dumps while they still had hours left, so bought or cancelled).{% if found.more %} Only the first {{ found.regions[0].rows.len() }} matches are shown; type more to narrow it down.{% endif %}</p>
 {%- endif %}
 {%- for r in found.regions %}
 {%- if !r.rows.is_empty() %}
@@ -13,7 +13,7 @@
 <div class="table-wrap">
 <table class="data prices">
   <thead>
-    <tr><th>Item</th>{% for house in r.houses %}<th class="num faction-{{ house.faction.name()|lower }}">{{ house.label() }}</th>{% endfor %}</tr>
+    <tr><th>Item</th>{% for (house, lead) in r.houses.iter().zip(r.leads.iter()) %}<th class="num faction-{{ house.faction.name()|lower }}{% if *lead && found.led.is_some() %} lead{% endif %}">{{ house.label() }}</th>{% endfor %}</tr>
   </thead>
   <tbody>
     {%- for row in r.rows %}

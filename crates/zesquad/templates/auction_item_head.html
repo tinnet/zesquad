@@ -13,7 +13,8 @@
   hx-trigger="input changed delay:300ms from:find input[name=q], submit">
   <label class="grow">
     <span class="visually-hidden">Search items</span>
-    <input type="search" name="q" value="{{ head.query }}" placeholder="Search items by name" autocomplete="off">
+    <input type="search" name="q" value="{{ head.query }}" placeholder="Search items by name" autocomplete="off" aria-keyshortcuts="/">
   </label>
   <button type="submit">Search</button>
 </form>
+<script src="{{ crate::assets::base() }}/search-key.js" defer></script>
