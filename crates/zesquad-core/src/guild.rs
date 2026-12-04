@@ -245,6 +245,16 @@ impl Sort {
         }
     }
 
+    /// What the sort control says.
+    #[must_use]
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rank => "Rank",
+            Self::Name => "Name",
+            Self::Level => "Level",
+        }
+    }
+
     fn compare(self, a: &Member, b: &Member) -> std::cmp::Ordering {
         // Unknown ranks and levels go last.
         let rank = |m: &Member| m.rank.unwrap_or(u64::MAX);

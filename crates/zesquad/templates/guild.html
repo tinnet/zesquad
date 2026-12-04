@@ -50,10 +50,10 @@
 
   <div class="overview row">
     <p class="summary grow">{{ summary() }}</p>
-    <nav class="sorts" aria-label="Sort by">
-      Sort by
+    <nav class="sorts segmented" aria-label="Sort by">
+      <span class="segmented-label" aria-hidden="true">Sort</span>
       {%- for s in GuildSort::ALL %}
-      <a href="{{ sort_link(*s) }}"{% if is_sort(*s) %} aria-current="true"{% endif %}>{{ s.as_str() }}</a>
+      <a href="{{ sort_link(*s) }}" class="segment{% if is_sort(*s) %} on{% endif %}"{% if is_sort(*s) %} aria-current="true"{% endif %}>{{ s.label() }}</a>
       {%- endfor %}
     </nav>
   </div>

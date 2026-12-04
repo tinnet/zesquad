@@ -7686,6 +7686,21 @@ async fn a_guild_roster_can_be_searched_filtered_and_sorted() {
     let top = by_level.split("<tbody>").nth(1).unwrap();
     let top = top.split("</tr>").next().unwrap();
     assert!(top.contains("<td class=\"num\">60</td>"), "{top}");
+    // The sort is the squad page's segmented control, with the current one marked.
+    assert!(
+        by_level.contains("<nav class=\"sorts segmented\" aria-label=\"Sort by\">"),
+        "{by_level}"
+    );
+    assert!(
+        by_level.contains(
+            "<a href=\"/g/eu/order-of-the-lantern?sort=level\" class=\"segment on\" aria-current=\"true\">Level</a>"
+        ),
+        "{by_level}"
+    );
+    assert!(
+        by_level.contains("<a href=\"/g/eu/order-of-the-lantern\" class=\"segment\">Rank</a>"),
+        "{by_level}"
+    );
 
     let (_, nobody) = app.get(&format!("{path}?q=zzz&page=4")).await;
     assert!(nobody.contains("Nobody matches."), "{nobody}");
