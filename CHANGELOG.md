@@ -2,6 +2,26 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.04.3
+
+### Features
+
+- **web**: Group gold amounts in thousands ([9d19a7c](https://github.com/tinnet/zesquad/commit/9d19a7cfd98347634c8df3dee90ca78acd3b41c4))
+- **web**: Filter a guild's roster by level and rank ([497a57c](https://github.com/tinnet/zesquad/commit/497a57cf5e41bf73b7a54a0fc9f2ee468b6e208d))
+- **web**: Count a guild's level 60 and levelling members ([2d58577](https://github.com/tinnet/zesquad/commit/2d58577bf45b0e638f62486df27d7856f66fe83a))
+- **web**: Filter a guild's roster by a member's class from their row ([4f71045](https://github.com/tinnet/zesquad/commit/4f71045c254c8ffb3754e761f6508316c9c69a2e))
+- **web**: Update a guild's roster in place and dim it while it loads ([b6fb8c0](https://github.com/tinnet/zesquad/commit/b6fb8c0573115f90f45f7c1b248a50279cff6b2d))
+- **web**: Show 100 guild members a page with page numbers to jump to ([ab814a9](https://github.com/tinnet/zesquad/commit/ab814a90eb6549e9ada98af4ec7d5c1bc00c8b4a))
+- **web**: Show a guild's name, members and classes in its link previews ([ce0a6b7](https://github.com/tinnet/zesquad/commit/ce0a6b77d4d2db4d396ac81d6015fd4476f89576))
+
+### Fixes
+
+- **web**: Show a guild roster's sort as a segmented control ([d89a5a4](https://github.com/tinnet/zesquad/commit/d89a5a46a4a6517b332e5c403b2866e9a1df074e))
+- **web**: Say what a guild search found nobody for, and how to widen it ([db19d3d](https://github.com/tinnet/zesquad/commit/db19d3dac2b2d21cc45294de14eefeb8588ef91d))
+- **web**: Show priests in a cool silver, not the grey of no class ([3366735](https://github.com/tinnet/zesquad/commit/33667355a5aec5e5e0670c19f1ca3fdc918fdff1))
+- **web**: Fit a guild's roster on a phone without scrolling sideways ([ab8e883](https://github.com/tinnet/zesquad/commit/ab8e883e2d2c5713eb833c905b7970fea8a22772))
+- **web**: Title a guild being looked up from its link, and say where else to look ([b3adccc](https://github.com/tinnet/zesquad/commit/b3adccc6d9923a1bc3f3881c8b2ab1ab15912d93))
+
 ## 2026.12.04.2
 
 ### Features
