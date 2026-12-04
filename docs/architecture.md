@@ -286,7 +286,10 @@ their notes beside them.
   the range, a dashed line at the last close. Each candle's figures are its `<title>`, so
   hovering shows them without script; for keyboards, touch and screen readers the last 24
   candles' figures are also a table folded under the chart ("Show the figures"), as are the
-  time of day's hours and the heatmap's cells. Candle times are UTC.
+  time of day's hours and the heatmap's cells. Candle times are UTC. Each chart is drawn
+  twice, the second with a narrower plot (fewer times along it, no `<title>`s) that the
+  stylesheet shows instead on a phone, where the wide one's labels would scale down past
+  reading; the panes' tops are kept short (`market::short`: `1.2k on sale`, `house 294k/h`).
 - Time of day (`zesquad_core::time_of_day`, `db::item_hours`): the two weeks' snapshots by
   hour of the day on the visitor's clock (picked with `?tz=`, else the browser's from
   `static/time-zone.js`, else realm time). Each snapshot is measured against

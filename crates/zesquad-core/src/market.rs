@@ -518,6 +518,20 @@ pub fn times(r: f64) -> String {
     }
 }
 
+/// A count kept short for a chart's axis: as [`times`] under a thousand, then `1.2k`, `294k`,
+/// `1.2M`, `35M`; at most four characters before the unit.
+#[must_use]
+pub fn short(n: f64) -> String {
+    // From where the smaller unit would round to a thousand of itself: 999.6 is `1k`.
+    if n >= 999_500.0 {
+        format!("{}M", times(n / 1e6))
+    } else if n >= 999.5 {
+        format!("{}k", times(n / 1e3))
+    } else {
+        times(n)
+    }
+}
+
 /// `a / b` as a float, infinite for a zero `b`.
 #[allow(clippy::cast_precision_loss)] // prices are far below 2^52 copper
 fn ratio(a: u64, b: u64) -> f64 {
@@ -949,7 +963,29 @@ mod tests {
         assert_eq!(cheaper(100_000, 2), "99%");
     }
 
+    #[test]
+    fn short_keeps_an_axis_count_to_four_characters() {
+        assert_eq!(short(0.0), "0");
+        assert_eq!(short(4.3), "4.3");
+        assert_eq!(short(12.0), "12");
+        assert_eq!(short(999.4), "999");
+        assert_eq!(short(999.6), "1k");
+        assert_eq!(short(1_234.0), "1.2k");
+        assert_eq!(short(9_960.0), "10k");
+        assert_eq!(short(293_806.0), "294k");
+        assert_eq!(short(999_600.0), "1M");
+        assert_eq!(short(35_200_000.0), "35M");
+    }
+
     proptest! {
+        #[test]
+        fn short_counts_stay_short(n in 0.0f64..1e9) {
+            let s = short(n);
+            let digits = s.trim_end_matches(['k', 'M']);
+            prop_assert!(digits.len() <= 4, "{} -> {}", n, s);
+            prop_assert!(digits.parse::<f64>().is_ok(), "{} -> {}", n, s);
+        }
+
         #[test]
         fn rankings_are_sorted_and_unique(
             raw in prop::collection::vec(

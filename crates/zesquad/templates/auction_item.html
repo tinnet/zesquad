@@ -125,42 +125,73 @@
   <h2>Typical price, units on sale and units sold</h2>
   {%- if let Some(ch) = chart %}
   <div class="beside">
-  <svg class="candle-chart" viewBox="0 0 {{ ch.width }} {{ ch.height }}" role="img"
+  <svg class="candle-chart" viewBox="0 0 {{ ch.wide.width }} {{ ch.wide.height }}" role="img"
     aria-label="{{ head.name }}: the median price per unit as candles over {{ span }}, with units on sale and units sold under it">
     <g class="grid">
-      {%- for t in ch.c.prices %}
-      <line x1="0" x2="{{ ch.size.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
-      <text x="{{ ch.label_x }}" y="{{ t.pos }}" dy="4">{{ t.label }}</text>
+      {%- for t in ch.wide.c.prices %}
+      <line x1="0" x2="{{ ch.wide.size.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
+      <text x="{{ ch.wide.label_x }}" y="{{ t.pos }}" dy="4">{{ t.label }}</text>
       {%- endfor %}
-      <line x1="0" x2="{{ ch.size.plot_w }}" y1="{{ ch.size.bottom() }}" y2="{{ ch.size.bottom() }}"/>
-      {%- for t in ch.c.times %}
-      <text x="{{ t.pos }}" y="{{ ch.size.bottom() }}" dy="16" text-anchor="{{ t.anchor(*ch.size.plot_w) }}">{{ t.label }}</text>
+      <line x1="0" x2="{{ ch.wide.size.plot_w }}" y1="{{ ch.wide.size.bottom() }}" y2="{{ ch.wide.size.bottom() }}"/>
+      {%- for t in ch.wide.c.times %}
+      <text x="{{ t.pos }}" y="{{ ch.wide.size.bottom() }}" dy="16" text-anchor="{{ t.anchor(*ch.wide.size.plot_w) }}">{{ t.label }}</text>
       {%- endfor %}
-      <line x1="0" x2="{{ ch.size.plot_w }}" y1="{{ ch.size.supply_bottom() }}" y2="{{ ch.size.supply_bottom() }}"/>
-      <text x="{{ ch.label_x }}" y="{{ ch.size.supply_top() }}" dy="9">{{ ch.c.most_on_sale }} on sale</text>
-      {%- if ch.c.most_sold > 0 %}
-      <text x="{{ ch.label_x }}" y="{{ ch.size.volume_top() }}" dy="9">{{ ch.c.most_sold }} sold</text>
+      <line x1="0" x2="{{ ch.wide.size.plot_w }}" y1="{{ ch.wide.size.supply_bottom() }}" y2="{{ ch.wide.size.supply_bottom() }}"/>
+      <text x="{{ ch.wide.label_x }}" y="{{ ch.wide.size.supply_top() }}" dy="9">{{ ch.on_sale }}</text>
+      {%- if ch.wide.c.most_sold > 0 %}
+      <text x="{{ ch.wide.label_x }}" y="{{ ch.wide.size.volume_top() }}" dy="9">{{ ch.sold }}</text>
       {%- endif %}
     </g>
     <g class="supply">
-      <path class="area" d="{{ ch.c.supply_area }}"/>
-      <path class="line" d="{{ ch.c.supply }}"/>
+      <path class="area" d="{{ ch.wide.c.supply_area }}"/>
+      <path class="line" d="{{ ch.wide.c.supply }}"/>
     </g>
     <g class="last">
-      <line x1="0" x2="{{ ch.size.plot_w }}" y1="{{ ch.c.last.pos }}" y2="{{ ch.c.last.pos }}"/>
-      <rect x="{{ ch.size.plot_w }}" y="{{ ch.c.last.pos - 9.0 }}" width="{{ ch.width - ch.size.plot_w }}" height="18" rx="3"/>
-      <text x="{{ ch.label_x }}" y="{{ ch.c.last.pos }}" dy="4">{{ ch.c.last.label }}</text>
+      <line x1="0" x2="{{ ch.wide.size.plot_w }}" y1="{{ ch.wide.c.last.pos }}" y2="{{ ch.wide.c.last.pos }}"/>
+      <rect x="{{ ch.wide.size.plot_w }}" y="{{ ch.wide.c.last.pos - 9.0 }}" width="{{ ch.wide.width - ch.wide.size.plot_w }}" height="18" rx="3"/>
+      <text x="{{ ch.wide.label_x }}" y="{{ ch.wide.c.last.pos }}" dy="4">{{ ch.wide.c.last.label }}</text>
     </g>
-    {%- for (b, tip) in ch.c.bars.iter().zip(ch.tips.iter()) %}
+    {%- for (b, tip) in ch.wide.c.bars.iter().zip(ch.tips.iter()) %}
     <g class="bar {% if b.up %}up{% else %}down{% endif %}">
       <title>{{ tip }}</title>
-      <rect class="slot" x="{{ b.slot_x }}" y="0" width="{{ b.slot_w }}" height="{{ ch.size.bottom() }}"/>
+      <rect class="slot" x="{{ b.slot_x }}" y="0" width="{{ b.slot_w }}" height="{{ ch.wide.size.bottom() }}"/>
       <line x1="{{ b.x }}" x2="{{ b.x }}" y1="{{ b.wick_top }}" y2="{{ b.wick_bottom }}"/>
       <rect class="body" x="{{ b.body_x }}" y="{{ b.body_y }}" width="{{ b.body_w }}" height="{{ b.body_h }}"/>
       {%- if b.vol_h > 0.0 %}
       <rect class="vol" x="{{ b.body_x }}" y="{{ b.vol_y }}" width="{{ b.body_w }}" height="{{ b.vol_h }}"/>
       {%- endif %}
     </g>
+    {%- endfor %}
+  </svg>
+  {#- The same for a phone, without the hover figures: a narrower plot whose labels stay readable. #}
+  <svg class="candle-chart narrow" viewBox="0 0 {{ ch.narrow.width }} {{ ch.narrow.height }}" role="img"
+    aria-label="{{ head.name }}: the median price per unit as candles over {{ span }}, with units on sale and units sold under it">
+    <g class="grid">
+      {%- for t in ch.narrow.c.prices %}
+      <line x1="0" x2="{{ ch.narrow.size.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
+      <text x="{{ ch.narrow.label_x }}" y="{{ t.pos }}" dy="4">{{ t.label }}</text>
+      {%- endfor %}
+      <line x1="0" x2="{{ ch.narrow.size.plot_w }}" y1="{{ ch.narrow.size.bottom() }}" y2="{{ ch.narrow.size.bottom() }}"/>
+      {%- for t in ch.narrow.c.times %}
+      <text x="{{ t.pos }}" y="{{ ch.narrow.size.bottom() }}" dy="17" text-anchor="{{ t.anchor(*ch.narrow.size.plot_w) }}">{{ t.label }}</text>
+      {%- endfor %}
+      <line x1="0" x2="{{ ch.narrow.size.plot_w }}" y1="{{ ch.narrow.size.supply_bottom() }}" y2="{{ ch.narrow.size.supply_bottom() }}"/>
+      <text x="{{ ch.narrow.label_x }}" y="{{ ch.narrow.size.supply_top() }}" dy="10">{{ ch.on_sale }}</text>
+      {%- if ch.narrow.c.most_sold > 0 %}
+      <text x="{{ ch.narrow.label_x }}" y="{{ ch.narrow.size.volume_top() }}" dy="10">{{ ch.sold }}</text>
+      {%- endif %}
+    </g>
+    <g class="supply">
+      <path class="area" d="{{ ch.narrow.c.supply_area }}"/>
+      <path class="line" d="{{ ch.narrow.c.supply }}"/>
+    </g>
+    <g class="last">
+      <line x1="0" x2="{{ ch.narrow.size.plot_w }}" y1="{{ ch.narrow.c.last.pos }}" y2="{{ ch.narrow.c.last.pos }}"/>
+      <rect x="{{ ch.narrow.size.plot_w }}" y="{{ ch.narrow.c.last.pos - 10.0 }}" width="{{ ch.narrow.width - ch.narrow.size.plot_w }}" height="20" rx="3"/>
+      <text x="{{ ch.narrow.label_x }}" y="{{ ch.narrow.c.last.pos }}" dy="4.5">{{ ch.narrow.c.last.label }}</text>
+    </g>
+    {%- for b in ch.narrow.c.bars %}
+    <g class="k bar {% if b.up %}up{% else %}down{% endif %}"><line x1="{{ b.x }}" x2="{{ b.x }}" y1="{{ b.wick_top }}" y2="{{ b.wick_bottom }}"/><rect class="body" x="{{ b.body_x }}" y="{{ b.body_y }}" width="{{ b.body_w }}" height="{{ b.body_h }}"/>{% if b.vol_h > 0.0 %}<rect class="vol" x="{{ b.body_x }}" y="{{ b.vol_y }}" width="{{ b.body_w }}" height="{{ b.vol_h }}"/>{% endif %}</g>
     {%- endfor %}
   </svg>
   <div class="notes">
@@ -195,40 +226,69 @@
 <section class="panel hours"{% if zone_guessed %} data-tz-guessed{% endif %}>
   <h2>Time of day</h2>
   {%- if let Some(hc) = hours %}
-  {%- if let Some(b) = hc.band %}
+  {%- if let Some((bw, bn)) = hc.band %}
   <div class="beside">
-  <svg class="hours-chart" viewBox="0 0 {{ hc.width }} {{ hc.height }}" role="img"
+  <svg class="hours-chart" viewBox="0 0 {{ bw.width }} {{ bw.height }}" role="img"
     aria-label="{{ head.name }}: how far the lowest listing and the median were from the 24 hours around them at each hour of the day, in {{ zone }}, with units sold an hour under it">
     <g class="grid">
-      {%- for t in b.levels %}
-      <line x1="0" x2="{{ hc.size.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
-      <text x="{{ hc.label_x }}" y="{{ t.pos }}" dy="4">{{ t.label }}</text>
+      {%- for t in bw.c.levels %}
+      <line x1="0" x2="{{ bw.size.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
+      <text x="{{ bw.label_x }}" y="{{ t.pos }}" dy="4">{{ t.label }}</text>
       {%- endfor %}
-      <line class="zero" x1="0" x2="{{ hc.size.plot_w }}" y1="{{ b.zero }}" y2="{{ b.zero }}"/>
-      <line x1="0" x2="{{ hc.size.plot_w }}" y1="{{ hc.size.bottom() }}" y2="{{ hc.size.bottom() }}"/>
-      {%- for t in b.hours %}
-      <text x="{{ t.pos }}" y="{{ hc.size.bottom() }}" dy="16" text-anchor="{{ t.anchor(*hc.size.plot_w) }}">{{ t.label }}</text>
+      <line class="zero" x1="0" x2="{{ bw.size.plot_w }}" y1="{{ bw.c.zero }}" y2="{{ bw.c.zero }}"/>
+      <line x1="0" x2="{{ bw.size.plot_w }}" y1="{{ bw.size.bottom() }}" y2="{{ bw.size.bottom() }}"/>
+      {%- for t in bw.c.hours %}
+      <text x="{{ t.pos }}" y="{{ bw.size.bottom() }}" dy="16" text-anchor="{{ t.anchor(*bw.size.plot_w) }}">{{ t.label }}</text>
       {%- endfor %}
-      {%- if b.most_sold > 0.0 %}
-      <text x="{{ hc.label_x }}" y="{{ hc.size.sold_top() }}" dy="9">{{ "{:.1}"|format(b.most_sold) }} sold/h</text>
+      {%- if !hc.sold.is_empty() %}
+      <text x="{{ bw.label_x }}" y="{{ bw.size.sold_top() }}" dy="9">{{ hc.sold }}</text>
       {%- endif %}
-      {%- if b.most_house > 0.0 %}
-      <text class="house" x="{{ hc.label_x }}" y="{{ hc.size.sold_top() }}" dy="22">house {{ "{:.0}"|format(b.most_house) }}/h</text>
+      {%- if !hc.house.is_empty() %}
+      <text class="house" x="{{ bw.label_x }}" y="{{ bw.size.sold_top() }}" dy="22">{{ hc.house }}</text>
       {%- endif %}
     </g>
-    <path class="band" d="{{ b.band }}"/>
-    <path class="median" d="{{ b.median }}"/>
-    <path class="line" d="{{ b.line }}"/>
-    {%- for (s, tip) in b.slots.iter().zip(hc.tips.iter()) %}
+    <path class="band" d="{{ bw.c.band }}"/>
+    <path class="median" d="{{ bw.c.median }}"/>
+    <path class="line" d="{{ bw.c.line }}"/>
+    {%- for (s, tip) in bw.c.slots.iter().zip(hc.tips.iter()) %}
     <g class="hour">
       <title>{{ tip }}</title>
-      <rect class="slot" x="{{ s.x }}" y="0" width="{{ s.w }}" height="{{ hc.size.bottom() }}"/>
+      <rect class="slot" x="{{ s.x }}" y="0" width="{{ s.w }}" height="{{ bw.size.bottom() }}"/>
       {%- if s.bar_h > 0.0 %}
       <rect class="vol" x="{{ s.bar_x }}" y="{{ s.bar_y }}" width="{{ s.bar_w }}" height="{{ s.bar_h }}"/>
       {%- endif %}
     </g>
     {%- endfor %}
-    <path class="house" d="{{ b.house }}"/>
+    <path class="house" d="{{ bw.c.house }}"/>
+  </svg>
+  <svg class="hours-chart narrow" viewBox="0 0 {{ bn.width }} {{ bn.height }}" role="img"
+    aria-label="{{ head.name }}: how far the lowest listing and the median were from the 24 hours around them at each hour of the day, in {{ zone }}, with units sold an hour under it">
+    <g class="grid">
+      {%- for t in bn.c.levels %}
+      <line x1="0" x2="{{ bn.size.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
+      <text x="{{ bn.label_x }}" y="{{ t.pos }}" dy="4">{{ t.label }}</text>
+      {%- endfor %}
+      <line class="zero" x1="0" x2="{{ bn.size.plot_w }}" y1="{{ bn.c.zero }}" y2="{{ bn.c.zero }}"/>
+      <line x1="0" x2="{{ bn.size.plot_w }}" y1="{{ bn.size.bottom() }}" y2="{{ bn.size.bottom() }}"/>
+      {%- for t in bn.c.hours %}
+      <text x="{{ t.pos }}" y="{{ bn.size.bottom() }}" dy="17" text-anchor="{{ t.anchor(*bn.size.plot_w) }}">{{ t.label }}</text>
+      {%- endfor %}
+      {%- if !hc.sold.is_empty() %}
+      <text x="{{ bn.label_x }}" y="{{ bn.size.sold_top() }}" dy="10">{{ hc.sold }}</text>
+      {%- endif %}
+      {%- if !hc.house.is_empty() %}
+      <text class="house" x="{{ bn.label_x }}" y="{{ bn.size.sold_top() }}" dy="25">{{ hc.house }}</text>
+      {%- endif %}
+    </g>
+    <path class="band" d="{{ bn.c.band }}"/>
+    <path class="median" d="{{ bn.c.median }}"/>
+    <path class="line" d="{{ bn.c.line }}"/>
+    {%- for s in bn.c.slots %}
+    {%- if s.bar_h > 0.0 %}
+    <rect class="vol" x="{{ s.bar_x }}" y="{{ s.bar_y }}" width="{{ s.bar_w }}" height="{{ s.bar_h }}"/>
+    {%- endif %}
+    {%- endfor %}
+    <path class="house" d="{{ bn.c.house }}"/>
   </svg>
   <div class="notes">
   <p class="hint">Each hour of the day in {{ zone }}. Where the shaded band sits wholly under 0%, that hour is reliably cheaper to buy in; wholly over it, dearer. Hover an hour for its figures, or show them as a table under the chart.</p>
@@ -257,25 +317,41 @@
     </div>
   </details>
   {%- endif %}
-  {%- if let Some(h) = hc.heat %}
+  {%- if let Some((hw, hn)) = hc.heat %}
   <div class="beside">
-  <svg class="heatmap" viewBox="0 0 {{ hc.heat_width }} {{ hc.heat_height }}" role="img"
+  <svg class="heatmap" viewBox="0 0 {{ hw.width }} {{ hw.height }}" role="img"
     aria-label="{{ head.name }}: the lowest listing against the 24 hours around it, a row a day and a column an hour, in {{ zone }}">
     <g class="grid">
-      {%- for t in h.rows %}
-      <text x="{{ hc.heat_left - 6.0 }}" y="{{ t.pos }}" dy="4" text-anchor="end">{{ t.label }}</text>
+      {%- for t in hw.c.rows %}
+      <text x="{{ hw.label_x }}" y="{{ t.pos }}" dy="4" text-anchor="end">{{ t.label }}</text>
       {%- endfor %}
-      {%- for t in h.hours %}
-      <text x="{{ hc.heat_left + t.pos }}" y="{{ h.height }}" dy="16" text-anchor="middle">{{ t.label }}</text>
+      {%- for t in hw.c.hours %}
+      <text x="{{ hw.size + t.pos }}" y="{{ hw.c.height }}" dy="16" text-anchor="middle">{{ t.label }}</text>
       {%- endfor %}
     </g>
-    <g transform="translate({{ hc.heat_left }} 0)">
-      {%- for (c, tip) in h.cells.iter().zip(hc.heat_tips.iter()) %}
+    <g transform="translate({{ hw.size }} 0)">
+      {%- for (c, tip) in hw.c.cells.iter().zip(hc.heat_tips.iter()) %}
       <g class="cell {{ c.class }}">
         <title>{{ tip }}</title>
-        <rect class="base" x="{{ c.x }}" y="{{ c.y }}" width="{{ h.cell_w }}" height="{{ h.cell_h }}"/>
-        <rect class="tint" x="{{ c.x }}" y="{{ c.y }}" width="{{ h.cell_w }}" height="{{ h.cell_h }}" fill-opacity="{{ c.strength }}"/>
+        <rect class="base" x="{{ c.x }}" y="{{ c.y }}" width="{{ hw.c.cell_w }}" height="{{ hw.c.cell_h }}"/>
+        <rect class="tint" x="{{ c.x }}" y="{{ c.y }}" width="{{ hw.c.cell_w }}" height="{{ hw.c.cell_h }}" fill-opacity="{{ c.strength }}"/>
       </g>
+      {%- endfor %}
+    </g>
+  </svg>
+  <svg class="heatmap narrow" viewBox="0 0 {{ hn.width }} {{ hn.height }}" role="img"
+    aria-label="{{ head.name }}: the lowest listing against the 24 hours around it, a row a day and a column an hour, in {{ zone }}">
+    <g class="grid">
+      {%- for t in hn.c.rows %}
+      <text x="{{ hn.label_x }}" y="{{ t.pos }}" dy="4" text-anchor="end">{{ t.label }}</text>
+      {%- endfor %}
+      {%- for t in hn.c.hours %}
+      <text x="{{ hn.size + t.pos }}" y="{{ hn.c.height }}" dy="17" text-anchor="middle">{{ t.label }}</text>
+      {%- endfor %}
+    </g>
+    <g transform="translate({{ hn.size }} 0)">
+      {%- for c in hn.c.cells %}
+      <g class="c {{ c.class }}"><rect class="base" x="{{ c.x }}" y="{{ c.y }}" width="{{ hn.c.cell_w }}" height="{{ hn.c.cell_h }}"/><rect class="tint" x="{{ c.x }}" y="{{ c.y }}" width="{{ hn.c.cell_w }}" height="{{ hn.c.cell_h }}" fill-opacity="{{ c.strength }}"/></g>
       {%- endfor %}
     </g>
   </svg>

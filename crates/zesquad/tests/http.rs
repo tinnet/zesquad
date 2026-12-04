@@ -4628,6 +4628,53 @@ async fn an_item_has_a_page_with_its_price_as_candles() {
 }
 
 #[tokio::test]
+async fn an_items_page_draws_its_charts_again_for_a_phone() {
+    use zesquad_core::auctions::DAY;
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let db = app.db().await;
+    let today = zesquad::db::now().div_euclid(DAY) * DAY;
+    seed_hours(&db, today).await;
+    let (_, page) = app.get("/auctions/items/2589?region=eu&house=113").await;
+
+    // Each chart twice: the wide one with its hover figures, then a narrower plot for a
+    // phone, whose labels come out larger once it's scaled to the screen.
+    let svg = |class: &str| {
+        let at = page.find(&format!(r#"<svg class="{class}""#)).unwrap();
+        let svg = &page[at..];
+        svg[..svg.find("</svg>").unwrap()].to_owned()
+    };
+    for chart in ["candle-chart", "hours-chart", "heatmap"] {
+        let (wide, narrow) = (svg(chart), svg(&format!("{chart} narrow")));
+        assert!(wide.contains("<title>"), "{wide}");
+        // The figures are in the tables under the charts; touch can't hover them anyway.
+        assert!(!narrow.contains("<title>"), "{narrow}");
+        let width = |svg: &str| -> f64 {
+            let v = &svg[svg.find("viewBox=\"0 0 ").unwrap() + 13..];
+            v[..v.find(' ').unwrap()].parse().unwrap()
+        };
+        assert!(width(&narrow) < width(&wide) * 0.6, "{chart}");
+    }
+    // The panes' tops, short and the same in both: at most 30 on sale, 3 sold an hour and
+    // the whole house 100.
+    for (chart, label) in [
+        ("candle-chart", ">30 on sale</text>"),
+        ("hours-chart", ">3 sold/h</text>"),
+        ("hours-chart", ">house 100/h</text>"),
+    ] {
+        assert!(svg(chart).contains(label), "{chart} {label}");
+        assert!(
+            svg(&format!("{chart} narrow")).contains(label),
+            "{chart} {label}"
+        );
+    }
+    // Fewer times along a phone's candles, so they don't run into each other.
+    let times = |svg: &str| svg.matches("text-anchor=").count();
+    assert!(times(&svg("candle-chart narrow")) < times(&svg("candle-chart")));
+}
+
+#[tokio::test]
 async fn an_items_page_shows_its_hours_of_the_day() {
     use zesquad_core::auctions::DAY;
     use zesquad_core::time_of_day::Zone;

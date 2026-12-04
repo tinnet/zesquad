@@ -537,6 +537,14 @@ a.guild:hover { color: var(--text); }
 .heatmap .cheap .tint, .swatch.cheap { fill: var(--cheap); background: var(--cheap); }
 .heatmap .dear .tint, .swatch.dear { fill: var(--dear); background: var(--dear); }
 .heatmap .cell:hover rect { stroke: var(--text); }
+/* Each chart is drawn twice: wide, and narrower for a phone, where the wide one's labels
+   would shrink past reading once scaled to the screen. Only one shows. */
+svg.narrow { display: none; }
+@media (max-width: 36rem) {
+  .candle-chart:not(.narrow), .hours-chart:not(.narrow), .heatmap:not(.narrow) { display: none; }
+  svg.narrow { display: block; }
+}
+svg.narrow text { font-size: 12.5px; }
 .swatch { display: inline-block; width: .8em; height: .8em; border-radius: 2px; vertical-align: -.05em; }
 h2.section { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
 .houses-now th a { color: inherit; text-decoration: none; }

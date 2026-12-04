@@ -3398,15 +3398,25 @@ struct Stat {
     note: Vec<String>,
 }
 
-/// The candles laid out, with what the page needs to draw them.
-struct ItemChart {
-    c: candles::Chart,
-    size: candles::Size,
+/// A chart laid out at one size, with the room its labels take: `C` the chart, `S` its size.
+struct Drawn<C, S> {
+    c: C,
+    size: S,
     /// The whole drawing, the labels included.
     width: f64,
     height: f64,
-    /// Where the price labels start, right of the plot.
+    /// Where the labels right of the plot start.
     label_x: f64,
+}
+
+/// The candles laid out, with what the page needs to draw them: wide, and narrower for a
+/// phone, where the wide one's labels would shrink past reading.
+struct ItemChart {
+    wide: Drawn<candles::Chart, candles::Size>,
+    narrow: Drawn<candles::Chart, candles::Size>,
+    /// The supply and volume panes' tops, short: `1.2k on sale`, `35 sold`.
+    on_sale: String,
+    sold: String,
     /// Each candle's tooltip, in the bars' order.
     tips: Vec<String>,
     /// The last [`FIGURE_CANDLES`] candles' figures as a table, newest first.
@@ -3567,20 +3577,23 @@ const LADDER_HEAD: usize = 10;
 /// An item's hours of the day laid out: the band chart and the heatmap, with their
 /// tooltips.
 struct HoursChart {
-    band: Option<time_of_day::BandChart>,
-    size: time_of_day::Size,
-    width: f64,
-    height: f64,
-    label_x: f64,
+    /// The band chart, wide and for a phone.
+    band: Option<(
+        Drawn<time_of_day::BandChart, time_of_day::Size>,
+        Drawn<time_of_day::BandChart, time_of_day::Size>,
+    )>,
+    /// The sold pane's tops, short: `12 sold/h`, `house 294k/h`; empty when nothing sold.
+    sold: String,
+    house: String,
     /// Each hour's tooltip, midnight first.
     tips: Vec<String>,
     /// Each hour's figures as a table, midnight first.
     hour_figures: Vec<HourFigures>,
-    heat: Option<time_of_day::Heatmap>,
-    /// Room left of the heatmap for the days.
-    heat_left: f64,
-    heat_width: f64,
-    heat_height: f64,
+    /// The heatmap, wide and for a phone; its size is the room left of it for the days.
+    heat: Option<(
+        Drawn<time_of_day::Heatmap, f64>,
+        Drawn<time_of_day::Heatmap, f64>,
+    )>,
     /// Each cell's tooltip, in the cells' order.
     heat_tips: Vec<String>,
     /// The heatmap as a table: a row a day (its label and each hour's percentage, empty
@@ -3625,6 +3638,25 @@ const CHART_SIZE: candles::Size = candles::Size {
 /// Room right of the plot for the price labels, and under it for the times.
 const CHART_LABELS_W: f64 = 76.0;
 const CHART_LABELS_H: f64 = 22.0;
+/// The charts for a phone: a narrower plot, so the same labels come out larger when it's
+/// scaled to the screen, with room for them a size up (`.narrow` in the stylesheet).
+const NARROW_CHART_SIZE: candles::Size = candles::Size {
+    plot_w: 320.0,
+    price_h: 170.0,
+    gap: 16.0,
+    supply_h: 40.0,
+    volume_h: 40.0,
+};
+const NARROW_HOURS_SIZE: time_of_day::Size = time_of_day::Size {
+    plot_w: 320.0,
+    price_h: 150.0,
+    gap: 16.0,
+    sold_h: 44.0,
+};
+const NARROW_LABELS_W: f64 = 84.0;
+const NARROW_LABELS_H: f64 = 24.0;
+const NARROW_HEAT_ROW_H: f64 = 17.0;
+const NARROW_HEAT_LABELS_W: f64 = 72.0;
 
 const HOURS_SIZE: time_of_day::Size = time_of_day::Size {
     plot_w: 720.0,
@@ -4211,6 +4243,7 @@ fn item_stats(
 
 fn item_chart(candles: &[candles::Candle], res: candles::Resolution) -> Option<ItemChart> {
     let c = candles::chart(candles, res, CHART_SIZE)?;
+    let narrow = candles::chart(candles, res, NARROW_CHART_SIZE)?;
     let figures = candles
         .iter()
         .rev()
@@ -4242,12 +4275,28 @@ fn item_chart(candles: &[candles::Candle], res: candles::Resolution) -> Option<I
             )
         })
         .collect();
+    #[allow(clippy::cast_precision_loss)] // a count far below 2^52
+    let (on_sale, sold) = (
+        format!("{} on sale", market::short(c.most_on_sale as f64)),
+        format!("{} sold", market::short(c.most_sold as f64)),
+    );
     Some(ItemChart {
-        c,
-        size: CHART_SIZE,
-        width: CHART_SIZE.plot_w + CHART_LABELS_W,
-        height: CHART_SIZE.bottom() + CHART_LABELS_H,
-        label_x: CHART_SIZE.plot_w + 6.0,
+        wide: Drawn {
+            c,
+            size: CHART_SIZE,
+            width: CHART_SIZE.plot_w + CHART_LABELS_W,
+            height: CHART_SIZE.bottom() + CHART_LABELS_H,
+            label_x: CHART_SIZE.plot_w + 6.0,
+        },
+        narrow: Drawn {
+            c: narrow,
+            size: NARROW_CHART_SIZE,
+            width: NARROW_CHART_SIZE.plot_w + NARROW_LABELS_W,
+            height: NARROW_CHART_SIZE.bottom() + NARROW_LABELS_H,
+            label_x: NARROW_CHART_SIZE.plot_w + 6.0,
+        },
+        on_sale,
+        sold,
         tips,
         figures,
         candles: candles.len(),
@@ -4475,6 +4524,42 @@ fn hour_figures(
     (hour_figures, heat_figures)
 }
 
+/// `rate` an hour as a sold pane's top, short, between `before` and `after`; empty when none.
+fn short_rate(before: &str, rate: f64, after: &str) -> String {
+    if rate > 0.0 {
+        format!("{before}{}{after}", market::short(rate))
+    } else {
+        String::new()
+    }
+}
+
+/// The band chart drawn at `size`, with room for its labels.
+fn drawn_band(
+    c: time_of_day::BandChart,
+    size: time_of_day::Size,
+    labels_w: f64,
+    labels_h: f64,
+) -> Drawn<time_of_day::BandChart, time_of_day::Size> {
+    Drawn {
+        c,
+        size,
+        width: size.plot_w + labels_w,
+        height: size.bottom() + labels_h,
+        label_x: size.plot_w + 6.0,
+    }
+}
+
+/// The heatmap drawn with `left` room for the days and `below` for the hours.
+fn drawn_heat(h: time_of_day::Heatmap, left: f64, below: f64) -> Drawn<time_of_day::Heatmap, f64> {
+    Drawn {
+        size: left,
+        width: left + h.width,
+        height: h.height + below,
+        label_x: left - 6.0,
+        c: h,
+    }
+}
+
 /// The hours of the day laid out, with each hour's and each cell's tooltip.
 fn hours_chart(p: &time_of_day::Profile, zone: &Zone, now: i64) -> Option<HoursChart> {
     use time_of_day::percent;
@@ -4483,6 +4568,20 @@ fn hours_chart(p: &time_of_day::Profile, zone: &Zone, now: i64) -> Option<HoursC
     if band.is_none() && heat.is_none() {
         return None;
     }
+    let (sold, house) = band.as_ref().map_or_else(Default::default, |b| {
+        (
+            short_rate("", b.most_sold, " sold/h"),
+            short_rate("house ", b.most_house, "/h"),
+        )
+    });
+    let band = band
+        .zip(time_of_day::band_chart(p, NARROW_HOURS_SIZE))
+        .map(|(wide, narrow)| {
+            (
+                drawn_band(wide, HOURS_SIZE, CHART_LABELS_W, CHART_LABELS_H),
+                drawn_band(narrow, NARROW_HOURS_SIZE, NARROW_LABELS_W, NARROW_LABELS_H),
+            )
+        });
     let spread = |s: Option<time_of_day::Spread>| {
         s.map_or_else(
             || "too few days".to_owned(),
@@ -4535,23 +4634,24 @@ fn hours_chart(p: &time_of_day::Profile, zone: &Zone, now: i64) -> Option<HoursC
             })
             .collect()
     });
+    let narrow_heat = time_of_day::heatmap(p, NARROW_HOURS_SIZE.plot_w, NARROW_HEAT_ROW_H);
     Some(HoursChart {
-        size: HOURS_SIZE,
-        width: HOURS_SIZE.plot_w + CHART_LABELS_W,
-        height: HOURS_SIZE.bottom() + CHART_LABELS_H,
-        label_x: HOURS_SIZE.plot_w + 6.0,
+        sold,
+        house,
         tips,
         hour_figures,
-        heat_left: HEAT_LABELS_W,
-        heat_width: HEAT_LABELS_W + HOURS_SIZE.plot_w,
-        heat_height: heat.as_ref().map_or(0.0, |h| h.height) + CHART_LABELS_H,
         heat_scale: heat
             .as_ref()
             .map_or_else(String::new, |h| percent(h.scale).replace('+', "±")),
         heat_tips,
         heat_figures,
         band,
-        heat,
+        heat: heat.zip(narrow_heat).map(|(wide, narrow)| {
+            (
+                drawn_heat(wide, HEAT_LABELS_W, CHART_LABELS_H),
+                drawn_heat(narrow, NARROW_HEAT_LABELS_W, NARROW_LABELS_H),
+            )
+        }),
     })
 }
 

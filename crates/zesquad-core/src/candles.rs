@@ -319,8 +319,9 @@ pub fn chart(candles: &[Candle], res: Resolution, size: Size) -> Option<Chart> {
             label: auctions::money(round_price(p)),
         })
         .collect();
-    // About six labels, evenly spaced, starting with the first candle.
-    let every = candles.len().div_ceil(6).max(1);
+    // A label about every 120 pixels (six across 720), evenly spaced, starting with the first
+    // candle.
+    let every = candles.len().div_ceil(time_labels(size.plot_w)).max(1);
     let times = candles
         .iter()
         .enumerate()
@@ -364,6 +365,12 @@ pub fn chart(candles: &[Candle], res: Resolution, size: Size) -> Option<Chart> {
         supply_area,
         most_on_sale,
     })
+}
+
+/// How many times fit along a plot `plot_w` wide: one about every 120 pixels, at least two.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a small positive count
+fn time_labels(plot_w: f64) -> usize {
+    ((plot_w / 120.0).round() as usize).max(2)
 }
 
 /// The price pane's bottom, top and the step between its levels: round numbers (1, 2 or 5
@@ -627,6 +634,11 @@ mod tests {
                 prop_assert!(b.body_x >= -0.1 && b.body_x + b.body_w <= size.plot_w + 1.0);
             }
             prop_assert!(chart.prices.len() >= 2 && chart.prices.len() <= 7);
+            // Five times across 600 pixels, three across a phone's 320.
+            prop_assert!(!chart.times.is_empty() && chart.times.len() <= 5);
+            let narrow = Size { plot_w: 320.0, ..size };
+            let times = super::chart(&c, Resolution::Hour, narrow).unwrap().times.len();
+            prop_assert!((1..=3).contains(&times));
             for point in chart.supply.trim_start_matches('M').split(" L") {
                 let y: f64 = point.split_once(',').unwrap().1.parse().unwrap();
                 prop_assert!(y >= size.supply_top() - 0.1 && y <= size.supply_bottom() + 0.1, "{y}");
