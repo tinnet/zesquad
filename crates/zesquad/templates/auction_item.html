@@ -91,18 +91,18 @@
   <div class="table-wrap">
   <table class="data ladder">
     <caption>On sale now, cheapest first (listed {{ sl.taken }})</caption>
-    <thead><tr><th class="num">Price</th><th class="num">Units</th><th class="num">Cheaper</th><th>Buyers reach it</th><th></th></tr></thead>
+    <thead><tr><th class="num">Price</th><th class="num">Units</th><th class="num">Cheaper</th><th>Buyers reach it</th><th class="col-wide"></th></tr></thead>
     <tbody>
       {%- for line in sl.rows %}
       {%- match line %}
       {%- when LadderLine::Step(r) %}
-      <tr{% if !r.picks.is_empty() %} class="picked"{% endif %}><td class="num">{% call coins(r.money) %}{% endcall %}</td><td class="num">{{ r.units }}</td><td class="num">{{ r.below }}</td><td>{{ r.wait }}</td><td>{% if !r.picks.is_empty() %}← {{ r.picks }}{% endif %}</td></tr>
+      <tr{% if !r.picks.is_empty() %} class="picked"{% endif %}><td class="num">{% call coins(r.money) %}{% endcall %}</td><td class="num">{{ r.units }}</td><td class="num">{{ r.below }}</td><td>{{ r.wait }}{% if !r.picks.is_empty() %}<span class="sub col-phone picked-as">← {{ r.picks }}</span>{% endif %}</td><td class="col-wide picked-as">{% if !r.picks.is_empty() %}← {{ r.picks }}{% endif %}</td></tr>
       {%- when LadderLine::Gap { units, from, to } %}
-      <tr class="more gap"><td colspan="5">… {{ units }} more, {% call coins(from) %}{% endcall %} to {% call coins(to) %}{% endcall %}</td></tr>
+      <tr class="more gap"><td colspan="4">… {{ units }} more, {% call coins(from) %}{% endcall %} to {% call coins(to) %}{% endcall %}</td><td class="col-wide"></td></tr>
       {%- endmatch %}
       {%- endfor %}
       {%- if sl.more > 0 %}
-      <tr class="more"><td colspan="5">and {{ sl.more }} more, dearer</td></tr>
+      <tr class="more"><td colspan="4">and {{ sl.more }} more, dearer</td><td class="col-wide"></td></tr>
       {%- endif %}
     </tbody>
   </table>
@@ -424,19 +424,19 @@
 <div class="table-wrap">
 <table class="data houses-now">
   <thead>
-    <tr><th>House</th><th class="num">Typical price</th><th class="num">Lowest listing</th><th class="num">On sale</th><th>Snapshot</th></tr>
+    <tr><th>House</th><th class="num">Typical price</th><th class="num">Lowest listing</th><th class="num">On sale</th><th class="col-wide">Snapshot</th></tr>
   </thead>
   <tbody>
     {%- for h in houses %}
     <tr{% if h.on %} class="on"{% endif %}>
-      <th scope="row"><a href="{{ h.href }}"{% if h.on %} aria-current="page"{% endif %}>{{ h.region }} <span class="faction-{{ h.faction }}">{{ h.label }}</span></a></th>
+      <th scope="row"><a href="{{ h.href }}"{% if h.on %} aria-current="page"{% endif %}>{{ h.region }} <span class="faction-{{ h.faction }}">{{ h.label }}</span></a>{% if let Some((_, _, _, taken)) = h.now %}<span class="sub col-phone">{{ taken }}</span>{% endif %}</th>
       {%- if let Some((price, lowest, units, taken)) = h.now %}
       <td class="num">{% call coins(price) %}{% endcall %}</td>
       <td class="num">{% call coins(lowest) %}{% endcall %}</td>
       <td class="num">{{ units }}</td>
-      <td><span class="sub">{{ taken }}</span></td>
+      <td class="col-wide"><span class="sub">{{ taken }}</span></td>
       {%- else %}
-      <td class="num" colspan="4"><span class="sub">not on sale</span></td>
+      <td class="num" colspan="3"><span class="sub">not on sale</span></td><td class="col-wide"></td>
       {%- endif %}
     </tr>
     {%- endfor %}

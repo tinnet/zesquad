@@ -500,7 +500,7 @@ a.guild:hover { color: var(--text); }
 .pick .why strong { color: var(--danger); font-weight: 600; }
 .ladder caption { text-align: left; color: var(--muted); font-size: .85rem; padding: .5rem 0 .25rem; }
 .ladder tr.picked td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-.ladder tr.picked td:last-child { color: var(--accent); font-weight: 600; }
+.ladder .picked-as { color: var(--accent); font-weight: 600; }
 .ladder tr.more td { color: var(--muted); font-size: .85rem; }
 .candle-chart { display: block; width: 100%; height: auto; overflow: visible; }
 .candle-chart text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
@@ -557,6 +557,7 @@ svg.narrow text { font-size: 12.5px; }
 h2.section { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
 .houses-now th a { color: inherit; text-decoration: none; }
 .houses-now th a:hover { text-decoration: underline; }
+.houses-now th .sub { font-weight: 400; }
 .houses-now tr.on th, .houses-now tr.on td { background: color-mix(in srgb, var(--accent) 10%, var(--card)); }
 
 /* A character's page: header, character sheet around the render, bars, history. */
@@ -752,6 +753,16 @@ img.icon { display: block; object-fit: cover; }
   .seen span + .checked::before { content: " · "; }
   .more-body { padding-left: 0; }
   .filter-groups > div { grid-template-columns: 1fr; gap: .2rem; }
+}
+
+/* A table column a phone folds into its neighbour, so the table fits without scrolling:
+   the wide one's cells, and the copy shown under the neighbour instead. */
+.data .col-phone { display: none; }
+@media (max-width: 30rem) {
+  .data .col-wide { display: none; }
+  .data .col-phone { display: block; }
+  .data:has(.col-wide) th, .data:has(.col-wide) td { padding-inline: .45rem; }
+  .data:has(.col-wide) thead th { white-space: normal; vertical-align: bottom; }
 }
 
 @media (max-width: 30rem) {

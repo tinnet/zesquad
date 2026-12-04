@@ -134,13 +134,13 @@
 <div class="table-wrap">
 <table class="data">
   <thead>
-    <tr><th>Region</th><th>House</th><th>Last checked</th><th class="num">Snapshots</th><th class="num">Items in latest</th></tr>
+    <tr><th class="col-wide">Region</th><th>House</th><th>Last checked</th><th class="num">Snapshots</th><th class="num">Items in latest</th></tr>
   </thead>
   <tbody>
     {%- for h in houses %}
     <tr>
-      <td>{{ h.region.name() }}</td>
-      <td>{{ h.label }} <span class="sub">house {{ h.id }}</span></td>
+      <td class="col-wide">{{ h.region.name() }}</td>
+      <td>{{ h.label }} <span class="sub col-phone">{{ h.region.name() }}</span><span class="sub">house {{ h.id }}</span></td>
       <td>
         {%- if let Some(checked) = h.checked %}{{ checked }}{% else %}never{% endif %}
         {%- if let Some(error) = h.error %}<span class="sub error">{{ error }}</span>{% endif %}

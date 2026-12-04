@@ -5918,7 +5918,16 @@ async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
     // The latest price says when its snapshot was taken, on the page's clock (realm time
     // here), and each house's row how long ago its was.
     assert_item_tiles(&page);
-    assert!(page.contains("<th>Snapshot</th>"), "{page}");
+    // A phone folds that column under the house, so the table fits without scrolling.
+    assert!(
+        page.contains(r#"<th class="col-wide">Snapshot</th>"#),
+        "{page}"
+    );
+    let houses = &page[page.find(r#"<table class="data houses-now">"#).unwrap()..];
+    assert!(
+        houses.contains(r#"</a><span class="sub col-phone">"#),
+        "{houses}"
+    );
     let panel = &page[page.find(r#"<section class="panel selling">"#).unwrap()..];
     let panel = squash(&text_of(&panel[..panel.find("</section>").unwrap()]));
     assert!(
@@ -5929,7 +5938,7 @@ async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
     assert!(panel.contains("about 32 a day here"), "{panel}");
     assert!(
         panel.contains(
-            "10 c 12 0 first in line ← Fast 11 c 5 12 about 9 hours of buying 12 c 5 17 about 13 hours of buying 50 c 1 22 about 16 hours of buying"
+            "10 c 12 0 first in line ← Fast ← Fast 11 c 5 12 about 9 hours of buying 12 c 5 17 about 13 hours of buying 50 c 1 22 about 16 hours of buying"
         ),
         "{panel}"
     );
@@ -6031,11 +6040,11 @@ async fn the_selling_ladder_skips_to_picks_far_up_it() {
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let text = squash(&text_of(table));
     assert!(
-        text.contains("1 s 9 c 1 9 about 4 hours of buying … 6 more, 1 s 10 c to 1 s 15 c 1 s 16 c 1 16 about 8 hours of buying ← Typical"),
+        text.contains("1 s 9 c 1 9 about 4 hours of buying … 6 more, 1 s 10 c to 1 s 15 c 1 s 16 c 1 16 about 8 hours of buying ← Typical ← Typical"),
         "{text}"
     );
     assert!(
-        text.contains("… 18 more, 1 s 17 c to 1 s 34 c 1 s 35 c 1 35 about 18 hours of buying ← Patient and 4 more, dearer"),
+        text.contains("… 18 more, 1 s 17 c to 1 s 34 c 1 s 35 c 1 35 about 18 hours of buying ← Patient ← Patient and 4 more, dearer"),
         "{text}"
     );
     assert_eq!(table.matches("<tr").count(), 1 + 10 + 4 + 1, "{table}");
