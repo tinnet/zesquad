@@ -281,6 +281,11 @@ their notes beside them.
   cut, buying the reagents or using your own.
 - Under it, the item now in every followed house, each linking to its chart.
 
+A search from the item page (`?q=`) shows the results in place of the item, under the same
+box, headed by what was searched for (the page's h1) with a link back to the item as it was;
+the crumbs (swapped too, with `hx-select-oob`) read Auction house › item › Search. Emptying
+the box brings the item back.
+
 ### Sales
 
 Battle.net doesn't say what sold, but each auction keeps its id while it's up

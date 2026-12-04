@@ -3999,16 +3999,27 @@ async fn items_can_be_searched_from_an_item_page() {
     );
     assert!(view.contains(r#"<section class="item-head">"#));
 
-    // A search shows what it found in place of the item, its head too, right under the box;
-    // the crumbs still say where it was. Still on its house, and the auction page's results.
+    // The crumbs say it's the item, and a search swaps them along with the view.
+    assert!(page.contains(r#"<p class="crumbs" id="item-crumbs">"#));
+    assert!(page.contains("› Light Leather</p>"));
+    assert!(page.contains(r##"hx-select-oob="#item-crumbs""##));
+
+    // A search shows what it found in place of the item, its head too, right under the box,
+    // headed by what was searched for (the page's one h1), with the way back to the item;
+    // the crumbs say it's a search from it. Still on its house, and the auction page's results.
     let (status, page) = app.get(&format!("{item}&q=ITEM")).await;
     assert_eq!(status, StatusCode::OK);
     let view = &page[page.find(r#"<div id="item-view">"#).unwrap()..];
-    assert!(page.contains("› Light Leather</p>"));
-    assert!(!page.contains("<h1"), "{page}");
+    let back = "/auctions/items/2318?region=us&#38;house=114&#38;res=day";
+    let crumbs = format!(
+        r#"<a href="/auctions?region=us">Auction house</a> › <a href="{back}">Light Leather</a> › Search</p>"#
+    );
+    assert!(page.contains(&crumbs), "{page}");
+    assert_eq!(page.matches("<h1").count(), 1, "{page}");
+    assert!(view.contains("<h1>Items matching “ITEM”</h1>"), "{view}");
+    assert!(view.contains(&format!(r#"<a href="{back}">← Back to Light Leather</a>"#)));
     assert!(page.find(r#"id="item-search""#).unwrap() < page.find("Items matching").unwrap());
     assert!(page.contains(r#"name="q" value="ITEM""#));
-    assert!(view.contains("Items matching “ITEM”"), "{view}");
     assert!(view.contains("Made-up Item 2589"));
     assert!(!view.contains("Typical price"));
     assert!(view.contains(r#"name="house" value="114""#));

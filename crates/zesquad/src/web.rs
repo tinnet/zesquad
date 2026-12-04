@@ -3227,6 +3227,18 @@ struct ItemHead {
     back: String,
 }
 
+impl ItemHead {
+    /// The item's page as it is, without the search: where a search's way back leads.
+    fn here(&self) -> String {
+        let query: Vec<String> = self
+            .keep
+            .iter()
+            .map(|(k, v)| format!("{k}={}", urlencode(v)))
+            .collect();
+        format!("/auctions/items/{}?{}", self.id, query.join("&"))
+    }
+}
+
 /// A row of choices, like the overview's [`Filter`] but with labels made on the fly.
 struct ItemFilter {
     label: &'static str,

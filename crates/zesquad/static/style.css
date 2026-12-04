@@ -712,3 +712,7 @@ img.icon { display: block; object-fit: cover; }
 .reagents tfoot th { font-weight: 400; color: var(--muted); text-align: right; }
 .reagents tfoot tr.profit th { color: inherit; font-weight: 600; }
 .reagents tfoot tr.profit td { font-weight: 600; }
+/* A search from an item's page: the way back to the item, under what was searched for. */
+p.back { margin: -.25rem 0 1rem; font-size: .9rem; }
+p.back a { text-decoration: none; }
+p.back a:hover { text-decoration: underline; }

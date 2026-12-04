@@ -1,11 +1,15 @@
 {#- The top of an item's page: where it is, and a search box. A search shows what it found in
     place of the item (`#item-view`, its head included), and emptying it brings the item back.
     The page's choices ride along as hidden fields inside `#item-view` (`form="item-search"`),
-    so a search keeps the house picked since. -#}
-<p class="crumbs"><a href="{{ head.back }}">Auction house</a> › {{ head.name }}</p>
+    so a search keeps the house picked since. The crumbs say which it is: a search swaps them
+    too (`hx-select-oob`). -#}
+<p class="crumbs" id="item-crumbs"><a href="{{ head.back }}">Auction house</a> ›
+  {%- if head.query.is_empty() %} {{ head.name }}
+  {%- else %} <a href="{{ head.here() }}">{{ head.name }}</a> › Search{% endif %}</p>
 
 <form id="item-search" method="get" action="/auctions/items/{{ head.id }}" class="add row" role="search"
   hx-get="/auctions/items/{{ head.id }}" hx-select="#item-view" hx-target="#item-view" hx-swap="outerHTML" hx-push-url="true"
+  hx-select-oob="#item-crumbs"
   hx-trigger="input changed delay:300ms from:find input[name=q], submit">
   <label class="grow">
     <span class="visually-hidden">Search items</span>

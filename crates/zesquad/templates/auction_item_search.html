@@ -17,6 +17,9 @@
 {%- for (k, v) in head.keep %}
 <input type="hidden" form="item-search" name="{{ k }}" value="{{ v }}">
 {%- endfor %}
+{#- The page's heading now: what was searched for, with the way back to the item. -#}
+<h1>Items matching “{{ found.query }}”</h1>
+<p class="back"><a href="{{ head.here() }}">← Back to {{ head.name }}</a></p>
 {% include "auction_results.html" %}
 </div>
 {% endblock %}

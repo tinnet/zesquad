@@ -1,6 +1,5 @@
-{#- Items found by name and their prices in every house, under `found` (a `PriceSearch`). Needs the
-    page's `coins` macro. -#}
-<h2>Items matching “{{ found.query }}”</h2>
+{#- Items found by name and their prices in every house, under `found` (a `PriceSearch`), after
+    the page's own heading for them. Needs the page's `coins` macro. -#}
 {%- if found.regions.is_empty() || found.regions[0].rows.is_empty() %}
 <p class="empty">No item seen at the auction houses has a name like that. Names are still being looked up, so a few may be missing.</p>
 {%- else %}

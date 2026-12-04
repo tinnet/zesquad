@@ -64,6 +64,7 @@
 
 <section id="prices">
 {%- if let Some(found) = results %}
+<h2>Items matching “{{ found.query }}”</h2>
 {% include "auction_results.html" %}
 {%- else if let Some(o) = overview %}
 <h2>Market overview</h2>
