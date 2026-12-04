@@ -162,6 +162,8 @@
   </svg>
   <p class="hint">The lowest listing at each hour of each day against the 24 hours around it: <span class="swatch cheap"></span> cheaper, <span class="swatch dear"></span> dearer, full colour at {{ hc.heat_scale }} or more. A pattern that holds shows as a column; one odd day as a single row. Blank cells weren't on sale, weren't collected, or are within nine hours of the first or last snapshot kept.</p>
   {%- endif %}
+  {%- else if thin %}
+  <p class="empty">Not enough trade in this item in this house to read the time of day: under {{ market::MIN_AUCTIONS }} auctions on sale or {{ market::MIN_SOLD }} sold a day, a few sellers' or buyers' habits would pass for a pattern.</p>
   {%- else %}
   <p class="empty">Not enough snapshots of this item in this house yet to read the time of day.</p>
   {%- endif %}

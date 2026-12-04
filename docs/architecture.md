@@ -244,7 +244,9 @@ at a house is a 404. Region, house and resolution are plain links swapped in by 
 overview's filters.
 
 - Figures: median and lowest listing now, units and auctions on sale, the median against 24
-  hours and 7 days before, and sold a day over the last week (like a search's).
+  hours and 7 days before, and sold a day over the last week (like a search's). In a thin
+  market (`market::thin`: under 5 auctions now or 10 sold a day) the two changes are muted and
+  marked "thin market", left out of the link preview, and the time of day isn't drawn.
 - Candles (`zesquad_core::candles`) of the median: hourly over the last 7 days, daily over 90,
   weekly (from Monday) over two years. Each opens at the close before, closes at its last
   reading, and its wicks reach the highest and lowest median, the open included. Readings are

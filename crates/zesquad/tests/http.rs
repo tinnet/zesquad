@@ -4425,7 +4425,7 @@ async fn an_items_page_shows_its_hours_of_the_day() {
     );
     assert!(hours[10].contains("lowest listing 0% ("), "{}", hours[10]);
     assert!(
-        hours[10].contains("0.0 sold an hour · house 40 an hour"),
+        hours[10].contains("1.0 sold an hour · house 40 an hour"),
         "{}",
         hours[10]
     );
@@ -4440,8 +4440,9 @@ async fn an_items_page_shows_its_hours_of_the_day() {
         "{fours:?}"
     );
     assert!(page.contains(r#"<g class="cell cheap">"#));
-    // Nine in ten cells are at 0%, so the scale is the least it goes: 1%.
-    assert!(page.contains("full colour at ±1% or more"));
+    // Nine in ten cells are at 0%, so the scale is the least it goes, 10%: a copper either
+    // way doesn't read as a pattern.
+    assert!(page.contains("full colour at ±10% or more"));
 
     // Read in US Eastern time, Light Leather's dip is at 22:00, and the links keep the clock.
     let (_, page) = app
@@ -4472,6 +4473,51 @@ fn titles(page: &str, group: &str) -> Vec<String> {
             t[..t.find("</title>").unwrap()].to_owned()
         })
         .collect()
+}
+
+#[tokio::test]
+async fn a_thin_market_is_drawn_without_confidence() {
+    use zesquad_core::auctions::DAY;
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let db = app.db().await;
+    let today = zesquad::db::now().div_euclid(DAY) * DAY;
+    seed_hours(&db, today).await;
+    let tiles = |page: &str| {
+        let stats = &page[page.find(r#"<dl class="stats">"#).unwrap()..];
+        stats[..stats.find("</dl>").unwrap()].to_owned()
+    };
+
+    // A deep enough market: its moves coloured, its hours drawn.
+    let (_, page) = app.get("/auctions/items/2589?region=eu&house=113").await;
+    assert!(!tiles(&page).contains("thin market"), "{}", tiles(&page));
+    assert!(page.contains(r#"<svg class="heatmap""#));
+
+    // Only the 3 sold in the hour to 05:00 CET a day: too few buyers for its hours or its
+    // moves to mean much. The moves are muted and say so; the hours aren't drawn.
+    sqlx::query("DELETE FROM auction_sales WHERE item = 2589 AND sold = 1")
+        .execute(&db)
+        .await
+        .unwrap();
+    let (_, page) = app.get("/auctions/items/2589?region=eu&house=113").await;
+    let stats = tiles(&page);
+    assert!(
+        stats.contains(r#"<dt>24 hours</dt><dd class="thin">"#),
+        "{stats}"
+    );
+    assert!(
+        stats.contains(r#"<dd class="note">thin market</dd>"#),
+        "{stats}"
+    );
+    assert!(!stats.contains(r#"class="up""#) && !stats.contains(r#"class="down""#));
+    assert!(page.contains("Not enough trade in this item in this house to read the time of day"));
+    assert!(!page.contains(r#"<svg class="heatmap""#));
+    assert!(!page.contains(r#"<svg class="hours-chart""#));
+    // Nor is a thin move put in the link preview.
+    let description = &page[page.find(r#"<meta name="description" content=""#).unwrap()..];
+    let description = &description[..description.find('>').unwrap()];
+    assert!(!description.contains("in 24 hours"), "{description}");
 }
 
 #[tokio::test]
@@ -4743,8 +4789,8 @@ async fn the_auction_overview_is_ranked_once_until_its_data_changes() {
 /// Six days of hourly snapshots in EU Horde `PvP` up to `today`, on the hour: 2589's lowest
 /// listing is 1s, but 80c at 04:00 CET; Light Leather's (2318) is 10s, but 8s at 22:00 US
 /// Eastern, so each zone has a dip of its own whatever the daylight saving in the week. Each
-/// hour compared with the one before: 3 of 2589 sold in the hour to 05:00 CET, and the house
-/// selling 40 an hour, 100 in that one.
+/// hour compared with the one before: 1 of 2589 sold an hour (enough not to be a thin market),
+/// 3 in the hour to 05:00 CET, and the house selling 40 an hour, 100 in that one.
 async fn seed_hours(db: &sqlx::SqlitePool, today: i64) {
     use zesquad_core::auctions::{DAY, ItemPrices, Snapshot};
     use zesquad_core::time_of_day::Zone;
@@ -4770,7 +4816,7 @@ async fn seed_hours(db: &sqlx::SqlitePool, today: i64) {
         zesquad::db::store_auctions(db, Region::Eu, 113, at, &snapshot)
             .await
             .unwrap();
-        let (item, house) = if cet == 5 { (3, 97) } else { (0, 40) };
+        let (item, house) = if cet == 5 { (3, 97) } else { (1, 39) };
         for (id, sold) in [(2589, item), (2318, house)] {
             sqlx::query(
                 "INSERT INTO auction_sales (region, house, at, item, sold, value)

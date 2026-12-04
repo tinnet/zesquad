@@ -3184,8 +3184,11 @@ struct ItemPage {
     selling: Listed,
     /// What crafting it costs, when its recipe is one priced.
     crafting: Option<Crafting>,
-    /// Its hours of the day over the snapshots kept.
+    /// Its hours of the day over the snapshots kept; `None` when there are too few, or its
+    /// market is `thin`.
     hours: Option<HoursChart>,
+    /// Whether its market here is thin (see [`market::thin`]).
+    thin: bool,
     /// The clock those hours are read on, in full.
     zone: String,
     /// Whether that clock is a guess (realm time), not picked or known from the browser: the
@@ -3241,7 +3244,7 @@ struct Stat {
     label: &'static str,
     money: Option<Money>,
     text: String,
-    /// `up`, `down` or empty.
+    /// `up`, `down`, `thin` (a change in a thin market, muted) or empty.
     class: &'static str,
     /// Small print under it, such as when the figure is from; may be empty.
     note: String,
@@ -3560,7 +3563,11 @@ async fn item_page(
     )
     .await?;
 
-    let tiles = item_stats(current, taken, &history.readings, &sold, id);
+    // Few auctions or sales: its moves and hours are a seller's or buyer's whim, so they're
+    // shown muted or not at all.
+    let thin = market::thin(current.map(|p| p.auctions), sold_a_day(&sold, id));
+    let hours = hours.filter(|_| !thin);
+    let tiles = item_stats(current, taken, &history.readings, &sold, (id, thin));
     let price = current.map(|p| p.median_price);
     let preview = item_preview(&nav, (&head.name, id), (house, card_at, price), &tiles);
     Ok(ItemPage {
@@ -3578,6 +3585,7 @@ async fn item_page(
         selling,
         crafting: crafting(pool, house, id, current, (res, picked)).await?,
         hours,
+        thin,
         zone: clock.zone.name(),
         zone_guessed: clock.picked.is_none() && clock.browser.is_none(),
         houses: houses_now(houses, id, house, res, picked, now),
@@ -3597,7 +3605,8 @@ fn item_preview(
     let stat = |label: &str| {
         stats
             .iter()
-            .find(|s| s.label == label && s.text != "–")
+            // A thin market's change isn't news to put in a preview.
+            .find(|s| s.label == label && s.text != "–" && s.class != "thin")
             .map(|s| s.text.clone())
     };
     let mut parts = vec![match price {
@@ -3825,13 +3834,27 @@ fn zone_choices(
     choices
 }
 
-/// The figures above the chart: the item in the house now, how it moved, how it sells.
+/// `item`'s units sold a day in `sold`; `None` until enough was compared.
+fn sold_a_day(sold: &sales::Sales, item: u32) -> Option<f64> {
+    if sold.seconds < market::MIN_COMPARED {
+        return None;
+    }
+    let units = sold
+        .items
+        .iter()
+        .find(|s| s.item == item)
+        .map_or(0, |s| s.sold);
+    sales::per_day(units, sold.seconds)
+}
+
+/// The figures above the chart: the item in the house now, how it moved, how it sells. In a
+/// `thin` market the moves are muted and say so.
 fn item_stats(
     now: Option<auctions::ItemPrices>,
     taken: Option<String>,
     readings: &[candles::Reading],
     sold: &sales::Sales,
-    item: u32,
+    (item, thin): (u32, bool),
 ) -> Vec<Stat> {
     let money = |label, copper: Option<u64>| Stat {
         label,
@@ -3853,11 +3876,16 @@ fn item_stats(
                 money: None,
                 text: market::change(b.median, l.median),
                 class: match l.median.cmp(&b.median) {
+                    _ if thin => "thin",
                     std::cmp::Ordering::Greater => "up",
                     std::cmp::Ordering::Less => "down",
                     std::cmp::Ordering::Equal => "",
                 },
-                note: String::new(),
+                note: if thin {
+                    "thin market".to_owned()
+                } else {
+                    String::new()
+                },
             },
             _ => Stat {
                 label,
@@ -3868,14 +3896,7 @@ fn item_stats(
             },
         }
     };
-    let per_day = (sold.seconds >= market::MIN_COMPARED).then(|| {
-        let units = sold
-            .items
-            .iter()
-            .find(|s| s.item == item)
-            .map_or(0, |s| s.sold);
-        sales::per_day(units, sold.seconds).map_or_else(|| "–".to_owned(), sales::rate)
-    });
+    let per_day = sold_a_day(sold, item).map(sales::rate);
     let mut latest = money("Latest price", now.map(|p| p.median_price));
     latest.note = taken.unwrap_or_default();
     vec![

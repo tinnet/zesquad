@@ -22,6 +22,12 @@ pub const MIN_REACH: i64 = 9 * HOUR;
 pub const MIN_WINDOW: usize = 12;
 /// Days an hour needs before its spread is shown: fewer than three say nothing about a spread.
 pub const MIN_DAYS: usize = 3;
+/// The band chart's smallest step between percent levels: a price that barely moves is drawn
+/// flat between −5% and +5%, not as a wave on a ±1% axis.
+pub const MIN_LEVEL_STEP: f64 = 5.0;
+/// The heatmap's smallest scale, in percent: a cell is full colour only from 10% off the hours
+/// around it, so a copper's difference on a cheap item stays pale.
+pub const MIN_HEAT_SCALE: f64 = 10.0;
 
 /// A clock offered on the page whatever the visitor's own: realm times, UTC and the main US
 /// zones. Slug, short label, full name, time zone.
@@ -476,7 +482,7 @@ pub fn band_chart(profile: &Profile, size: Size) -> Option<BandChart> {
     }
     let lo = spreads().map(|s| s.low.min(s.mid)).fold(0.0, f64::min);
     let hi = spreads().map(|s| s.high.max(s.mid)).fold(0.0, f64::max);
-    let step = nice_pct((hi - lo) / 4.0);
+    let step = nice_pct((hi - lo) / 4.0).max(MIN_LEVEL_STEP);
     let (mut bottom, mut top) = ((lo / step).floor() * step, (hi / step).ceil() * step);
     if top - bottom < step / 2.0 {
         (bottom, top) = (bottom - step, top + step);
@@ -634,7 +640,8 @@ pub struct Heatmap {
     pub rows: Vec<Tick>,
     pub hours: Vec<Tick>,
     pub cells: Vec<HeatCell>,
-    /// Percent at which a cell is fully coloured: round, and at least nine in ten cells'.
+    /// Percent at which a cell is fully coloured: round, at least nine in ten cells' and at
+    /// least [`MIN_HEAT_SCALE`].
     pub scale: f64,
 }
 
@@ -652,7 +659,7 @@ pub fn heatmap(profile: &Profile, plot_w: f64, cell_h: f64) -> Option<Heatmap> {
     let mut size: Vec<f64> = profile.cells.iter().map(|c| c.pct.abs()).collect();
     size.sort_by(f64::total_cmp);
     let p90 = size[((size.len() - 1) as f64 * 0.9).round() as usize];
-    let scale = nice_pct(p90);
+    let scale = nice_pct(p90).max(MIN_HEAT_SCALE);
     let cell_w = round(plot_w / 24.0);
     let row = |day: i64| profile.days.iter().position(|d| *d == day).unwrap_or(0) as f64;
     let cells = profile
@@ -984,10 +991,54 @@ mod tests {
         let h = heatmap(&p, 240.0, 10.0).unwrap();
         assert_eq!(h.rows.len(), 7);
         assert_eq!(h.rows[0].label, "Mon 23 Nov");
-        // Nine in ten cells are 0%: the scale is the least, 1%.
-        assert!((h.scale - 1.0).abs() < 1e-9);
+        // Nine in ten cells are 0%: the scale is the least, 10%.
+        assert!((h.scale - MIN_HEAT_SCALE).abs() < 1e-9);
         let four = h.cells.iter().find(|c| c.cell.hour == 4).unwrap();
         assert_eq!((four.class, four.strength, four.x), ("cheap", 1.0, 40.0));
+    }
+
+    #[test]
+    fn a_price_that_barely_moves_reads_flat_and_pale() {
+        // A copper item a copper dearer at 04:00 now and then: 1% isn't a pattern to shout.
+        let p = Profile {
+            hours: (0..24)
+                .map(|hour| Hour {
+                    hour,
+                    lowest: Some(Spread {
+                        low: 0.0,
+                        mid: if hour == 4 { 1.0 } else { 0.0 },
+                        high: if hour == 4 { 1.0 } else { 0.0 },
+                        n: 7,
+                    }),
+                    median: None,
+                    on_sale: Some(50),
+                    sold: None,
+                    house_sold: None,
+                })
+                .collect(),
+            days: vec![20_000],
+            cells: (0..24)
+                .map(|hour| Cell {
+                    day: 20_000,
+                    hour,
+                    pct: if hour == 4 { 1.0 } else { 0.5 },
+                    lowest: 1,
+                })
+                .collect(),
+        };
+        let size = Size {
+            plot_w: 240.0,
+            price_h: 100.0,
+            gap: 10.0,
+            sold_h: 50.0,
+        };
+        let c = band_chart(&p, size).unwrap();
+        let labels: Vec<&str> = c.levels.iter().map(|t| t.label.as_str()).collect();
+        // At least 5% a level, so the 1% is a fifth of the pane, not all of it.
+        assert_eq!(labels, ["+5%", "0%"]);
+        let h = heatmap(&p, 240.0, 10.0).unwrap();
+        assert!((h.scale - MIN_HEAT_SCALE).abs() < 1e-9);
+        assert!(h.cells.iter().all(|c| c.strength <= 0.1), "{:?}", h.cells);
     }
 
     #[test]

@@ -45,8 +45,9 @@ pub const MIN_SNAPSHOTS: u64 = 12;
 /// market's houses together. Fewer, and one or two listings set the median: a single stack of
 /// 20 at a thousand times the going price was leading Rising.
 pub const MIN_AUCTIONS: u64 = 5;
-/// Units sold a day for a price to be one people pay: a move's both days (in its house) and a
-/// gap's both sides. Under ten a day, a buyer or two decide it, and an asking price nobody takes (faction gaps of ×1,000 on potions
+/// Units sold a day for a price to be one people pay: a move's both days (in its house), a
+/// gap's both sides, and an item page's market not to read as thin. Under ten a day, a buyer
+/// or two decide it, and an asking price nobody takes (faction gaps of ×1,000 on potions
 /// listed by one seller) passes for a market.
 pub const MIN_SOLD: u64 = 10;
 
@@ -461,6 +462,16 @@ pub fn most_sold(houses: &[(&Sales, &[ItemPrices])], n: usize) -> Vec<Sold> {
     sold
 }
 
+/// Whether an item's market in a house is too thin for its figures to mean much: fewer than
+/// [`MIN_AUCTIONS`] on sale now, or fewer than [`MIN_SOLD`] sold a day. What isn't known
+/// (nothing on sale, too little compared) doesn't make it thin.
+#[must_use]
+#[allow(clippy::cast_precision_loss)] // a small constant
+pub fn thin(auctions_now: Option<u64>, sold_a_day: Option<f64>) -> bool {
+    auctions_now.is_some_and(|a| a < MIN_AUCTIONS)
+        || sold_a_day.is_some_and(|s| s < MIN_SOLD as f64)
+}
+
 /// A change for people: `+35%` and `−20%` for small ones, `±0%` for none to speak of, `×2.5`
 /// and `÷225` from doubling or halving up.
 #[must_use]
@@ -620,6 +631,15 @@ mod tests {
             ]
         );
         assert_eq!(most_sold(&[], 5), []);
+    }
+
+    #[test]
+    fn thin_markets_have_few_auctions_or_sales() {
+        assert!(!thin(Some(MIN_AUCTIONS), Some(10.0)));
+        assert!(thin(Some(MIN_AUCTIONS - 1), Some(100.0)));
+        assert!(thin(Some(50), Some(8.5)));
+        assert!(!thin(None, None), "nothing known isn't thin");
+        assert!(!thin(Some(50), None));
     }
 
     #[test]

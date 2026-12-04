@@ -20,8 +20,16 @@ rows) and `web::hours_chart` (the tooltips). This page explains the choices behi
      on sale, and both sales rates.
 2. **Heatmap.** A row a day and a column an hour, coloured by how far that hour's lowest listing
    was from the 24 hours around it: blue cheaper, orange dearer. Colour is full at the scale in
-   the caption (a round percentage at or above nine cells in ten). Hovering a cell shows the
-   price and the deviation.
+   the caption (a round percentage at or above nine cells in ten, and never under 10%,
+   `MIN_HEAT_SCALE`). Hovering a cell shows the price and the deviation.
+
+Small or thin data mustn't look sure of itself. The band chart's percent levels are at least 5%
+apart (`MIN_LEVEL_STEP`), so a price that barely moves is drawn flat rather than as a wave
+filling a ±1% axis, and the heatmap's 10% floor keeps a copper's difference on a cheap item
+pale: before these, an item listed at 1c most hours had full-colour rows. An item whose market
+in the house is thin (`zesquad_core::market::thin`: fewer than 5 auctions on sale now or
+fewer than 10 sold a day over the last week) gets no panel at all, only a line saying so: with
+a few sellers and buyers, their habits would pass for a pattern of the hours.
 
 They answer different questions. The band chart says what a typical day looks like and how sure
 we can be. The heatmap says whether that pattern holds every day or comes from one odd day: a
