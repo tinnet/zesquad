@@ -4073,7 +4073,7 @@ async fn the_auction_overview_shows_moves_gaps_bargains_and_big_markets() {
     );
     assert!(page.contains(r#"<span class="sub was">from "#));
     assert_eq!(
-        rows[2], "Made-up Item 2589PvE houses 10c 50c ×5",
+        rows[2], "Made-up Item 2589PvE houses 10c 50c Alliance by 80%",
         "faction gaps"
     );
     // 2592 is listed at 40c and a vendor pays 4g 20s 88c for it (its tooltip's price); 11208
@@ -4638,7 +4638,10 @@ async fn the_auction_overview_narrows_to_a_faction_and_a_ruleset() {
     assert_eq!(picked(&page), ["Europe", "Both", "PvE"]);
     let rows = lists(&page);
     assert_eq!((rows[0].as_str(), rows[3].as_str()), ("", ""));
-    assert_eq!(rows[2], "Made-up Item 2589PvE houses 10c 50c ×5");
+    assert_eq!(
+        rows[2],
+        "Made-up Item 2589PvE houses 10c 50c Alliance by 80%"
+    );
     assert!(page.contains("on sale now in both PvE houses,"));
 
     // Alliance: the bargains, and gaps still.

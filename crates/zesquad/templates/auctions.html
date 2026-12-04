@@ -36,6 +36,7 @@
           {%- if !row.place.is_empty() %}<span class="sub {{ row.place_class }}">{{ row.place }}</span>{% endif %}</span></span></th>
         {%- for f in row.figures %}
         <td class="num {{ f.class }}">{{ f.text }}{% if let Some(m) = f.money %}{% call coins(m) %}{% endcall %}{% endif %}
+          {%- if !f.sub.is_empty() %} <span class="sub">{{ f.sub }}</span>{% endif %}
           {%- if let Some(w) = f.was %} <span class="sub was">from {% call coins(w) %}{% endcall %}</span>{% endif %}</td>
         {%- endfor %}
       </tr>

@@ -4363,6 +4363,8 @@ struct Figure {
     class: &'static str,
     /// A change's starting price, shown under it on a phone, where its own column is left out.
     was: Option<Money>,
+    /// A line under it; may be empty.
+    sub: String,
 }
 
 impl Figure {
@@ -4376,6 +4378,7 @@ impl Figure {
             text: String::new(),
             class,
             was: None,
+            sub: String::new(),
         }
     }
 
@@ -4398,6 +4401,7 @@ impl Figure {
             text,
             class,
             was: None,
+            sub: String::new(),
         }
     }
 }
@@ -4458,8 +4462,9 @@ fn item_row(
 /// The overview's gaps hint, with [`market::MIN_AUCTIONS`] and [`market::MIN_SOLD`].
 fn gaps_hint() -> String {
     format!(
-        "The same item now on both factions' houses of a ruleset, biggest first by the \
-         difference times the units on sale. Only items with {} auctions up and {} sold a day \
+        "The same item now on both factions' houses of a ruleset, the side where it's \
+         cheaper, and by how much. Biggest first by the difference times the units \
+         on sale. Only items with {} auctions up and {} sold a day \
          on each side. A neutral auction house can carry it across. The faction filter doesn't \
          narrow this one: it always compares both.",
         market::MIN_AUCTIONS,
@@ -4577,16 +4582,26 @@ fn gaps_list(
         title: "Faction gaps",
         hint: gaps_hint(),
         empty: "No item is on sale on both sides with enough auctions and sales.",
-        heads: vec!["Alliance", "Horde", "Gap"],
+        heads: vec!["Alliance", "Horde", "Cheaper"],
         rows: r
             .gaps
             .iter()
             .map(|g| {
-                let ratio = format!("×{}", market::times(g.ratio()));
+                let (side, class) = if g.horde < g.alliance {
+                    ("Horde", "faction-horde")
+                } else {
+                    ("Alliance", "faction-alliance")
+                };
+                let dear = g.alliance.max(g.horde);
+                let cheap = g.alliance.min(g.horde);
+                // Brief, so three columns fit beside the name on a phone.
                 let figures = vec![
-                    Figure::money(g.alliance),
-                    Figure::money(g.horde),
-                    Figure::text(ratio, ""),
+                    Figure::coins(Money::brief(g.alliance), ""),
+                    Figure::coins(Money::brief(g.horde), ""),
+                    Figure {
+                        sub: format!("by {}", market::cheaper(dear, cheap)),
+                        ..Figure::text(side.to_owned(), class)
+                    },
                 ];
                 // Both factions' houses of the ruleset: the item page opens on the one
                 // with the most on sale, of the faction filtered by if any.

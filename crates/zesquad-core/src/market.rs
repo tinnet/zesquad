@@ -940,6 +940,15 @@ mod tests {
         assert_eq!(change(1000, 1001), "±0%");
     }
 
+    #[test]
+    fn the_cheaper_side_reads_as_a_fall() {
+        assert_eq!(cheaper(720, 100), "86%");
+        assert_eq!(cheaper(200, 100), "50%");
+        assert_eq!(cheaper(3_446, 3_359), "3%");
+        assert_eq!(cheaper(1_000, 999), "under 1%");
+        assert_eq!(cheaper(100_000, 2), "99%");
+    }
+
     proptest! {
         #[test]
         fn rankings_are_sorted_and_unique(

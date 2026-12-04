@@ -180,6 +180,7 @@ at Both or All is left out of the link, and an unknown value counts as all.
 - **Faction gaps**: an item's median now on the Alliance and Horde houses of the same pool, each
   with at least five auctions and ten sold a day (over the 24 hours of Most sold), so an asking
   price nobody pays isn't a gap. Only the ruleset filter narrows it: a gap is between factions.
+  Its last column says which side is cheaper, and by how much, as a fall reads (`market::cheaper`).
 
   Moves and gaps are ranked by the money they involve, the price difference times the units on
   sale (the fewer of the two), not by how many times dearer. Forever's markets are thin and
