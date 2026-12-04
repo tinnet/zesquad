@@ -280,7 +280,9 @@ their notes beside them.
 - Listing it (`zesquad_core::pricing`, see [`selling.md`](selling.md)): three prices to list
   at, fast, typical and patient, from the house's latest auctions (the packed listings kept to
   estimate sales, unpacked for the page) and the item's sales over the two weeks kept, with
-  the cheapest of what's on sale as a ladder.
+  the cheapest of what's on sale as a ladder. A pace left out (two landing on one step) says
+  why (`pricing::fewer`). Gear gets no prices, only why, its cheapest buyouts now and the middle
+  half of what most hours' gone auctions asked.
 - Crafting it (`zesquad_core::crafting`, see [`crafting.md`](crafting.md)): for a few recipes
   picked by hand, the reagents at the house's lowest listings (or a vendor's price, from the
   item data's `purchase_price`), what the product sells for, and the profit after the house's

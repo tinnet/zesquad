@@ -5725,20 +5725,21 @@ async fn a_price_left_out_of_listing_it_says_why() {
 }
 
 #[tokio::test]
-async fn gear_gets_no_listing_panel() {
+async fn gear_says_why_it_has_no_price_to_list_at() {
     use zesquad_core::sales::{Listing, TimeLeft};
     let app = app_with_auctions(true, None, true).await;
     app.wait_for("/auctions", "1 in neither, 5 with icons.")
         .await;
     let db = app.db().await;
     let item = 424_244;
-    // Three of it in the items dump: buyers pick those by their stats, not cheapest first.
-    let listings: Vec<Listing> = (0..3)
+    // Seven of it in the items dump, one bid-only: buyers pick those by their stats, not
+    // cheapest first. Six hours had one gone, at 50s.
+    let listings: Vec<Listing> = (0..7)
         .map(|i| Listing {
             id: i + 1,
             item,
             quantity: 1,
-            unit_price: Some(5_000 + i),
+            unit_price: (i < 6).then_some(5_000 + i * 100),
             time_left: TimeLeft::Long,
             commodity: false,
         })
@@ -5750,7 +5751,24 @@ async fn gear_gets_no_listing_panel() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("<h2>Time of day</h2>"), "{page}");
-    assert!(!page.contains("<h2>Listing it</h2>"), "{page}");
+    let panel = selling_panel(&page);
+    assert!(
+        panel.contains("No price to suggest for gear: buyers pick each piece for its stats"),
+        "{panel}"
+    );
+    // The five cheapest buyouts, then the rest, the bid-only one included.
+    assert!(
+        panel.contains("50 s , 51 s , 52 s , 53 s , 54 s , and 2 more."),
+        "{panel}"
+    );
+    assert!(
+        panel.contains(
+            "Auctions gone over the last two weeks asked mostly 50 s . Some may have been"
+        ),
+        "{panel}"
+    );
+    assert!(!page.contains(r#"class="pick""#), "{page}");
+    assert!(!page.contains(r#"class="data ladder""#), "{page}");
 }
 
 #[tokio::test]

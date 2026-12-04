@@ -61,7 +61,9 @@ shows. Each step says how long buyers take to reach it and which pick joins it.
   every cancel counted; those figures were dropped.
 - **Gear isn't bought cheapest first.** Buyers pick a piece, its stats and level, and its
   estimated sales count every cancel, so none of this holds for it: an item on sale from the
-  items dump gets no panel.
+  items dump gets no prices. Its panel says why, lists the five cheapest buyouts now, and the
+  middle half of what most hours' gone auctions asked over the two weeks (with four hours or
+  more), as a rough guide since some were cancelled.
 - **Deposits aren't counted, and the cut only against a vendor.** The prices are what buyers
   pay; the house's 5% cut (Classic's) is only taken off to compare a sale with what a vendor
   pays. Neither rule is verified on Forever.

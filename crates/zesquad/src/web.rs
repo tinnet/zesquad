@@ -3284,22 +3284,44 @@ enum Listed {
     /// Not on sale in the house, or its dump can't be read: nothing to price against.
     NotOnSale,
     /// Gear, from the items dump: buyers pick those one by one, not cheapest first as the
-    /// pricing reasons, so the panel is left out.
-    Gear,
+    /// pricing reasons, so there's no price to suggest; only what's on sale and gone.
+    Gear(Gear),
 }
 
 impl Listed {
-    fn shown(&self) -> bool {
-        !matches!(self, Self::Gear)
-    }
-
     fn priced(&self) -> Option<&Selling> {
         match self {
             Self::Priced(s) => Some(s),
-            Self::NotOnSale | Self::Gear => None,
+            Self::NotOnSale | Self::Gear(_) => None,
+        }
+    }
+
+    fn gear(&self) -> Option<&Gear> {
+        match self {
+            Self::Gear(g) => Some(g),
+            Self::Priced(_) | Self::NotOnSale => None,
         }
     }
 }
+
+/// What the listing panel shows of gear: the cheapest on sale, and what auctions that went
+/// asked.
+struct Gear {
+    /// The cheapest few buyouts on sale now, cheapest first.
+    cheapest: Vec<Money>,
+    /// Auctions on sale besides those, bid-only ones included.
+    more: usize,
+    /// How old the listings are: `25 minutes ago`.
+    taken: String,
+    /// The middle half of what most hours' gone auctions asked (bought or cancelled), over
+    /// the two weeks kept; `None` with too few.
+    gone: Option<(Money, Money)>,
+}
+
+/// Gear's cheapest buyouts shown.
+const GEAR_CHEAPEST: usize = 5;
+/// Hours with an auction gone that gear's range needs: fewer is one seller's whim.
+const GEAR_GONE_MIN: usize = 4;
 
 /// What to list an item at ([`zesquad_core::pricing`]): the three prices, and the cheapest of
 /// what's on sale now as a ladder.
@@ -4038,7 +4060,23 @@ fn selling(
         return Listed::NotOnSale;
     };
     if mine.iter().any(|l| !l.commodity) {
-        return Listed::Gear;
+        let mut buyouts: Vec<u64> = mine.iter().filter_map(|l| l.unit_price).collect();
+        buyouts.sort_unstable();
+        let shown = buyouts.len().min(GEAR_CHEAPEST);
+        let gone = (reach.len() >= GEAR_GONE_MIN)
+            .then(|| {
+                let low = pricing::quantile(&mut reach, 0.25)?;
+                let high = pricing::quantile(&mut reach, 0.75)?;
+                // Brief: a rough guide's copper is noise.
+                Some((Money::brief(low), Money::brief(high)))
+            })
+            .flatten();
+        return Listed::Gear(Gear {
+            cheapest: buyouts[..shown].iter().map(|&p| Money::brief(p)).collect(),
+            more: mine.len() - shown,
+            taken: ago(now - taken),
+            gone,
+        });
     }
     let steps = pricing::ladder(
         mine.iter()

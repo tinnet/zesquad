@@ -462,6 +462,9 @@ a.guild:hover { color: var(--text); }
 /* What to list it at: three prices, then what's on sale as a ladder. */
 .panel.selling { padding: 1rem; margin-top: 1rem; }
 .picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .5rem; }
+.gear-prices { margin: .5rem 0 0; padding-left: 1.25rem; max-width: 70ch; }
+.gear-prices li + li { margin-top: .35rem; }
+.selling .fewer { margin: .5rem 0 0; }
 .pick { border: 1px solid var(--line); border-radius: .6rem; padding: .6rem .8rem; }
 .pick p { margin: 0; }
 .pick .pace { color: var(--muted); font-size: .72rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }

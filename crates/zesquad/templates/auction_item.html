@@ -56,10 +56,21 @@
 </dl>
 
 {#- What to list it at first: the answer; the charts after it are the evidence. #}
-{%- if selling.shown() %}
 <section class="panel selling">
   <h2>Listing it</h2>
-  {%- if let Some(sl) = selling.priced() %}
+  {%- if let Some(g) = selling.gear() %}
+  <p class="empty">No price to suggest for gear: buyers pick each piece for its stats, not the cheapest first, so there's no queue of listings to join.</p>
+  <ul class="gear-prices">
+    {%- if g.cheapest.is_empty() %}
+    <li>On sale now (listed {{ g.taken }}): {{ g.more }} auction{% if g.more != 1 %}s{% endif %}, bids only.</li>
+    {%- else %}
+    <li>Cheapest on sale now (listed {{ g.taken }}): {% for m in g.cheapest %}{% call coins(m) %}{% endcall %}{% if !loop.last %}, {% endif %}{% endfor %}{% if g.more > 0 %}, and {{ g.more }} more{% endif %}.</li>
+    {%- endif %}
+    {%- if let Some((low, high)) = g.gone %}
+    <li>Auctions gone over the last two weeks asked mostly {% call coins(low) %}{% endcall %}{% if high != low %} to {% call coins(high) %}{% endcall %}{% endif %}. Some may have been cancelled rather than bought, so it's a rough guide.</li>
+    {%- endif %}
+  </ul>
+  {%- else if let Some(sl) = selling.priced() %}
   {%- if sl.picks.is_empty() %}
   <p class="empty">Everything on sale is dearer than buyers have paid in most hours, so there's no price to suggest.</p>
   {%- else %}
@@ -102,7 +113,6 @@
   <p class="empty">Not on sale in this house now, so nothing to price against.</p>
   {%- endif %}
 </section>
-{%- endif %}
 
 <section class="panel candles">
   <h2>Typical price, units on sale and units sold</h2>
