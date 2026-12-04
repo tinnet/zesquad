@@ -7683,6 +7683,17 @@ async fn a_guild_page_looks_the_guild_up_and_lists_its_members() {
         first_row.contains("Rogue") && first_row.contains("Night Elf"),
         "{first_row}"
     );
+    // A phone folds the race and class under the name; the wide columns are marked to hide.
+    assert!(
+        first_row.contains(&format!(
+            "<span class=\"sub col-phone\">Night Elf <span class=\"class\"><a href=\"{path}?class=rogue\" class=\"word\">Rogue</a></span></span></th>"
+        )),
+        "{first_row}"
+    );
+    assert!(
+        page.contains("<th scope=\"col\" class=\"col-wide\">Class</th><th scope=\"col\" class=\"col-wide\">Race</th>"),
+        "{page}"
+    );
     // Opening it again reads what's stored: the guild and roster were asked for once.
     app.get(&path).await;
     assert_eq!(app.fake.guild_lookups.load(Ordering::SeqCst), 2);
@@ -7715,7 +7726,9 @@ async fn a_guild_roster_can_be_searched_filtered_and_sorted() {
     let rows = roster_rows(&rogues);
     assert!(rows > 0 && rows < 61, "{rows}");
     assert_eq!(
-        rogues.matches("<td class=\"class\">Rogue</td>").count(),
+        rogues
+            .matches("<td class=\"class col-wide\">Rogue</td>")
+            .count(),
         rows,
         "the class chosen isn't a link: {rogues}"
     );
@@ -7933,7 +7946,7 @@ async fn a_guild_roster_can_be_filtered_by_level_and_rank() {
     let (_, all) = app.get(&format!("{path}?level=levelling&sort=name")).await;
     assert!(
         all.contains(&format!(
-            "<td class=\"class\"><a href=\"{path}?class=rogue&#38;level=levelling&#38;sort=name\" class=\"word\">Rogue</a></td>"
+            "<td class=\"class col-wide\"><a href=\"{path}?class=rogue&#38;level=levelling&#38;sort=name\" class=\"word\">Rogue</a></td>"
         )),
         "{all}"
     );

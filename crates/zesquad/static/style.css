@@ -828,6 +828,16 @@ img.icon { display: block; object-fit: cover; }
   .data:has(.col-wide) thead th { white-space: normal; vertical-align: bottom; }
 }
 
+/* A guild's roster on a phone: race and class under the name, so Name, Level and Rank fit
+   across without scrolling; a long name wraps and a long race is cut short. */
+@media (max-width: 30rem) {
+  .data.guild-roster { table-layout: fixed; width: 100%; }
+  .guild-roster thead th:nth-child(2) { width: 3.25rem; }
+  .guild-roster thead th:last-child { width: 5.5rem; }
+  .data.guild-roster tbody th { white-space: normal; overflow-wrap: anywhere; padding-left: .9rem; }
+  .guild-roster tbody th .sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+}
+
 @media (max-width: 30rem) {
   /* Stacked, so the choices line up under each other. */
   .segmented-label { min-width: 4.5rem; }

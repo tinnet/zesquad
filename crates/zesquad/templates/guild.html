@@ -7,6 +7,10 @@
   <meta property="og:title" content="{{ title() }}">
   <meta property="og:description" content="{{ about }}">
 {%- endblock %}
+{#- A member's class, a link to show just that class unless it's the one shown. #}
+{%- macro class_word(m) %}
+{%- if let Some(c) = m.class %}{% if is_class(Some(m.class_key.as_str())) %}{{ c }}{% else %}<a href="{{ class_link(Some(m.class_key.as_str())) }}" class="word">{{ c }}</a>{% endif %}{% endif %}
+{%- endmacro %}
 {% block content %}
 {#- While the first lookup is waiting, the whole page polls itself and swaps this part in. #}
 <div id="guild"{% if polling() %} hx-get="{{ base }}" hx-select="#guild" hx-target="this" hx-swap="outerHTML" hx-trigger="every 3s"{% endif %}>
@@ -92,14 +96,16 @@
   {%- else %}
   <div class="table-wrap">
     <table class="data guild-roster">
-      <thead><tr><th scope="col">Name</th><th scope="col" class="num">Level</th><th scope="col">Class</th><th scope="col">Race</th><th scope="col">Rank</th></tr></thead>
+      <thead><tr><th scope="col">Name</th><th scope="col" class="num">Level</th><th scope="col" class="col-wide">Class</th><th scope="col" class="col-wide">Race</th><th scope="col">Rank</th></tr></thead>
       <tbody>
         {%- for m in members %}
+        {#- A phone folds the race and class under the name, as "Night Elf Rogue". #}
         <tr class="class-{{ m.class_key }}">
-          <th scope="row">{{ m.name }} <span class="surname">{{ m.surname }}</span></th>
+          <th scope="row">{{ m.name }} <span class="surname">{{ m.surname }}</span>
+            {%- if m.race.is_some() || m.class.is_some() %}<span class="sub col-phone">{% if let Some(r) = m.race %}{{ r }} {% endif %}{% if m.class.is_some() %}<span class="class">{% call class_word(m) %}{% endcall %}</span>{% endif %}</span>{% endif %}</th>
           <td class="num">{% if let Some(l) = m.level %}{{ l }}{% endif %}</td>
-          <td class="class">{% if let Some(c) = m.class %}{% if is_class(Some(m.class_key.as_str())) %}{{ c }}{% else %}<a href="{{ class_link(Some(m.class_key.as_str())) }}" class="word">{{ c }}</a>{% endif %}{% endif %}</td>
-          <td>{% if let Some(r) = m.race %}{{ r }}{% endif %}</td>
+          <td class="class col-wide">{% call class_word(m) %}{% endcall %}</td>
+          <td class="col-wide">{% if let Some(r) = m.race %}{{ r }}{% endif %}</td>
           <td>{{ m.rank }}</td>
         </tr>
         {%- endfor %}

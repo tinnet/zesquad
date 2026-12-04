@@ -95,7 +95,8 @@ archive.
 `/g/<region>/<slug>` shows a guild: its name, member count, faction and age, then its roster
 as a table (name, level, class, race, rank), 100 members a page with links to jump between
 pages (the first, the last and those either side of the current one,
-`zesquad_core::paging::numbers`). Character cards link their guild there (`guild.slug` in the
+`zesquad_core::paging::numbers`). On a phone the race and class fold into a line under the
+name, so the table fits without scrolling sideways. Character cards link their guild there (`guild.slug` in the
 summary), when Armory lookups are on.
 
 A guild costs two requests, the guild and its roster, which already has every member's name,
