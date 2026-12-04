@@ -160,7 +160,9 @@ was typed, from `items` (names starting with it first, then shorter ones), each 
 price in each house now, a line of it over the last seven days (an SVG path drawn on the server,
 `zesquad_core::sparkline`, so no script), its lowest and highest, and the average on hover. Under
 each name is what a vendor pays (the tooltip's price; see Items in `docs/battlenet-api.md`).
-Money is shown with coins like the game, empty coins left out.
+Money is shown with coins like the game, empty coins left out; the coins differ in shape and
+lightness as well as colour (gold a full coin, silver a ring, copper a smaller dark one), and
+their letters are there for screen readers and copying.
 
 Each list and chart on the auction pages has a hint that says in a sentence how to read it;
 how it's worked out (thresholds, estimates, caveats) is folded under it in a native

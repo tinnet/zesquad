@@ -368,7 +368,9 @@ details h3 { font-size: .95rem; margin: .75rem 0 .25rem; }
 .data .faction-alliance { color: var(--alliance); }
 .data .faction-horde { color: var(--horde); }
 
-/* Money as the game shows it: each number followed by its coin. */
+/* Money as the game shows it: each number followed by its coin. The coins differ in more
+   than colour, for whoever can't tell gold from copper or reads in greyscale: gold is a
+   full bright coin, silver a ring (pale inside a dark rim), copper a smaller, dark coin. */
 .money { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .coin::after {
   content: ""; display: inline-block; width: .62em; height: .62em; margin-left: .12em;
@@ -376,9 +378,14 @@ details h3 { font-size: .95rem; margin: .75rem 0 .25rem; }
   background: radial-gradient(circle at 35% 30%, var(--coin-hi) 0 18%, var(--coin) 52%, var(--coin-lo) 100%);
   box-shadow: inset 0 0 0 .06em var(--coin-lo);
 }
-.coin.gold { --coin-hi: #fff2b0; --coin: #e9b62c; --coin-lo: #8f6300; }
-.coin.silver { --coin-hi: #ffffff; --coin: #c3c7cf; --coin-lo: #6f747d; }
-.coin.copper { --coin-hi: #ffd2ad; --coin: #c8743c; --coin-lo: #6e3412; }
+.coin.gold { --coin-hi: #fff4bf; --coin: #f0bd2e; --coin-lo: #8f6300; }
+.coin.silver { --coin-hi: #ffffff; --coin: #c9cdd4; --coin-lo: #555a63; }
+.coin.silver::after {
+  background: radial-gradient(circle, var(--coin-hi) 0 30%, var(--coin) 48%);
+  box-shadow: inset 0 0 0 .14em var(--coin-lo);
+}
+.coin.copper { --coin-hi: #e0956a; --coin: #a8551f; --coin-lo: #5a2608; }
+.coin.copper::after { width: .52em; height: .52em; vertical-align: .02em; }
 
 /* Price cells: the price now, a light line of the last days, and their range. */
 .prices td.num { padding-top: .55rem; padding-bottom: .55rem; }
