@@ -7682,7 +7682,7 @@ async fn a_guild_roster_can_be_searched_filtered_and_sorted() {
     assert_eq!(
         rogues.matches("<td class=\"class\">Rogue</td>").count(),
         rows,
-        "{rogues}"
+        "the class chosen isn't a link: {rogues}"
     );
     // Sorting keeps the class; the search box carries both.
     assert!(
@@ -7816,6 +7816,15 @@ async fn a_guild_roster_can_be_filtered_by_level_and_rank() {
         )),
         "every class keeps the rest: {both}"
     );
+    // A member's class filters to it, keeping the rest.
+    let (_, all) = app.get(&format!("{path}?level=levelling&sort=name")).await;
+    assert!(
+        all.contains(&format!(
+            "<td class=\"class\"><a href=\"{path}?class=rogue&#38;level=levelling&#38;sort=name\" class=\"word\">Rogue</a></td>"
+        )),
+        "{all}"
+    );
+
     // Odd values are ignored.
     let (status, odd) = app.get(&format!("{path}?level=70&rank=99")).await;
     assert_eq!(status, StatusCode::OK);

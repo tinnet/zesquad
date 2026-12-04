@@ -94,7 +94,7 @@
         <tr class="class-{{ m.class_key }}">
           <th scope="row">{{ m.name }} <span class="surname">{{ m.surname }}</span></th>
           <td class="num">{% if let Some(l) = m.level %}{{ l }}{% endif %}</td>
-          <td class="class">{% if let Some(c) = m.class %}{{ c }}{% endif %}</td>
+          <td class="class">{% if let Some(c) = m.class %}{% if is_class(Some(m.class_key.as_str())) %}{{ c }}{% else %}<a href="{{ class_link(Some(m.class_key.as_str())) }}" class="word">{{ c }}</a>{% endif %}{% endif %}</td>
           <td>{% if let Some(r) = m.race %}{{ r }}{% endif %}</td>
           <td>{{ m.rank }}</td>
         </tr>

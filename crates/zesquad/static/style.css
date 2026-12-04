@@ -284,9 +284,9 @@ a.htmx-request { cursor: progress; }
 .gain { margin-left: .35rem; color: var(--up); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .class { font-weight: 600; color: var(--class-text, var(--class, inherit)); }
 /* Words on a character's line that filter the roster by them. */
-.line a.word, .line a.faction { color: inherit; text-decoration: none; }
+.line a.word, .line a.faction, .guild-roster a.word { color: inherit; text-decoration: none; }
 .line a.class { color: var(--class-text, var(--class, inherit)); }
-.line a.word:hover, .line a.faction:hover { text-decoration: underline; text-underline-offset: .15em; }
+.line a.word:hover, .line a.faction:hover, .guild-roster a.word:hover { text-decoration: underline; text-underline-offset: .15em; }
 .faction { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; margin-left: .25rem; }
 .faction.alliance, .line a.faction.alliance { color: var(--alliance); }
 .faction.horde, .line a.faction.horde { color: var(--horde); }
