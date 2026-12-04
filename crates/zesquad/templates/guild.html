@@ -38,7 +38,8 @@
   <button type="submit">Search</button>
 </form>
 
-<section id="guild-roster">
+{#- Its links are plain links; htmx swaps just this part in, like a search, and keeps the place. #}
+<section id="guild-roster" hx-boost="true" hx-select="#guild-roster" hx-target="#guild-roster" hx-swap="outerHTML show:none">
   {#- The filters a search keeps, in the search form though they're here. #}
   {%- for (name, value) in kept() %}
   <input type="hidden" form="guild-search" name="{{ name }}" value="{{ value }}">
@@ -106,7 +107,7 @@
   {%- endif %}
 
   {%- if pages > 1 %}
-  <nav class="pager row" aria-label="Pages">
+  <nav class="pager row" aria-label="Pages" hx-swap="outerHTML show:#guild-roster:top">
     {%- if page > 1 %}<a href="{{ page_link(page - 1) }}" rel="prev">← Previous</a>{% endif %}
     <span class="grow hint">Page {{ page }} of {{ pages }}</span>
     {%- if page < pages %}<a href="{{ page_link(page + 1) }}" rel="next">Next →</a>{% endif %}

@@ -7893,6 +7893,42 @@ async fn a_guild_roster_can_be_filtered_by_level_and_rank() {
 }
 
 #[tokio::test]
+async fn a_guild_roster_updates_in_place_and_dims_while_it_does() {
+    let app = app(true).await;
+    let path = format!("/g/eu/{GUILD}");
+    let page = app.wait_for(&path, "Brannoc").await;
+    // The links in the roster stay plain links; htmx swaps the roster in from them, and the
+    // search does the same.
+    assert!(
+        page.contains(
+            "<section id=\"guild-roster\" hx-boost=\"true\" hx-select=\"#guild-roster\" hx-target=\"#guild-roster\""
+        ),
+        "{page}"
+    );
+    assert!(
+        page.contains("id=\"guild-search\" role=\"search\"")
+            && page.contains("hx-select=\"#guild-roster\" hx-target=\"#guild-roster\""),
+        "{page}"
+    );
+    let css = page
+        .split("href=\"")
+        .find_map(|s| s.split('"').next().filter(|h| h.ends_with("style.css")))
+        .unwrap();
+    let (_, css) = app.get(css).await;
+    assert!(
+        css.contains(
+            "#guild-search.htmx-request ~ #guild-roster, #guild-roster:has(a.htmx-request) { opacity: .6; }"
+        ),
+        "{css}"
+    );
+    // The dimming fades in only for those who don't mind motion.
+    let calm = css
+        .split("@media (prefers-reduced-motion: no-preference)")
+        .any(|block| block.split('}').next().unwrap().contains("#guild-roster"));
+    assert!(calm);
+}
+
+#[tokio::test]
 async fn unknown_guilds_are_404() {
     let app = app(true).await;
     let path = "/g/eu/no-such-guild";

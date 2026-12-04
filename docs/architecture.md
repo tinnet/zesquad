@@ -115,8 +115,10 @@ level band: 60 or levelling, and rank number), sorting (rank, name, level) and p
 `zesquad_core::guild::page`, done per request on the parsed roster: every word typed has to
 appear in `name surname`. Ranks are numbers only, 0 the guild master: the roster doesn't name
 them (see `docs/battlenet-api.md`). They're plain links and a GET form,
-so they work without script; with htmx the search updates the table as you type and puts the
-search in the address bar.
+so they work without script; with htmx the search updates the table as you type, the links
+(`hx-boost`) swap in just the roster, both put the query in the address bar, and the roster
+dims while it's fetched. The search form's hidden fields for the other filters sit inside the
+roster (tied to the form with `form=`), so they're swapped in with it.
 
 ## Auction prices
 

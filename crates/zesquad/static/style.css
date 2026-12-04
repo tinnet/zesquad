@@ -239,9 +239,11 @@ form.htmx-request button { cursor: progress; }
 #prices:has(.overview-filters .htmx-request), #auction-search.htmx-request ~ #prices,
 #item-view:has(.overview-filters .htmx-request), #item-search.htmx-request ~ #item-view,
 .overview-list:has(.toggle .htmx-request) { opacity: .6; }
+/* A guild's roster too, while a search, a filter, a sort or a page is fetched. */
+#guild-search.htmx-request ~ #guild-roster, #guild-roster:has(a.htmx-request) { opacity: .6; }
 a.htmx-request { cursor: progress; }
 @media (prefers-reduced-motion: no-preference) {
-  form, #prices, #item-view, .overview-list { transition: opacity .15s; }
+  form, #prices, #item-view, .overview-list, #guild-roster { transition: opacity .15s; }
 }
 
 /* The roster: one row a character, in one panel. The portrait is framed in the class colour,
