@@ -241,7 +241,10 @@ check; the house's snapshots stay.
 like a trading chart. Search results and the overview link their names to it, in their region.
 Without a house it picks the region's house with the most units on sale now; an item never seen
 at a house is a 404. Region, house and resolution are plain links swapped in by htmx, like the
-overview's filters.
+overview's filters. It reads answer first: the figures, then Listing it, then the charts it's
+read from, then crafting and the other houses. The auction pages get a wider column (80rem,
+`<body class="wide">`) than the squad pages; on a wide screen each chart and the ladder have
+their notes beside them.
 
 - Figures: median and lowest listing now, units and auctions on sale, the median against 24
   hours and 7 days before, and sold a day over the last week (like a search's). In a thin

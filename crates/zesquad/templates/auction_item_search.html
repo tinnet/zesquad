@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ head.name }} · Auction house · zesquad{% endblock %}
+{#- The auction pages are tables and charts: they get the room. #}
+{% block body_class %} class="wide"{% endblock %}
 
 {#- Money as the game shows it, like the auction page's. -#}
 {%- macro coins(m) -%}

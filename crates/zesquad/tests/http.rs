@@ -4981,6 +4981,24 @@ async fn rising_and_falling_share_one_hint() {
     );
 }
 
+#[tokio::test]
+async fn the_auction_pages_get_a_wider_column() {
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions/items/2318?region=eu", "Light Leather")
+        .await;
+    // The auction pages are tables and charts, so they get the room; the rest keep theirs.
+    for path in [
+        "/auctions",
+        "/auctions/items/2318?region=eu",
+        "/auctions/items/2318?region=eu&q=ITEM",
+    ] {
+        let (_, page) = app.get(path).await;
+        assert!(page.contains(r#"<body class="wide">"#), "{path}");
+    }
+    let (_, squads) = app.get("/squads").await;
+    assert!(squads.contains("<body>"));
+}
+
 /// Each overview list on a page, as its title and the text of its rows.
 fn overview_lists(page: &str) -> Vec<(String, String)> {
     page.split(r#"<section class="overview-list">"#)
@@ -5516,12 +5534,14 @@ async fn the_selling_ladder_skips_to_picks_far_up_it() {
     );
     assert_eq!(table.matches("<tr").count(), 1 + 10 + 4 + 1, "{table}");
 
-    // The charts come first, then what to do with it, then the other houses.
+    // What to list it at comes first, under the figures; then the charts it's read from,
+    // then the other houses.
     let at = |heading: &str| page.find(heading).unwrap_or_else(|| panic!("{heading}"));
     let order = [
+        r#"<dl class="stats">"#,
+        "<h2>Listing it</h2>",
         "<h2>Typical price, units on sale and units sold</h2>",
         "<h2>Time of day</h2>",
-        "<h2>Listing it</h2>",
         "In every house</h2>",
     ]
     .map(at);

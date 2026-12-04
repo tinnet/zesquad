@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ head.name }} · Auction house · zesquad{% endblock %}
+{#- The auction pages are tables and charts: they get the room. #}
+{% block body_class %} class="wide"{% endblock %}
 {% block meta %}
   <meta name="description" content="{{ preview.description }}">
   <meta property="og:title" content="{{ head.name }}">
@@ -53,9 +55,56 @@
   {%- endfor %}
 </dl>
 
+{#- What to list it at first: the answer; the charts after it are the evidence. #}
+{%- if selling.shown() %}
+<section class="panel selling">
+  <h2>Listing it</h2>
+  {%- if let Some(sl) = selling.priced() %}
+  {%- if sl.picks.is_empty() %}
+  <p class="empty">Everything on sale is dearer than buyers have paid in most hours, so there's no price to suggest.</p>
+  {%- else %}
+  <div class="picks">
+    {%- for p in sl.picks %}
+    <div class="pick">
+      <p class="pace">{{ p.label }}</p>
+      <p class="price">{% call coins(p.money) %}{% endcall %}</p>
+      <p class="why">{{ p.why }}{% if p.vendor_better %} <strong>A vendor pays as much as a sale leaves after the cut: sell it there.</strong>{% endif %}</p>
+    </div>
+    {%- endfor %}
+  </div>
+  {%- endif %}
+  <div class="beside">
+  <div class="table-wrap">
+  <table class="data ladder">
+    <caption>On sale now, cheapest first (listed {{ sl.taken }})</caption>
+    <thead><tr><th class="num">Price</th><th class="num">Units</th><th class="num">Cheaper</th><th>Buyers reach it</th><th></th></tr></thead>
+    <tbody>
+      {%- for line in sl.rows %}
+      {%- match line %}
+      {%- when LadderLine::Step(r) %}
+      <tr{% if !r.picks.is_empty() %} class="picked"{% endif %}><td class="num">{% call coins(r.money) %}{% endcall %}</td><td class="num">{{ r.units }}</td><td class="num">{{ r.below }}</td><td>{{ r.wait }}</td><td>{% if !r.picks.is_empty() %}← {{ r.picks }}{% endif %}</td></tr>
+      {%- when LadderLine::Gap { units, from, to } %}
+      <tr class="more gap"><td colspan="5">… {{ units }} more, {% call coins(from) %}{% endcall %} to {% call coins(to) %}{% endcall %}</td></tr>
+      {%- endmatch %}
+      {%- endfor %}
+      {%- if sl.more > 0 %}
+      <tr class="more"><td colspan="5">and {{ sl.more }} more, dearer</td></tr>
+      {%- endif %}
+    </tbody>
+  </table>
+  </div>
+  <p class="hint">Buyers take the cheapest first and, at one price, the newest first: matching a price puts you at its front, so there's no need to undercut by a copper. A listing sells once the units under it are bought{% if let Some(d) = sl.per_day %}: about {{ d }} a day here over the last two weeks{% endif %}. That's the best case: others list under or alongside you meanwhile, and go ahead. Fast waits behind up to an hour of buying, typical up to eight hours, patient up to a day, never dearer than buyers have paid in most hours.</p>
+  </div>
+  {%- else %}
+  <p class="empty">Not on sale in this house now, so nothing to price against.</p>
+  {%- endif %}
+</section>
+{%- endif %}
+
 <section class="panel candles">
   <h2>Typical price, units on sale and units sold</h2>
   {%- if let Some(ch) = chart %}
+  <div class="beside">
   <svg class="candle-chart" viewBox="0 0 {{ ch.width }} {{ ch.height }}" role="img"
     aria-label="{{ head.name }}: the median price per unit as candles over {{ span }}, with units on sale and units sold under it">
     <g class="grid">
@@ -95,6 +144,7 @@
     {%- endfor %}
   </svg>
   <p class="hint">Over {{ span }}. Each candle opens where the one before closed and closes at the last snapshot's median; the wicks reach the highest and lowest median in between. Hollow green candles closed higher, solid red ones lower. Under it, units on sale at each candle's end (a day's average, for days older than a week), then units sold, estimated from auctions gone between hourly dumps. Hover a candle for its figures.</p>
+  </div>
   {%- else %}
   <p class="empty">Nothing collected for this item in this house over {{ span }}.</p>
   {%- endif %}
@@ -104,6 +154,7 @@
   <h2>Time of day</h2>
   {%- if let Some(hc) = hours %}
   {%- if let Some(b) = hc.band %}
+  <div class="beside">
   <svg class="hours-chart" viewBox="0 0 {{ hc.width }} {{ hc.height }}" role="img"
     aria-label="{{ head.name }}: how far the lowest listing and the median were from the 24 hours around them at each hour of the day, in {{ zone }}, with units sold an hour under it">
     <g class="grid">
@@ -138,8 +189,10 @@
     <path class="house" d="{{ b.house }}"/>
   </svg>
   <p class="hint">Each hour of the day in {{ zone }}, over the snapshots kept (about two weeks). Every snapshot is measured against the median of the 24 hours around it, so a price drifting over the week doesn't read as a time of day. The line is the lowest listing's typical distance from that, across the days, and the band its middle half: where the band clears 0%, that hour is reliably cheaper or dearer. The dashed line is the median listing's. Under it, units of this item sold an hour (estimated, see the candles), and the whole house's as a line on its own scale, for when people trade at all. Hover an hour for its figures.</p>
+  </div>
   {%- endif %}
   {%- if let Some(h) = hc.heat %}
+  <div class="beside">
   <svg class="heatmap" viewBox="0 0 {{ hc.heat_width }} {{ hc.heat_height }}" role="img"
     aria-label="{{ head.name }}: the lowest listing against the 24 hours around it, a row a day and a column an hour, in {{ zone }}">
     <g class="grid">
@@ -161,6 +214,7 @@
     </g>
   </svg>
   <p class="hint">The lowest listing at each hour of each day against the 24 hours around it: <span class="swatch cheap"></span> cheaper, <span class="swatch dear"></span> dearer, full colour at {{ hc.heat_scale }} or more. A pattern that holds shows as a column; one odd day as a single row. Blank cells weren't on sale, weren't collected, or are within nine hours of the first or last snapshot kept.</p>
+  </div>
   {%- endif %}
   {%- else if thin %}
   <p class="empty">Not enough trade in this item in this house to read the time of day: under {{ market::MIN_AUCTIONS }} auctions on sale or {{ market::MIN_SOLD }} sold a day, a few sellers' or buyers' habits would pass for a pattern.</p>
@@ -168,49 +222,6 @@
   <p class="empty">Not enough snapshots of this item in this house yet to read the time of day.</p>
   {%- endif %}
 </section>
-
-{%- if selling.shown() %}
-<section class="panel selling">
-  <h2>Listing it</h2>
-  {%- if let Some(sl) = selling.priced() %}
-  {%- if sl.picks.is_empty() %}
-  <p class="empty">Everything on sale is dearer than buyers have paid in most hours, so there's no price to suggest.</p>
-  {%- else %}
-  <div class="picks">
-    {%- for p in sl.picks %}
-    <div class="pick">
-      <p class="pace">{{ p.label }}</p>
-      <p class="price">{% call coins(p.money) %}{% endcall %}</p>
-      <p class="why">{{ p.why }}{% if p.vendor_better %} <strong>A vendor pays as much as a sale leaves after the cut: sell it there.</strong>{% endif %}</p>
-    </div>
-    {%- endfor %}
-  </div>
-  {%- endif %}
-  <p class="hint">Buyers take the cheapest first and, at one price, the newest first: matching a price puts you at its front, so there's no need to undercut by a copper. A listing sells once the units under it are bought{% if let Some(d) = sl.per_day %}: about {{ d }} a day here over the last two weeks{% endif %}. That's the best case: others list under or alongside you meanwhile, and go ahead. Fast waits behind up to an hour of buying, typical up to eight hours, patient up to a day, never dearer than buyers have paid in most hours.</p>
-  <div class="table-wrap">
-  <table class="data ladder">
-    <caption>On sale now, cheapest first (listed {{ sl.taken }})</caption>
-    <thead><tr><th class="num">Price</th><th class="num">Units</th><th class="num">Cheaper</th><th>Buyers reach it</th><th></th></tr></thead>
-    <tbody>
-      {%- for line in sl.rows %}
-      {%- match line %}
-      {%- when LadderLine::Step(r) %}
-      <tr{% if !r.picks.is_empty() %} class="picked"{% endif %}><td class="num">{% call coins(r.money) %}{% endcall %}</td><td class="num">{{ r.units }}</td><td class="num">{{ r.below }}</td><td>{{ r.wait }}</td><td>{% if !r.picks.is_empty() %}← {{ r.picks }}{% endif %}</td></tr>
-      {%- when LadderLine::Gap { units, from, to } %}
-      <tr class="more gap"><td colspan="5">… {{ units }} more, {% call coins(from) %}{% endcall %} to {% call coins(to) %}{% endcall %}</td></tr>
-      {%- endmatch %}
-      {%- endfor %}
-      {%- if sl.more > 0 %}
-      <tr class="more"><td colspan="5">and {{ sl.more }} more, dearer</td></tr>
-      {%- endif %}
-    </tbody>
-  </table>
-  </div>
-  {%- else %}
-  <p class="empty">Not on sale in this house now, so nothing to price against.</p>
-  {%- endif %}
-</section>
-{%- endif %}
 
 {%- if let Some(c) = crafting %}
 <section class="panel crafting">

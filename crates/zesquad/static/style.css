@@ -42,6 +42,9 @@ body {
 }
 
 main { max-width: 56rem; margin: 0 auto; padding: 0 1rem 4rem; }
+/* The auction pages: tables and charts, so wider; their prose still kept to a readable line. */
+.wide main, .wide header.site, .wide footer.site { max-width: 80rem; }
+.wide .hint, .wide .empty { max-width: 70ch; }
 
 header.site {
   max-width: 56rem; margin: 0 auto; padding: 1rem;
@@ -401,7 +404,7 @@ a.guild:hover { color: var(--text); }
 .q-rare { color: var(--q-rare); } .q-epic { color: var(--q-epic); } .q-legendary { color: var(--q-legendary); }
 
 /* Market overview: small lists side by side, one column on a phone. */
-.overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(25rem, 100%), 1fr)); gap: .5rem 1.5rem; }
+.overview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(28rem, 100%), 1fr)); gap: .5rem 2rem; }
 /* Rising and falling: one row of the grid's columns, under the hint they share. */
 .overview-pair { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; column-gap: inherit; }
 .overview-pair .hint.shared { grid-column: 1 / -1; margin: 1rem 0 -.5rem; font-size: .8rem; }
@@ -432,7 +435,14 @@ a.guild:hover { color: var(--text); }
 /* A change in a thin market: shown, but not as news. */
 .stat-tile dd.thin { color: var(--muted); font-weight: 500; }
 .stat-tile dd.note { margin: .15rem 0 0; color: var(--muted); font-size: .75rem; font-weight: 400; }
-.panel.candles { padding: 1rem; }
+.panel.candles { padding: 1rem; margin-top: 1rem; }
+/* Wide: a chart or table with its notes beside it, rather than stretched under them. */
+@media (min-width: 66rem) {
+  .beside { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 20rem); gap: .5rem 1.5rem; align-items: start; }
+  .beside > .hint { margin-top: 0; }
+  .beside > .heatmap { margin-top: 0; }
+  .beside + .beside { margin-top: 1.25rem; }
+}
 /* What to list it at: three prices, then what's on sale as a ladder. */
 .panel.selling { padding: 1rem; margin-top: 1rem; }
 .picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: .5rem; }
