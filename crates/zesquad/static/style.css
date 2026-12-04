@@ -232,8 +232,17 @@ fieldset.plain { border: 0; margin: 0; padding: 0; }
 .overview { margin: .25rem 0 .75rem; font-size: .9rem; color: var(--muted); }
 .overview .summary { margin: 0; flex-basis: 16rem; }
 /* While a roster form is sending, its button is off and it dims a little. */
-form.htmx-request { opacity: .6; transition: opacity .15s; }
+form.htmx-request { opacity: .6; }
 form.htmx-request button { cursor: progress; }
+/* The auction pages likewise: while a filter, a house, a search or a list's "Show" link is
+   fetched, what it will replace dims. */
+#prices:has(.overview-filters .htmx-request), #auction-search.htmx-request ~ #prices,
+#item-view:has(.overview-filters .htmx-request), #item-search.htmx-request ~ #item-view,
+.overview-list:has(.toggle .htmx-request) { opacity: .6; }
+a.htmx-request { cursor: progress; }
+@media (prefers-reduced-motion: no-preference) {
+  form, #prices, #item-view, .overview-list { transition: opacity .15s; }
+}
 
 /* The roster: one row a character, in one panel. The portrait is framed in the class colour,
    like the game frames an item in its quality; the rest of a character is behind Details. */
