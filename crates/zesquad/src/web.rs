@@ -5878,6 +5878,12 @@ impl GuildPage {
         self.link(|q| q.page = page)
     }
 
+    /// The pages to jump to, `None` for a run left out.
+    #[must_use]
+    pub fn page_numbers(&self) -> Vec<Option<usize>> {
+        zesquad_core::paging::numbers(self.page, self.pages)
+    }
+
     #[must_use]
     pub fn is_class(&self, key: Option<&str>) -> bool {
         self.query.class.as_deref() == key

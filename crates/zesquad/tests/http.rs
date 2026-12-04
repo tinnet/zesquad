@@ -716,7 +716,40 @@ async fn fake_character_path(
 /// The made-up guild the fake Armory knows, in EU only (see zesquad-core/fixtures).
 const GUILD: &str = "order-of-the-lantern";
 
-/// `/data/wow/guild/{slug}[/roster]`: the fixture guild and its 61 members.
+/// A made-up big guild the fake Armory makes up in EU: [`BIG_GUILD_MEMBERS`] members, every
+/// fifth at 60, ranks 0 to 9.
+const BIG_GUILD: &str = "hall-of-many";
+const BIG_GUILD_MEMBERS: u64 = 250;
+
+fn big_guild(roster: bool) -> String {
+    if !roster {
+        return serde_json::json!({
+            "name": "Hall of Many",
+            "faction": {"type": "HORDE"},
+            "member_count": BIG_GUILD_MEMBERS,
+        })
+        .to_string();
+    }
+    let members: Vec<serde_json::Value> = (0..BIG_GUILD_MEMBERS)
+        .map(|i| {
+            let class = [1, 3, 4, 5, 8][usize::try_from(i % 5).unwrap()];
+            serde_json::json!({
+                "rank": if i == 0 { 0 } else { 1 + i % 9 },
+                "character": {
+                    "name": format!("Many{i:03}"),
+                    "surname": "Hallwood",
+                    "level": if i % 5 == 0 { 60 } else { 10 + i % 50 },
+                    "playable_class": {"id": class},
+                    "playable_race": {"id": 2},
+                    "faction": {"type": "HORDE"},
+                },
+            })
+        })
+        .collect();
+    serde_json::json!({ "members": members }).to_string()
+}
+
+/// `/data/wow/guild/{slug}[/roster]`: the fixture guild and its 61 members, and the big one.
 async fn fake_guild(
     State(fake): State<Fake>,
     headers: HeaderMap,
@@ -733,6 +766,13 @@ async fn fake_guild(
         Some((GUILD, "roster")) => "guild-roster",
         _ => "",
     };
+    if in_eu && rest.split('/').next() == Some(BIG_GUILD) {
+        return (
+            [(header::CONTENT_TYPE, "application/json")],
+            big_guild(rest.ends_with("/roster")),
+        )
+            .into_response();
+    }
     if fixture_name.is_empty() || !in_eu {
         return (
             StatusCode::NOT_FOUND,
@@ -7632,8 +7672,9 @@ async fn a_guild_page_looks_the_guild_up_and_lists_its_members() {
         "{page}"
     );
     assert!(!page.contains("every 3s"), "stops polling: {page}");
-    // Guild master first, with the roster's class and race names.
-    assert_eq!(roster_rows(&page), 50);
+    // Guild master first, with the roster's class and race names; 61 fit on a page.
+    assert_eq!(roster_rows(&page), 61);
+    assert!(!page.contains("aria-label=\"Pages\""), "{page}");
     let first_row = page.split("<tbody>").nth(1).unwrap();
     let first_row = first_row.split("</tr>").next().unwrap();
     assert!(first_row.contains("Aldric"), "{first_row}");
@@ -7642,15 +7683,6 @@ async fn a_guild_page_looks_the_guild_up_and_lists_its_members() {
         first_row.contains("Rogue") && first_row.contains("Night Elf"),
         "{first_row}"
     );
-    assert!(page.contains("Page 1 of 2"), "{page}");
-    assert!(
-        page.contains(&format!("href=\"{path}?page=2\" rel=\"next\"")),
-        "{page}"
-    );
-    let (_, second) = app.get(&format!("{path}?page=2")).await;
-    assert_eq!(roster_rows(&second), 11);
-    assert!(second.contains("rel=\"prev\""), "{second}");
-
     // Opening it again reads what's stored: the guild and roster were asked for once.
     app.get(&path).await;
     assert_eq!(app.fake.guild_lookups.load(Ordering::SeqCst), 2);
@@ -7670,7 +7702,7 @@ async fn a_guild_roster_can_be_searched_filtered_and_sorted() {
         found.contains("value=\"brannoc\""),
         "the search box keeps it: {found}"
     );
-    assert!(!found.contains("Page 1 of"), "{found}");
+    assert!(!found.contains("aria-label=\"Pages\""), "{found}");
 
     let (_, surname) = app.get(&format!("{path}?q=brann%20ash")).await;
     assert_eq!(roster_rows(&surname), 1, "{surname}");
@@ -7825,7 +7857,7 @@ async fn a_guild_roster_can_be_filtered_by_level_and_rank() {
         "{top}"
     );
     let (_, levelling) = app.get(&format!("{path}?level=levelling")).await;
-    assert_eq!(roster_rows(&levelling), 50, "{levelling}");
+    assert_eq!(roster_rows(&levelling), 60, "{levelling}");
     assert!(
         !levelling.contains("<td class=\"num\">60</td>"),
         "{levelling}"
@@ -7889,7 +7921,7 @@ async fn a_guild_roster_can_be_filtered_by_level_and_rank() {
     // Odd values are ignored.
     let (status, odd) = app.get(&format!("{path}?level=70&rank=99")).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(roster_rows(&odd), 50);
+    assert_eq!(roster_rows(&odd), 61);
 }
 
 #[tokio::test]
@@ -7926,6 +7958,71 @@ async fn a_guild_roster_updates_in_place_and_dims_while_it_does() {
         .split("@media (prefers-reduced-motion: no-preference)")
         .any(|block| block.split('}').next().unwrap().contains("#guild-roster"));
     assert!(calm);
+}
+
+#[tokio::test]
+async fn a_big_guild_shows_a_hundred_a_page_and_jumps_between_pages() {
+    let app = app(true).await;
+    let path = format!("/g/eu/{BIG_GUILD}");
+    let first = app.wait_for(&path, "Many000").await;
+    assert!(first.contains("250 members · "), "{first}");
+    assert_eq!(roster_rows(&first), 100);
+    let pager = |page: &str| {
+        page.split("aria-label=\"Pages\"")
+            .nth(1)
+            .unwrap()
+            .split("</nav>")
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    let p = pager(&first);
+    assert!(!p.contains("rel=\"prev\""), "{p}");
+    assert!(
+        p.contains(&format!(
+            "<a href=\"{path}?page=2\" rel=\"next\">Next →</a>"
+        )),
+        "{p}"
+    );
+    assert!(
+        p.contains("<span class=\"page on\" aria-current=\"page\">1</span>"),
+        "{p}"
+    );
+    assert!(
+        p.contains(&format!("<a href=\"{path}?page=3\" class=\"page\">3</a>")),
+        "{p}"
+    );
+
+    // Paging keeps the filters and sort; the last page has the rest.
+    let (_, last) = app.get(&format!("{path}?sort=name&page=3")).await;
+    assert_eq!(roster_rows(&last), 50);
+    let p = pager(&last);
+    assert!(
+        p.contains(&format!(
+            "<a href=\"{path}?sort=name&#38;page=2\" rel=\"prev\">← Previous</a>"
+        )),
+        "{p}"
+    );
+    assert!(
+        p.contains(&format!(
+            "<a href=\"{path}?sort=name\" class=\"page\">1</a>"
+        )),
+        "{p}"
+    );
+    assert!(!p.contains("rel=\"next\""), "{p}");
+
+    // Every fifth member is 60: a filter that fits on one page has no pager.
+    let (_, top) = app.get(&format!("{path}?level=60")).await;
+    assert_eq!(roster_rows(&top), 50);
+    assert!(top.contains("50 of 250 members · 50 at level 60"), "{top}");
+    assert!(!top.contains("aria-label=\"Pages\""), "{top}");
+    // All ten ranks.
+    assert!(
+        top.contains(&format!(
+            "<a href=\"{path}?level=60&#38;rank=9\" class=\"segment\">9</a>"
+        )),
+        "{top}"
+    );
 }
 
 #[tokio::test]

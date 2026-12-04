@@ -434,6 +434,19 @@ details h3 { font-size: .95rem; margin: .75rem 0 .25rem; }
 #guild-roster .summary a:hover { color: var(--text); text-decoration-color: currentColor; }
 .pager { gap: 1rem; margin: -.5rem 0 1.5rem; }
 .pager .hint { text-align: center; }
+/* The guild's pages: previous and next either side of the numbers to jump to. */
+#guild-roster .pager { margin: .75rem 0 1.5rem; }
+.pager .pages {
+  flex: 1; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: .25rem;
+  font-variant-numeric: tabular-nums;
+}
+.pager .page {
+  min-width: 2rem; padding: .2rem .45rem; border-radius: .4rem; text-align: center;
+  text-decoration: none; box-sizing: border-box;
+}
+.pager a.page:hover { background: var(--card); text-decoration: underline; text-underline-offset: .15em; }
+.pager .page.on { background: var(--accent); color: var(--accent-text); font-weight: 600; }
+.pager .gap { color: var(--muted); }
 a.guild { color: inherit; }
 a.guild:hover { color: var(--text); }
 
@@ -791,6 +804,9 @@ img.icon { display: block; object-fit: cover; }
   .squad-name { font-size: 1.25rem; }
   /* Phones: filters and sorts that are easier to hit with a thumb. */
   .filters .chip, .segmented .segment { min-height: 2.5rem; display: inline-flex; align-items: center; }
+  /* The page numbers get a line of their own under previous and next. */
+  .pager .pages { order: 1; flex-basis: 100%; }
+  .pager .page { min-width: 2.5rem; min-height: 2.5rem; display: inline-grid; place-items: center; }
   .theme-switch .theme-option { min-height: 1.75rem; padding: .2rem .75rem; }
   .chip { padding: .25rem .65rem; }
   .chip .x { padding: 0 .3rem; margin-right: -.3rem; font-size: 1.05rem; line-height: 1; }

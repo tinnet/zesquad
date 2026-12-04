@@ -50,6 +50,32 @@ impl Page {
     }
 }
 
+/// The page numbers to offer for jumping, page `current` of `count`: the first and last, and
+/// the pages either side of `current`, with `None` for a run left out ("…"). A run of one
+/// page is shown rather than left out, as "…" would be no shorter.
+#[must_use]
+pub fn numbers(current: usize, count: usize) -> Vec<Option<usize>> {
+    let current = current.clamp(1, count.max(1));
+    let shown = |n: usize| n == 1 || n == count || n.abs_diff(current) <= 1;
+    let mut out = Vec::new();
+    let mut n = 1;
+    while n <= count {
+        if shown(n) {
+            out.push(Some(n));
+            n += 1;
+        } else {
+            let next = (n..=count).find(|&m| shown(m)).unwrap_or(count + 1);
+            if next - n == 1 {
+                out.push(Some(n));
+            } else {
+                out.push(None);
+            }
+            n = next;
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,7 +111,46 @@ mod tests {
         assert_eq!(Page::new(5, 0, None).per, 1);
     }
 
+    #[test]
+    fn page_numbers_skip_the_middle() {
+        let n = |current, count| {
+            numbers(current, count)
+                .iter()
+                .map(|n| n.map_or("…".to_owned(), |n| n.to_string()))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        assert_eq!(n(1, 1), "1");
+        assert_eq!(n(1, 0), "");
+        assert_eq!(n(1, 2), "1 2");
+        assert_eq!(n(1, 9), "1 2 … 9");
+        assert_eq!(n(5, 9), "1 … 4 5 6 … 9");
+        assert_eq!(n(9, 9), "1 … 8 9");
+        // One page between isn't worth a "…".
+        assert_eq!(n(4, 9), "1 2 3 4 5 … 9");
+        assert_eq!(n(3, 5), "1 2 3 4 5");
+    }
+
     proptest! {
+        #[test]
+        fn page_numbers_are_in_order_and_short(current in 0usize..40, count in 1usize..40) {
+            let shown = numbers(current, count);
+            let known: Vec<usize> = shown.iter().flatten().copied().collect();
+            prop_assert!(known.windows(2).all(|w| w[0] < w[1]));
+            prop_assert_eq!(known.first(), Some(&1));
+            prop_assert_eq!(known.last(), Some(&count));
+            prop_assert!(known.contains(&current.clamp(1, count)));
+            prop_assert!(shown.len() <= 7);
+            // A gap stands for at least two pages, and never two gaps in a row.
+            for (i, n) in shown.iter().enumerate() {
+                if n.is_none() {
+                    let before = shown[i - 1].unwrap();
+                    let after = shown[i + 1].unwrap();
+                    prop_assert!(after - before > 2);
+                }
+            }
+        }
+
         #[test]
         fn a_page_starts_inside_the_list(
             total in 0u64..10_000,

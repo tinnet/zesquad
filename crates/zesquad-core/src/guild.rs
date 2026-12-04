@@ -339,7 +339,7 @@ pub fn parse_rank(s: Option<&str>) -> Option<u64> {
 }
 
 /// Members per page.
-pub const PAGE_SIZE: usize = 50;
+pub const PAGE_SIZE: usize = 100;
 
 /// What the guild page asks of the roster: a name search, a class, an order and a page (from 1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -693,13 +693,13 @@ mod tests {
 
     #[test]
     fn pages_past_the_end_show_the_last() {
-        let members: Vec<Member> = (0..120)
+        let members: Vec<Member> = (0..220)
             .map(|i| member(&format!("M{i:03}"), 1, 1, 1))
             .collect();
         let p = page(&members, &Query::new(None, None, None, Some("9")));
         assert_eq!(
             (p.page, p.pages, p.matched, p.members.len()),
-            (3, 3, 120, 20)
+            (3, 3, 220, 20)
         );
         let none = page(&members, &Query::new(Some("zzz"), None, None, Some("2")));
         assert_eq!((none.page, none.pages, none.matched), (1, 1, 0));
@@ -727,7 +727,7 @@ mod tests {
     proptest! {
         #[test]
         fn every_match_is_on_exactly_one_page(
-            members in prop::collection::vec(arb_member(), 0..180),
+            members in prop::collection::vec(arb_member(), 0..350),
             search in "[a-z ]{0,4}",
             sort in prop::sample::select(Sort::ALL.to_vec()),
             level in prop::sample::select(Level::ALL.to_vec()),

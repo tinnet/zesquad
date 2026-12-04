@@ -109,7 +109,15 @@
   {%- if pages > 1 %}
   <nav class="pager row" aria-label="Pages" hx-swap="outerHTML show:#guild-roster:top">
     {%- if page > 1 %}<a href="{{ page_link(page - 1) }}" rel="prev">← Previous</a>{% endif %}
-    <span class="grow hint">Page {{ page }} of {{ pages }}</span>
+    <span class="pages">
+      {%- for n in page_numbers() %}
+      {%- match n %}
+      {%- when Some(n) %}
+      {%- if *n == page %}<span class="page on" aria-current="page">{{ n }}</span>{% else %}<a href="{{ page_link(**n) }}" class="page">{{ n }}</a>{% endif %}
+      {%- when None %}<span class="gap" aria-hidden="true">…</span>
+      {%- endmatch %}
+      {%- endfor %}
+    </span>
     {%- if page < pages %}<a href="{{ page_link(page + 1) }}" rel="next">Next →</a>{% endif %}
   </nav>
   {%- endif %}
