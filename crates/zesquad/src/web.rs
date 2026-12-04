@@ -3258,8 +3258,9 @@ struct Stat {
     text: String,
     /// `up`, `down`, `thin` (a change in a thin market, muted) or empty.
     class: &'static str,
-    /// Small print under it, such as when the figure is from; may be empty.
-    note: String,
+    /// Small print under it, such as when the figure is from, in parts it breaks between;
+    /// may be empty.
+    note: Vec<String>,
 }
 
 /// The candles laid out, with what the page needs to draw them.
@@ -3537,7 +3538,7 @@ async fn item_page(
     let clock = Clock::new(query.tz.as_deref(), &headers, house.region);
     let card_at = taken.unwrap_or(0);
     // When the snapshot the figures are from was taken, on the page's clock.
-    let taken = taken.map(|at| format!("{}, {}", clock.zone.time(at), ago(now - at)));
+    let taken = taken.map(|at| vec![format!("{},", clock.zone.time(at)), ago(now - at)]);
     let picked = clock.picked.as_ref();
     let search = query.q.as_deref().and_then(items::search);
     let head = ItemHead {
@@ -3863,7 +3864,7 @@ fn sold_a_day(sold: &sales::Sales, item: u32) -> Option<f64> {
 /// `thin` market the moves are muted and say so.
 fn item_stats(
     now: Option<auctions::ItemPrices>,
-    taken: Option<String>,
+    taken: Option<Vec<String>>,
     readings: &[candles::Reading],
     sold: &sales::Sales,
     (item, thin): (u32, bool),
@@ -3877,7 +3878,7 @@ fn item_stats(
             "–".to_owned()
         },
         class: "",
-        note: String::new(),
+        note: Vec::new(),
     };
     let last = readings.last();
     let change = |label, ago: i64| {
@@ -3894,9 +3895,9 @@ fn item_stats(
                     std::cmp::Ordering::Equal => "",
                 },
                 note: if thin {
-                    "thin market".to_owned()
+                    vec!["thin market".to_owned()]
                 } else {
-                    String::new()
+                    Vec::new()
                 },
             },
             _ => Stat {
@@ -3904,32 +3905,33 @@ fn item_stats(
                 money: None,
                 text: "–".to_owned(),
                 class: "",
-                note: String::new(),
+                note: Vec::new(),
             },
         }
     };
     let per_day = sold_a_day(sold, item).map(sales::rate);
     let mut latest = money("Latest price", now.map(|p| p.median_price));
     latest.note = taken.unwrap_or_default();
+    // How many, then in how many auctions under it.
+    let (on_sale, auctions) = now.map_or_else(
+        || ("none".to_owned(), Vec::new()),
+        |p| {
+            let s = if p.auctions == 1 { "" } else { "s" };
+            (
+                p.quantity.to_string(),
+                vec![format!("in {} auction{s}", p.auctions)],
+            )
+        },
+    );
     vec![
         latest,
         money("Lowest listing", now.map(|p| p.min_price)),
         Stat {
             label: "On sale",
             money: None,
-            text: now.map_or_else(
-                || "none".to_owned(),
-                |p| {
-                    format!(
-                        "{} in {} auction{}",
-                        p.quantity,
-                        p.auctions,
-                        if p.auctions == 1 { "" } else { "s" }
-                    )
-                },
-            ),
+            text: on_sale,
             class: "",
-            note: String::new(),
+            note: auctions,
         },
         change("24 hours", auctions::DAY),
         change("7 days", 7 * auctions::DAY),
@@ -3938,7 +3940,7 @@ fn item_stats(
             money: None,
             text: per_day.map_or_else(|| "–".to_owned(), |n| format!("≈{n}")),
             class: "",
-            note: String::new(),
+            note: Vec::new(),
         },
     ]
 }

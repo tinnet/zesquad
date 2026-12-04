@@ -449,6 +449,8 @@ a.guild:hover { color: var(--text); }
 /* A change in a thin market: shown, but not as news. */
 .stat-tile dd.thin { color: var(--muted); font-weight: 500; }
 .stat-tile dd.note { margin: .15rem 0 0; color: var(--muted); font-size: .75rem; font-weight: 400; }
+/* A note in parts breaks between them, not inside one: "09:24 CET," over "5 minutes ago". */
+.stat-tile dd.note > span { white-space: nowrap; }
 .panel.candles { padding: 1rem; margin-top: 1rem; }
 /* Wide: a chart or table with its notes beside it, rather than stretched under them. */
 @media (min-width: 66rem) {

@@ -4524,7 +4524,7 @@ async fn a_thin_market_is_drawn_without_confidence() {
         "{stats}"
     );
     assert!(
-        stats.contains(r#"<dd class="note">thin market</dd>"#),
+        stats.contains(r#"<dd class="note"><span>thin market</span></dd>"#),
         "{stats}"
     );
     assert!(!stats.contains(r#"class="up""#) && !stats.contains(r#"class="down""#));
@@ -5016,6 +5016,34 @@ async fn the_auction_pages_get_a_wider_column() {
     assert!(squads.contains("<body>"));
 }
 
+/// An item page's tiles, in parts that a narrow tile breaks between rather than inside: the
+/// latest price's time (the clock time, then how long ago), and what's on sale (the units as
+/// the figure, the auctions they're in under it).
+fn assert_item_tiles(page: &str) {
+    let tile = &page[page.find("<dt>Latest price</dt>").expect("a latest price")..];
+    let note = &tile[tile.find(r#"<dd class="note">"#).expect("its time")..];
+    let note = &note[r#"<dd class="note">"#.len()..note.find("</dd>").unwrap()];
+    let (clock_time, ago) = note
+        .strip_prefix("<span>")
+        .and_then(|n| n.strip_suffix("</span>"))
+        .and_then(|n| n.split_once(",</span> <span>"))
+        .expect("a time and how long ago");
+    let (clock, zone) = clock_time.split_once(' ').unwrap();
+    assert!(
+        clock.len() == 5 && clock.as_bytes()[2] == b':' && !zone.is_empty(),
+        "{note}"
+    );
+    assert!(ago.ends_with("ago") || ago == "just now", "{note}");
+
+    let on_sale = &page[page.find("<dt>On sale</dt>").expect("what's on sale")..];
+    let on_sale = &on_sale[..on_sale.find("</div>").unwrap()];
+    let (units, auctions) = on_sale["<dt>On sale</dt><dd>".len()..]
+        .split_once(r#"</dd><dd class="note"><span>in "#)
+        .expect("units, then the auctions under them");
+    assert!(units.parse::<u64>().is_ok(), "{on_sale}");
+    assert!(auctions.contains(" auction"), "{on_sale}");
+}
+
 /// Each overview list on a page, as its title and the text of its rows.
 fn overview_lists(page: &str) -> Vec<(String, String)> {
     page.split(r#"<section class="overview-list">"#)
@@ -5419,16 +5447,7 @@ async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
     let (_, page) = app.get("/auctions/items/2589?region=eu&house=110").await;
     // The latest price says when its snapshot was taken, on the page's clock (realm time
     // here), and each house's row how long ago its was.
-    let tile = &page[page.find("<dt>Latest price</dt>").expect("a latest price")..];
-    let note = &tile[tile.find(r#"<dd class="note">"#).expect("its time")..];
-    let note = &note[r#"<dd class="note">"#.len()..note.find("</dd>").unwrap()];
-    let (clock_time, ago) = note.split_once(", ").expect("a time and how long ago");
-    let (clock, zone) = clock_time.split_once(' ').unwrap();
-    assert!(
-        clock.len() == 5 && clock.as_bytes()[2] == b':' && !zone.is_empty(),
-        "{note}"
-    );
-    assert!(ago.ends_with("ago") || ago == "just now", "{note}");
+    assert_item_tiles(&page);
     assert!(page.contains("<th>Snapshot</th>"), "{page}");
     let panel = &page[page.find(r#"<section class="panel selling">"#).unwrap()..];
     let panel = squash(&text_of(&panel[..panel.find("</section>").unwrap()]));

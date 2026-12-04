@@ -51,7 +51,7 @@
 
 <dl class="stats">
   {%- for s in stats %}
-  <div class="stat-tile"><dt>{{ s.label }}</dt><dd{% if !s.class.is_empty() %} class="{{ s.class }}"{% endif %}>{% if let Some(m) = s.money %}{% call coins(m) %}{% endcall %}{% else %}{{ s.text }}{% endif %}</dd>{% if !s.note.is_empty() %}<dd class="note">{{ s.note }}</dd>{% endif %}</div>
+  <div class="stat-tile"><dt>{{ s.label }}</dt><dd{% if !s.class.is_empty() %} class="{{ s.class }}"{% endif %}>{% if let Some(m) = s.money %}{% call coins(m) %}{% endcall %}{% else %}{{ s.text }}{% endif %}</dd>{% if !s.note.is_empty() %}<dd class="note">{% for part in s.note %}{% if !loop.first %} {% endif %}<span>{{ part }}</span>{% endfor %}</dd>{% endif %}</div>
   {%- endfor %}
 </dl>
 
