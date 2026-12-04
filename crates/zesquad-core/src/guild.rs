@@ -76,6 +76,28 @@ impl Slug {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// A guess at the guild's name from its slug, for before the Armory says:
+    /// `order-of-the-lantern` is "Order of the Lantern". Only a guess: the slug has lost the
+    /// name's case and punctuation.
+    #[must_use]
+    pub fn name_guess(&self) -> String {
+        const SMALL: [&str; 10] = ["a", "an", "and", "at", "for", "in", "of", "on", "the", "to"];
+        self.0
+            .split('-')
+            .enumerate()
+            .map(|(i, word)| {
+                if i > 0 && SMALL.contains(&word) {
+                    return word.to_owned();
+                }
+                let mut chars = word.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().chain(chars).collect()
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
 }
 
 impl fmt::Display for Slug {
@@ -549,6 +571,11 @@ mod tests {
             "order-of-the-lantern"
         );
         assert!(Slug::parse("spark").is_ok());
+        let guess = |s: &str| Slug::parse(s).unwrap().name_guess();
+        assert_eq!(guess("order-of-the-lantern"), "Order of the Lantern");
+        assert_eq!(guess("the-ashen-vow"), "The Ashen Vow");
+        assert_eq!(guess("éclat-d-or"), "Éclat D Or");
+        assert_eq!(guess("guild-7"), "Guild 7");
         assert!(Slug::parse("éclat-d-or").is_ok());
         for bad in [
             "",
@@ -760,6 +787,10 @@ mod tests {
             if let Ok(slug) = Slug::parse(&s) {
                 prop_assert_eq!(Slug::parse(slug.as_str()), Ok(slug.clone()));
                 prop_assert!(!slug.as_str().contains('/'));
+                // The guess is the slug's words, spaced out.
+                let guess = slug.name_guess();
+                prop_assert!(!guess.contains('-'));
+                prop_assert_eq!(guess.split(' ').count(), slug.as_str().split('-').count());
             }
         }
 

@@ -5736,13 +5736,29 @@ impl GuildPage {
         guild_path(self.region, &self.slug)
     }
 
-    /// The guild's name, or its slug until the Armory says.
+    /// The guild's name, or a guess from its slug until the Armory says.
     #[must_use]
     pub fn title(&self) -> String {
         self.guild
             .name
             .clone()
-            .unwrap_or_else(|| self.slug.to_string())
+            .unwrap_or_else(|| self.slug.name_guess())
+    }
+
+    /// The title is only a guess from the link.
+    #[must_use]
+    pub fn guessed(&self) -> bool {
+        self.guild.name.is_none()
+    }
+
+    /// The same guild's page in the other regions, for a guild that isn't in this one.
+    #[must_use]
+    pub fn elsewhere(&self) -> Vec<(&'static str, String)> {
+        Region::ALL
+            .into_iter()
+            .filter(|r| *r != self.region)
+            .map(|r| (r.name(), guild_path(r, &self.slug)))
+            .collect()
     }
 
     /// "61 members · Alliance · founded 12 days ago · Europe", for previews.

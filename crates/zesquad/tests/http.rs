@@ -7648,6 +7648,11 @@ async fn a_guild_page_looks_the_guild_up_and_lists_its_members() {
     if !first.contains("Brannoc") {
         assert!(first.contains("Looking up the guild"), "{first}");
         assert!(first.contains("hx-trigger=\"every 3s\""), "{first}");
+        // Until the Armory says, the name is a guess from the link, and says so.
+        assert!(
+            first.contains("<h1 class=\"squad-name\">Order of the Lantern</h1>\n  <p class=\"hint\">Named from the link until the Armory says · Europe</p>"),
+            "{first}"
+        );
     }
     let page = app.wait_for(&path, "Brannoc").await;
     assert!(
@@ -8064,6 +8069,16 @@ async fn unknown_guilds_are_404() {
     let path = "/g/eu/no-such-guild";
     let page = app.wait_for(path, "Not on the Armory").await;
     assert!(page.contains("Not on the Armory"), "{page}");
+    // Titled with a guess from the link, said to be one, and the ways on: the other regions,
+    // and back to the squads.
+    assert!(
+        page.contains("<h1 class=\"squad-name\">No Such Guild</h1>\n  <p class=\"hint\">Named from the link · Europe</p>"),
+        "{page}"
+    );
+    assert!(
+        page.contains("Look for it in <a href=\"/g/us/no-such-guild\">Americas</a> or <a href=\"/g/tw/no-such-guild\">Taiwan</a>,\n  or go back to <a href=\"/squads\">your squads</a>."),
+        "{page}"
+    );
     assert_eq!(app.get(path).await.0, StatusCode::NOT_FOUND);
     // The fake knows the guild in EU only.
     app.wait_for(&format!("/g/us/{GUILD}"), "Not on the Armory")

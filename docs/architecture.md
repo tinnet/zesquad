@@ -110,7 +110,9 @@ before counts towards a limit of its own (10 an hour per client), so links can't
 server fetch any number of guilds. After that the sync refreshes a guild like a character
 (same interval and `refresh::is_due`), but only while someone opened its page in the last 7
 days (`viewed_at`, written at most hourly). A 404 on the guild shows "not on the Armory" with a
-404 status.
+404 status, and links to the same slug in the other regions. Until the Armory has named the
+guild, the page is titled with a guess from the slug (`Slug::name_guess`: `order-of-the-lantern`
+is "Order of the Lantern"), marked as from the link.
 
 The roster is parsed once per fetch, off the async threads, and kept in memory
 (`db::GuildCache`, the same kind of cache as the characters'). Searching, the filters (class,

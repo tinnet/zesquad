@@ -18,12 +18,17 @@
   <h1 class="squad-name">{{ title() }}</h1>
   {%- if answered %}
   <p class="hint">{{ facts() }}{% if let Some(c) = checked %} · checked {{ c }}{% endif %}</p>
+  {%- else if guessed() %}
+  <p class="hint">Named from the link{% if status == Status::Pending %} until the Armory says{% endif %} · {{ region.name() }}</p>
   {%- endif %}
 </section>
 
 {%- match status %}
 {%- when Status::NotFound %}
 <p class="empty">Not on the Armory: no guild is called that in {{ region.name() }}, or it was disbanded.</p>
+<p class="ways">Look for it in
+  {%- for (name, href) in elsewhere() %}{% if !loop.first %}{% if loop.last %} or{% else %},{% endif %}{% endif %} <a href="{{ href }}">{{ name }}</a>{% endfor %},
+  or go back to <a href="/squads">your squads</a>.</p>
 {%- when Status::Pending %}
 {%- if !answered %}<p class="empty">Looking up the guild on the Armory…</p>{% endif %}
 {%- when Status::Failed %}
