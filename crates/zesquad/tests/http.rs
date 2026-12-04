@@ -7783,6 +7783,8 @@ async fn a_guild_search_that_finds_nobody_says_what_it_looked_for() {
             "{text}: {empty}"
         );
     }
+    // The class chosen keeps its colour, even with nobody in it.
+    assert!(page.contains("class=\"chip coloured on\""), "{page}");
     let (_, levelling) = app.get(&format!("{path}?q=zzz&level=levelling")).await;
     assert!(
         levelling.contains("No one called “zzz” still levelling."),

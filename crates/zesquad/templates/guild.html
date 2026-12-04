@@ -47,7 +47,7 @@
   <nav class="filters" aria-label="Filter by class">
     <a href="{{ class_link(None) }}" class="chip{% if is_class(None) %} on{% endif %}"{% if is_class(None) %} aria-current="true"{% endif %}>All classes {{ any_class }}</a>
     {%- for c in classes %}
-    <a href="{{ class_link(Some(c.key.as_str())) }}" class="chip{{ c.paint.class() }}{% if c.count == 0 %} none{% endif %}{% if is_class(Some(c.key.as_str())) %} on{% endif %}" style="{{ c.paint.style() }}"{% if is_class(Some(c.key.as_str())) %} aria-current="true"{% endif %}>{{ c.label }} {{ c.count }}</a>
+    <a href="{{ class_link(Some(c.key.as_str())) }}" class="chip{{ c.paint.class() }}{% if is_class(Some(c.key.as_str())) %} on{% else if c.count == 0 %} none{% endif %}" style="{{ c.paint.style() }}"{% if is_class(Some(c.key.as_str())) %} aria-current="true"{% endif %}>{{ c.label }} {{ c.count }}</a>
     {%- endfor %}
   </nav>
 
@@ -67,7 +67,7 @@
       <a href="{{ rank_link(*n) }}" class="segment{% if is_rank(*n) %} on{% endif %}"{% if is_rank(*n) %} aria-current="true"{% endif %}{% if n == Some(0) %} title="Guild Master"{% endif %}>{{ r }}</a>
       {%- endfor %}
     </nav>
-    <p class="hint" id="rank-hint">Battle.net gives ranks as numbers, not the names the guild uses; 0 is the guild master.</p>
+    <p class="hint" id="rank-hint">Battle.net gives rank numbers, not names; 0 is the guild master.</p>
     {%- endif %}
   </div>
 
