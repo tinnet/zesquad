@@ -446,6 +446,8 @@ a.guild:hover { color: var(--text); }
 .overview-pair .method.shared { grid-column: 1 / -1; margin-bottom: -.5rem; }
 .overview-list { min-width: 0; }
 .overview-list h3 { margin: 1rem 0 .1rem; }
+/* Each region's search results: a step under the page's heading for them, whichever level. */
+.region { font-size: 1.1rem; margin: 1.25rem 0 .5rem; }
 .overview-list .hint { margin: 0 0 .5rem; font-size: .8rem; }
 .overview-list .method { margin: -.25rem 0 .5rem; }
 .overview-list .method > .hint { margin: .35rem 0 0; }

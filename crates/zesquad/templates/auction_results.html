@@ -1,5 +1,6 @@
 {#- Items found by name and their prices in every house, under `found` (a `PriceSearch`), after
-    the page's own heading for them. Needs the page's `coins` macro. -#}
+    the page's own heading for them. Needs the page's `coins` macro, and `region_h`, the level
+    under that heading for each region's. -#}
 {%- if found.regions.is_empty() || found.regions[0].rows.is_empty() %}
 <p class="empty">No item seen at the auction houses has “{{ found.query }}” in its name. Names match as typed, so try part of one
   {%- if let Some((word, href)) = found.shorter %}, such as <a href="{{ href }}">“{{ word }}”</a>{% endif %}. A few names may not be looked up yet.</p>
@@ -9,7 +10,7 @@
 {%- endif %}
 {%- for r in found.regions %}
 {%- if !r.rows.is_empty() %}
-<h3>{{ r.region.name() }}</h3>
+<{{ region_h }} class="region">{{ r.region.name() }}</{{ region_h }}>
 <div class="table-wrap">
 <table class="data prices">
   <thead>

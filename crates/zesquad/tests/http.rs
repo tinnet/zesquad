@@ -4046,9 +4046,12 @@ async fn a_search_leads_with_the_houses_filtered_or_looked_at() {
     let all = ["Alliance PvP", "Alliance PvE", "Horde PvP", "Horde PvE"];
     assert_eq!(search_houses(&page), [all, all]);
     assert!(!page.contains(" first, as"));
-    assert!(page.contains("<h3>Europe</h3>"));
+    assert!(page.contains(r#"<h3 class="region">Europe</h3>"#));
     let (_, page) = app.get("/auctions?q=light&region=us").await;
-    assert!(page.find("<h3>Americas</h3>").unwrap() < page.find("<h3>Europe</h3>").unwrap());
+    assert!(
+        page.find(r#"<h3 class="region">Americas</h3>"#).unwrap()
+            < page.find(r#"<h3 class="region">Europe</h3>"#).unwrap()
+    );
 
     // Filtered, the overview's houses lead its region's table, marked, and the hint says why;
     // the way back keeps the filter.
@@ -4072,7 +4075,10 @@ async fn a_search_leads_with_the_houses_filtered_or_looked_at() {
         ["Horde PvE*", "Alliance PvP", "Alliance PvE", "Horde PvP"]
     );
     assert!(page.contains("The Horde PvE house first, as you were looking at it."));
-    assert!(page.find("<h3>Americas</h3>").unwrap() < page.find("<h3>Europe</h3>").unwrap());
+    assert!(
+        page.find(r#"<h2 class="region">Americas</h2>"#).unwrap()
+            < page.find(r#"<h2 class="region">Europe</h2>"#).unwrap()
+    );
 
     // "/" jumps to the box: a script of its own, which the pages load and the box names.
     for path in ["/auctions", "/auctions/items/2318?region=us"] {
@@ -4232,6 +4238,9 @@ async fn items_can_be_searched_from_an_item_page() {
     assert!(page.contains(&crumbs), "{page}");
     assert_eq!(page.matches("<h1").count(), 1, "{page}");
     assert!(view.contains("<h1>Items matching “ITEM”</h1>"), "{view}");
+    // Each region's results a level under it, as on the overview they're under its h2.
+    assert!(view.contains(r#"<h2 class="region">"#), "{view}");
+    assert!(!view.contains("<h3"), "{view}");
     assert!(view.contains(&format!(r#"<a href="{back}">← Back to Light Leather</a>"#)));
     assert!(page.find(r#"id="item-search""#).unwrap() < page.find("Items matching").unwrap());
     assert!(page.contains(r#"name="q" value="ITEM""#));

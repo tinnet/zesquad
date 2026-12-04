@@ -95,6 +95,7 @@
 {%- if !found.is_empty() %}
 <p class="back"><a href="{{ found.back }}">← Market overview</a></p>
 {%- endif %}
+{%- let region_h = "h3" %}
 {% include "auction_results.html" %}
 {%- else if let Some(o) = overview %}
 <h2>Market overview</h2>
