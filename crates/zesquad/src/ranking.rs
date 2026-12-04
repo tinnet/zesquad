@@ -19,9 +19,9 @@ use crate::db;
 
 /// The stored format and ranking rules. Bump it when either changes, so rankings stored by an
 /// older version are ranked again instead of read.
-pub const VERSION: i64 = 5;
-/// Rows each overview list keeps.
-pub const ROWS: usize = 8;
+pub const VERSION: i64 = 6;
+/// Rows each overview list keeps: the page shows the first few until more are asked for.
+pub const ROWS: usize = 25;
 /// The pools whose factions' prices are compared; a gap's `pool` indexes this.
 pub const POOLS: [auctions::Pool; 2] = [auctions::Pool::Pvp, auctions::Pool::Pve];
 

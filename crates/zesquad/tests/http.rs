@@ -4016,6 +4016,103 @@ async fn a_search_that_finds_nothing_offers_a_way_on() {
 }
 
 #[tokio::test]
+async fn the_overview_says_how_fresh_it_is_and_shows_more_when_asked() {
+    use zesquad_core::auctions::{DAY, ItemPrices, Snapshot, day_label};
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let db = app.db().await;
+    seed_overview(&db).await;
+    // A dozen more deep markets in EU Alliance PvP's latest snapshot, for a long list.
+    let now = zesquad::db::now();
+    let snapshot = Snapshot {
+        items: (0..12)
+            .map(|i| ItemPrices {
+                item: 800_000 + i,
+                min_price: 100,
+                median_price: 100 + u64::from(i),
+                quantity: 50,
+                auctions: 6,
+            })
+            .collect(),
+        fingerprint: 7,
+    };
+    zesquad::db::store_auctions(&db, Region::Eu, 110, now + 120, &snapshot)
+        .await
+        .unwrap();
+
+    // Under the heading: when the latest snapshot of its houses was taken, and the days
+    // rising and falling compare.
+    let (_, page) = app.get("/auctions").await;
+    let fresh = &page[page
+        .find(r#"<p class="hint fresh">"#)
+        .expect("a freshness line")..];
+    let fresh = text(&fresh[..fresh.find("</p>").unwrap()]);
+    let day = now.div_euclid(DAY) - 1;
+    assert!(fresh.starts_with("Latest snapshot "), "{fresh}");
+    assert!(fresh.contains(" UTC)."), "{fresh}");
+    assert!(
+        fresh.ends_with(&format!(
+            "Rising and falling compare {} with {}, UTC days.",
+            day_label(day),
+            day_label(day - 1)
+        )),
+        "{fresh}"
+    );
+    // The vendor list says its listings are the latest snapshot's.
+    assert!(page.contains("Listings in the latest snapshot that cost less than a vendor pays"));
+
+    // A list shows 8 and links to the rest, reloading at the list without script and
+    // swapping just the list with htmx; filters ride along.
+    let biggest = |page: &str| -> (usize, String) {
+        let s = &page[page
+            .find(r#"<section class="overview-list" id="list-biggest">"#)
+            .unwrap()..];
+        let s = &s[..s.find("</section>").unwrap()];
+        let rows = s.matches(r#"<th scope="row""#).count();
+        let toggle = s
+            .find(r#"<p class="toggle">"#)
+            .map_or_else(String::new, |i| s[i..].to_owned());
+        (rows, toggle)
+    };
+    let (rows, toggle) = biggest(&page);
+    assert_eq!(rows, 8);
+    assert!(
+        toggle.contains(r#"href="/auctions?region=eu&#38;more=biggest#list-biggest""#),
+        "{toggle}"
+    );
+    assert!(toggle.contains(r#"hx-get="/auctions?region=eu&#38;more=biggest""#));
+    assert!(toggle.contains(r##"hx-select="#list-biggest""##));
+    assert!(toggle.contains(">Show all 14</a>"), "{toggle}");
+    let (_, page) = app.get("/auctions?region=eu&more=biggest").await;
+    let (rows, toggle) = biggest(&page);
+    assert_eq!(rows, 14);
+    assert!(toggle.contains(">Show the top 8</a>"), "{toggle}");
+    assert!(
+        toggle.contains(r#"href="/auctions?region=eu#list-biggest""#),
+        "{toggle}"
+    );
+    // Only the list asked for; a short list has no link.
+    assert!(!page.contains(r#"id="toggle-rising""#));
+    let (_, page) = app
+        .get("/auctions?region=eu&faction=alliance&more=biggest")
+        .await;
+    let (rows, toggle) = biggest(&page);
+    assert!(rows > 8);
+    assert!(toggle.contains(r#"href="/auctions?region=eu&#38;faction=alliance#list-biggest""#));
+
+    // Narrowed to houses without any snapshot, there's no freshness to tell.
+    sqlx::query("DELETE FROM auction_snapshot_times WHERE region = 'eu' AND house IN (111, 113)")
+        .execute(&db)
+        .await
+        .unwrap();
+    let (_, page) = app
+        .get("/auctions?region=eu&ruleset=pve&faction=alliance")
+        .await;
+    assert!(!page.contains(r#"<p class="hint fresh">"#), "{page}");
+}
+
+#[tokio::test]
 async fn items_can_be_searched_from_an_item_page() {
     let app = app_with_auctions(true, None, true).await;
     app.wait_for("/auctions/items/2318?region=eu", "Light Leather")
@@ -4180,10 +4277,8 @@ async fn the_auction_overview_shows_moves_gaps_bargains_and_big_markets() {
     assert_eq!(picked(&page), ["Americas", "Both", "All"]);
     let us = overview_lists(&page);
     assert!(page.contains("Nothing yet: this needs two whole days of prices."));
-    assert!(
-        page.contains("The typical price over a whole day, biggest first"),
-        "no day named"
-    );
+    assert!(page.contains(r#"<p class="hint fresh">Latest snapshot "#));
+    assert!(!page.contains("Rising and falling compare"), "no day named");
     assert!(us[0].1.is_empty() && us[1].1.is_empty());
     assert!(squash(&us[3].1).starts_with("Made-up Item 2592Alliance PvP"));
 
@@ -5272,12 +5367,14 @@ fn assert_item_tiles(page: &str) {
 
 /// Each overview list on a page, as its title and the text of its rows.
 fn overview_lists(page: &str) -> Vec<(String, String)> {
-    page.split(r#"<section class="overview-list">"#)
+    page.split(r#"<section class="overview-list""#)
         .skip(1)
         .map(|s| {
             let s = &s[..s.find("</section>").unwrap()];
             let title = &s[s.find("<h3>").unwrap() + 4..s.find("</h3>").unwrap()];
-            let rows = s.find("<tbody>").map_or("", |i| &s[i..]);
+            let rows = s
+                .find("<tbody>")
+                .map_or("", |i| &s[i..i + s[i..].find("</tbody>").unwrap()]);
             (title.to_owned(), text(rows))
         })
         .collect()
@@ -5303,10 +5400,11 @@ fn method_folds(part: &str) -> Vec<(String, String)> {
 
 /// Where each overview list's rows link, in order (not its hint's doc link).
 fn overview_links(page: &str) -> Vec<Vec<String>> {
-    page.split(r#"<section class="overview-list">"#)
+    page.split(r#"<section class="overview-list""#)
         .skip(1)
         .map(|s| {
             let s = &s[..s.find("</section>").unwrap()];
+            let s = &s[..s.find("</tbody>").unwrap_or(s.len())];
             s[s.find("<tbody>").unwrap_or(s.len())..]
                 .split(r#"<a href=""#)
                 .skip(1)

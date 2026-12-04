@@ -765,6 +765,10 @@ img.icon { display: block; object-fit: cover; }
 p.back { margin: -.25rem 0 1rem; font-size: .9rem; }
 p.back a { text-decoration: none; }
 p.back a:hover { text-decoration: underline; }
+/* How fresh the overview is, under its heading. */
+.hint.fresh { margin: -.25rem 0 .75rem; font-size: .8rem; }
+/* A list's link to more of its rows, or fewer again. */
+.overview-list .toggle { margin: .35rem 0 0; font-size: .8rem; }
 /* A chart's figures as a table, folded under it like how it's worked out. */
 .figures { margin: .75rem 0 0; }
 .figures > summary { width: fit-content; font-size: .8rem; }

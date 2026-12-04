@@ -31,7 +31,7 @@
 
 {#- One of the overview's lists: its title, its hint when it has its own, its rows. -#}
 {%- macro list(l) %}
-<section class="overview-list">
+<section class="overview-list" id="list-{{ l.key }}">
   <h3>{{ l.title }}</h3>
   {%- call hint(l.hint, "") %}{% endcall %}
   {%- if l.rows.is_empty() %}
@@ -59,6 +59,11 @@
     </tbody>
   </table>
   </div>
+  {%- if let Some(t) = l.toggle %}
+  {#- Reloads the overview at the list without script; htmx swaps just the list in. #}
+  <p class="toggle"><a id="toggle-{{ l.key }}" href="{{ t.href }}"
+    hx-get="{{ t.get }}" hx-select="#list-{{ l.key }}" hx-target="#list-{{ l.key }}" hx-swap="outerHTML" hx-push-url="true">{{ t.label }}</a></p>
+  {%- endif %}
   {%- endif %}
 </section>
 {%- endmacro -%}
@@ -90,6 +95,9 @@
 {% include "auction_results.html" %}
 {%- else if let Some(o) = overview %}
 <h2>Market overview</h2>
+{%- if !o.fresh.is_empty() %}
+<p class="hint fresh">{{ o.fresh }}</p>
+{%- endif %}
 {#- Plain links, so they work without script; htmx swaps just the prices in, like a search. -#}
 <div class="overview-filters">
   {%- for f in o.filters %}

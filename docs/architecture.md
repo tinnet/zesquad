@@ -170,7 +170,11 @@ how it's worked out (thresholds, estimates, caveats) is folded under it in a nat
 (`web::docs`). Move or rename a heading those links point at and update them.
 
 Without a search the page shows a market overview of one region (`?region=`, the default region
-first), ranked in `zesquad_core::market`, eight items a list, each linking to its page (below). Three
+first), ranked in `zesquad_core::market`, eight items a list, each linking to its page (below). The
+ranking keeps 25 a list (`ranking::ROWS`); a list with more than eight links to the rest
+(`?more=<list>`, reloading at the list, or swapped in alone by htmx). Under the heading, a line
+says how long ago the latest snapshot of the houses shown was taken and which UTC days rising and
+falling compare. Three
 rows of filters above it, Region, Faction (`?faction=alliance|horde`) and Ruleset
 (`?ruleset=pvp|pve`), narrow it to some of the region's houses (`zesquad_core::auctions::Scope`).
 They're plain links that keep the other filters, swapped in by htmx like a search; a filter left

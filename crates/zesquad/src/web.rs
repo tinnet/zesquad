@@ -2,6 +2,7 @@
 //! squad page swaps just the roster instead of reloading.
 
 use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::Arc;
 
 use askama::Template;
@@ -2967,6 +2968,8 @@ struct AuctionsQuery {
     /// The overview's faction and ruleset (see [`auctions::Scope::parse`]); all when missing.
     faction: Option<String>,
     ruleset: Option<String>,
+    /// The overview list to show all its rows of (an [`OverviewList`]'s key).
+    more: Option<String>,
 }
 
 /// Search results shown at most.
@@ -3010,7 +3013,7 @@ async fn auctions_page(
         (
             Vec::new(),
             false,
-            Some(overview(&state.db, region, scope).await?),
+            Some(overview(&state.db, (region, scope), query.more.as_deref(), now).await?),
         )
     };
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
@@ -4516,6 +4519,9 @@ impl Hint {
 struct Overview {
     /// Region, faction and ruleset, each a row of choices.
     filters: Vec<Filter>,
+    /// How fresh it is: when the latest snapshot of its houses was taken, and the days
+    /// rising and falling compare; empty before any snapshot.
+    fresh: String,
     /// Rising and falling, side by side under the hint they share.
     moves: Moves,
     /// The other lists, each with its own hint.
@@ -4629,6 +4635,8 @@ fn overview_filters(region: Region, scope: auctions::Scope) -> Vec<Filter> {
 }
 
 struct OverviewList {
+    /// Names it in links (`?more=rising`) and its section's id (`list-rising`).
+    key: &'static str,
     title: &'static str,
     /// Under the title; empty when a shared one says it (see [`Moves`]).
     hint: Hint,
@@ -4637,6 +4645,51 @@ struct OverviewList {
     /// The figure columns' headers.
     heads: Vec<&'static str>,
     rows: Vec<OverviewRow>,
+    /// The link to more of its rows, or back to fewer; `None` when it has no more.
+    toggle: Option<Toggle>,
+}
+
+/// A link that shows more of a list or fewer again: `href` reloads the overview at the list,
+/// `get` is what htmx fetches to swap just the list in.
+struct Toggle {
+    label: String,
+    href: String,
+    get: String,
+}
+
+/// Rows an overview list shows until more are asked for; [`ranking::ROWS`] are kept.
+const LIST_ROWS: usize = 8;
+
+impl OverviewList {
+    /// Cuts the list to [`LIST_ROWS`] unless `more` names it, with the link to the other way.
+    fn fold(&mut self, (region, scope): (Region, auctions::Scope), more: Option<&str>) {
+        let n = self.rows.len();
+        if n <= LIST_ROWS {
+            return;
+        }
+        let overview = overview_href(region, scope);
+        let anchor = format!("#list-{}", self.key);
+        self.toggle = Some(if more == Some(self.key) {
+            Toggle {
+                label: format!("Show the top {LIST_ROWS}"),
+                href: format!("{overview}{anchor}"),
+                get: overview,
+            }
+        } else {
+            self.rows.truncate(LIST_ROWS);
+            let get = format!("{overview}&more={}", self.key);
+            Toggle {
+                // A full list may have been cut where it's kept.
+                label: if n < ranking::ROWS {
+                    format!("Show all {n}")
+                } else {
+                    format!("Show the top {n}")
+                },
+                href: format!("{get}{anchor}"),
+                get,
+            }
+        });
+    }
 }
 
 struct OverviewRow {
@@ -4720,24 +4773,60 @@ fn overview_region(asked: Option<&str>, default: Region) -> Region {
         .unwrap_or(auctions::REGIONS[0])
 }
 
-/// The overview of `region`'s houses in `scope`, with the items' names.
+/// The overview of `region`'s houses in `scope`, with the items' names; the list `more`
+/// names shows all its rows kept.
 async fn overview(
     db: &SqlitePool,
-    region: Region,
-    scope: auctions::Scope,
+    (region, scope): (Region, auctions::Scope),
+    more: Option<&str>,
+    now: i64,
 ) -> anyhow::Result<Overview> {
-    let ranked = ranking::load(db, region, scope, db::now()).await?;
+    let ranked = ranking::load(db, region, scope, now).await?;
     let known: HashMap<u32, db::FoundItem> = db::items_by_id(db, &ranked.items())
         .await?
         .into_iter()
         .map(|f| (f.id, f))
         .collect();
-    let (moves, lists) = overview_lists(&ranked, (region, scope), &known);
+    let mut latest = None;
+    for house in auctions::followed().filter(|h| h.region == region && scope.contains(*h)) {
+        latest = latest.max(db::latest_snapshot_at(db, region, house.id).await?);
+    }
+    let (mut moves, mut lists) = overview_lists(&ranked, (region, scope), &known);
+    for l in moves.lists.iter_mut().chain(&mut lists) {
+        l.fold((region, scope), more);
+    }
     Ok(Overview {
         filters: overview_filters(region, scope),
+        fresh: freshness(latest, ranked.last_day, now),
         moves,
         lists,
     })
+}
+
+/// The overview's freshness line: how long ago the `latest` snapshot was taken, and the
+/// `last_day` rising and falling compare with the one before. Empty without a snapshot.
+fn freshness(latest: Option<i64>, last_day: Option<i64>, now: i64) -> String {
+    let Some(at) = latest else {
+        return String::new();
+    };
+    let taken = auctions::day_label(auctions::day(at));
+    let clock = zesquad_core::archive::Utc::from_unix(at);
+    let mut line = format!(
+        "Latest snapshot {} ({taken}, {:02}:{:02} UTC).",
+        ago(now - at),
+        clock.hour,
+        clock.minute
+    );
+    if let Some(day) = last_day {
+        let label = auctions::day_label;
+        let _ = write!(
+            line,
+            " Rising and falling compare {} with {}, UTC days.",
+            label(day),
+            label(day - 1)
+        );
+    }
+    line
 }
 
 /// A row for `item`, its page opening as `opens` says, with `place` under its name coloured
@@ -4802,14 +4891,10 @@ fn overview_lists(
             ],
         )
     };
-    let days = r.last_day.map_or_else(String::new, |day| {
-        let label = auctions::day_label;
-        format!(": {} against {}, UTC", label(day), label(day - 1))
-    });
     let moves_hint = Hint {
-        read: format!(
-            "The typical price over a whole day{days}, biggest first by the money involved."
-        ),
+        read: "The typical price over a whole day against the day before, biggest first by \
+               the money involved."
+            .to_owned(),
         method: format!(
             "The money involved is the change times the units on sale. Only items with {} \
              units in {} auctions up and {} sold on both days. A rise to {big} times the price \
@@ -4824,34 +4909,25 @@ fn overview_lists(
     let no_days = "Nothing yet: this needs two whole days of prices.";
     let moves = Moves {
         hint: moves_hint,
-        lists: [("Rising", &r.rising), ("Falling", &r.falling)].map(|(title, moves)| {
-            OverviewList {
-                title,
-                hint: Hint::none(),
-                empty: no_days,
-                heads: vec!["Day before", "Last day", "Change"],
-                rows: moves.iter().map(move_row).collect(),
-            }
+        lists: [
+            ("rising", "Rising", &r.rising),
+            ("falling", "Falling", &r.falling),
+        ]
+        .map(|(key, title, moves)| OverviewList {
+            key,
+            title,
+            hint: Hint::none(),
+            empty: no_days,
+            heads: vec!["Day before", "Last day", "Change"],
+            rows: moves.iter().map(move_row).collect(),
+            toggle: None,
         }),
     };
     let lists = vec![
         gaps_list(r, (region, scope), known),
+        vendor_list(r, known),
         OverviewList {
-            title: "Under the vendor price",
-            hint: Hint::read("Listings now that cost less than a vendor pays for them."),
-            empty: "Nothing is listed below what a vendor pays right now.",
-            heads: vec!["Cheapest", "Vendor pays", "Profit"],
-            rows: r
-                .bargains
-                .iter()
-                .map(|b| {
-                    let profit = Figure::coins(Money::from_copper(b.profit()), "up");
-                    let figures = vec![Figure::money(b.price), Figure::money(b.vendor), profit];
-                    item_row(known, b.item, on(b.house), r.house(b.house), figures)
-                })
-                .collect(),
-        },
-        OverviewList {
+            key: "biggest",
             title: "Biggest markets",
             hint: Hint::read(format!(
                 "What's on sale now in {}, by its worth at the median price. Only items with \
@@ -4877,11 +4953,36 @@ fn overview_lists(
                     )
                 })
                 .collect(),
+            toggle: None,
         },
         sold_list(r, (region, scope), known),
         crafts_list(r, known),
     ];
     (moves, lists)
+}
+
+/// The overview's list of listings under the vendor price.
+fn vendor_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList {
+    OverviewList {
+        key: "vendor",
+        title: "Under the vendor price",
+        hint: Hint::read(
+            "Listings in the latest snapshot that cost less than a vendor pays for them.",
+        ),
+        empty: "Nothing is listed below what a vendor pays right now.",
+        heads: vec!["Cheapest", "Vendor pays", "Profit"],
+        rows: r
+            .bargains
+            .iter()
+            .map(|b| {
+                let profit = Figure::coins(Money::from_copper(b.profit()), "up");
+                let figures = vec![Figure::money(b.price), Figure::money(b.vendor), profit];
+                let on = Opens::House(r.houses[b.house]);
+                item_row(known, b.item, on, r.house(b.house), figures)
+            })
+            .collect(),
+        toggle: None,
+    }
 }
 
 /// The overview's list of faction gaps.
@@ -4891,6 +4992,7 @@ fn gaps_list(
     known: &HashMap<u32, db::FoundItem>,
 ) -> OverviewList {
     OverviewList {
+        key: "gaps",
         title: "Faction gaps",
         hint: gaps_hint(),
         empty: "No item is on sale on both sides with enough auctions and sales.",
@@ -4931,6 +5033,7 @@ fn gaps_list(
                 )
             })
             .collect(),
+        toggle: None,
     }
 }
 
@@ -4941,6 +5044,7 @@ fn sold_list(
     known: &HashMap<u32, db::FoundItem>,
 ) -> OverviewList {
     OverviewList {
+        key: "sold",
         title: "Most sold",
         hint: Hint {
             read: format!(
@@ -4974,6 +5078,7 @@ fn sold_list(
                 )
             })
             .collect(),
+        toggle: None,
     }
 }
 
@@ -4985,6 +5090,7 @@ fn crafts_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList 
             .map_or_else(|| format!("Item {item}"), |f| f.name.clone())
     };
     OverviewList {
+        key: "crafts",
         title: "Cooldown crafts",
         hint: Hint {
             read: "Crafts that can only be made every day or few, each in its most profitable \
@@ -5030,6 +5136,7 @@ fn crafts_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList 
                 }
             })
             .collect(),
+        toggle: None,
     }
 }
 
