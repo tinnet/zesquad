@@ -6120,6 +6120,41 @@ async fn nothing_is_suggested_when_everything_on_sale_is_dearer_than_buyers_pay(
     assert!(panel.contains("3 g 1 0 first in line"), "{panel}");
 }
 
+/// Gold is grouped in thousands wherever an amount is shown, so a dear listing reads at a
+/// glance: the fixture's 15,000g auction on the item page, and a listing dearer still.
+#[tokio::test]
+async fn gold_is_grouped_in_thousands() {
+    use zesquad_core::sales::{Listing, TimeLeft};
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let gold = |n: &str| {
+        format!(r#"<span class="coin gold">{n}<span class="visually-hidden">g</span></span>"#)
+    };
+
+    let (_, page) = app.get("/auctions/items/19019?region=eu&house=110").await;
+    assert!(page.contains(&gold("15,000")), "{page}");
+
+    let db = app.db().await;
+    let item = 424_244;
+    let listings: Vec<Listing> = (0..3)
+        .map(|i| Listing {
+            id: i + 1,
+            item,
+            quantity: 1,
+            unit_price: Some(12_345_670_000 + i),
+            time_left: TimeLeft::Long,
+            commodity: true,
+        })
+        .collect();
+    list_for_selling(&db, item, "Made-up Dear Item", &listings, 10_000).await;
+    let (_, page) = app
+        .get(&format!("/auctions/items/{item}?region=eu&house=110"))
+        .await;
+    assert!(page.contains(&gold("1,234,567")), "{page}");
+    assert!(!page.contains(&gold("1234567")), "{page}");
+}
+
 /// The typical price tile says what it is, and a change tile with no price that long before
 /// says so. The 7 days change is there on the hourly chart too, though its snapshot from a
 /// week before the last is older than the chart's first candle.

@@ -196,11 +196,12 @@ impl Money {
         }
     }
 
-    /// The coins shown, largest first: each amount with its coin's name and letter. Empty
-    /// coins are left out (`2s`, not `2s 0c`), copper next to gold in brief, and nothing at
-    /// all is `0c`. The page and [`money`] both show these.
+    /// The coins shown, largest first: each amount, written out, with its coin's name and
+    /// letter. Empty coins are left out (`2s`, not `2s 0c`), copper next to gold in brief, and
+    /// nothing at all is `0c`. Gold is grouped in thousands (`131,596`). The page and [`money`]
+    /// both show these.
     #[must_use]
-    pub fn coins(self) -> Vec<(u64, &'static str, &'static str)> {
+    pub fn coins(self) -> Vec<(String, &'static str, &'static str)> {
         let shown: Vec<_> = [
             (self.gold, "gold", "g"),
             (self.silver, "silver", "s"),
@@ -210,11 +211,27 @@ impl Money {
         .filter(|&(n, coin, _)| n > 0 && !(coin == "copper" && self.brief && self.gold > 0))
         .collect();
         if shown.is_empty() {
-            vec![(0, "copper", "c")]
-        } else {
-            shown
+            return vec![("0".to_owned(), "copper", "c")];
         }
+        shown
+            .into_iter()
+            .map(|(n, coin, letter)| (thousands(n), coin, letter))
+            .collect()
     }
+}
+
+/// A whole number grouped in thousands with commas: `1,234,567`.
+#[must_use]
+pub fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
 }
 
 /// Copper as text, with the coins the page shows: `1g 2s 3c`, empty coins left out (`45c`,
@@ -581,9 +598,29 @@ mod tests {
         assert_eq!(money(10_203), "1g 2s 3c");
         assert_eq!(money(10_003), "1g 3c");
         assert_eq!(money(10_200), "1g 2s");
+        assert_eq!(money(9_990_000), "999g");
+        assert_eq!(money(10_000_000), "1,000g");
+        assert_eq!(money(1_315_965_800), "131,596g 58s");
+    }
+
+    #[test]
+    fn thousands_groups_by_three() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1_000), "1,000");
+        assert_eq!(thousands(12_345), "12,345");
+        assert_eq!(thousands(1_234_567), "1,234,567");
     }
 
     proptest! {
+        #[test]
+        fn thousands_reads_back(n in 0u64..u64::MAX) {
+            let text = thousands(n);
+            prop_assert_eq!(text.replace(',', "").parse::<u64>().unwrap(), n);
+            prop_assert!(text.split(',').skip(1).all(|group| group.len() == 3), "{}", text);
+            prop_assert!(text.split(',').next().is_some_and(|g| (1..=3).contains(&g.len())), "{}", text);
+        }
+
         #[test]
         fn money_adds_back_up(copper in 0u64..10_000_000_000) {
             let m = Money::from_copper(copper);

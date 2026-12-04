@@ -160,7 +160,8 @@ was typed, from `items` (names starting with it first, then shorter ones), each 
 price in each house now, a line of it over the last seven days (an SVG path drawn on the server,
 `zesquad_core::sparkline`, so no script), its lowest and highest, and the average on hover. Under
 each name is what a vendor pays (the tooltip's price; see Items in `docs/battlenet-api.md`).
-Money is shown with coins like the game, empty coins left out; the coins differ in shape and
+Money is shown with coins like the game, empty coins left out and gold grouped in thousands
+with commas (`131,596g`, from `auctions::thousands`); the coins differ in shape and
 lightness as well as colour (gold a full coin, silver a ring, copper a smaller dark one), and
 their letters are there for screen readers and copying. A search made from a filtered overview
 puts the filtered houses first in each table, underlined, and the overview's region first; one
