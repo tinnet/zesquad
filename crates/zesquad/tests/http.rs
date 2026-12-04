@@ -4021,7 +4021,7 @@ async fn items_can_be_searched_from_an_item_page() {
     assert!(page.find(r#"id="item-search""#).unwrap() < page.find("Items matching").unwrap());
     assert!(page.contains(r#"name="q" value="ITEM""#));
     assert!(view.contains("Made-up Item 2589"));
-    assert!(!view.contains("Typical price"));
+    assert!(!view.contains("<dt>Typical price</dt>"));
     assert!(view.contains(r#"name="house" value="114""#));
 
     // Emptying it brings the item back.
@@ -5023,7 +5023,9 @@ async fn the_auction_pages_get_a_wider_column() {
 /// latest price's time (the clock time, then how long ago), and what's on sale (the units as
 /// the figure, the auctions they're in under it).
 fn assert_item_tiles(page: &str) {
-    let tile = &page[page.find("<dt>Latest price</dt>").expect("a latest price")..];
+    let tile = &page[page
+        .find("<dt>Typical price</dt>")
+        .expect("a typical price")..];
     let note = &tile[tile.find(r#"<dd class="note">"#).expect("its time")..];
     let note = &note[r#"<dd class="note">"#.len()..note.find("</dd>").unwrap()];
     let (clock_time, ago) = note
@@ -5619,6 +5621,68 @@ async fn nothing_is_suggested_when_everything_on_sale_is_dearer_than_buyers_pay(
     assert!(!page.contains(r#"class="pick""#), "{page}");
     // The ladder still shows what's on sale.
     assert!(panel.contains("3 g 1 0 first in line"), "{panel}");
+}
+
+/// The typical price tile says what it is, and a change tile with no price that long before
+/// says so. The 7 days change is there on the hourly chart too, though its snapshot from a
+/// week before the last is older than the chart's first candle.
+#[tokio::test]
+async fn an_items_tiles_say_what_they_are_and_why_one_is_missing() {
+    use zesquad_core::auctions::{DAY, ItemPrices, Snapshot};
+    let app = app_with_auctions(true, None, false).await;
+    let db = app.db().await;
+    let prices = |item, median| ItemPrices {
+        item,
+        min_price: median / 2,
+        median_price: median,
+        quantity: 30,
+        auctions: 6,
+    };
+    // The last snapshot ten minutes before the hour: a week before it is before the hour
+    // the chart starts at.
+    let hour = zesquad::db::now().div_euclid(3_600) * 3_600;
+    let last = hour - 600;
+    // 424 250 on sale all week, 424 251 only for the last day.
+    for (at, items) in [
+        (last - 7 * DAY, vec![prices(424_250, 100)]),
+        (last - DAY, vec![prices(424_250, 120), prices(424_251, 200)]),
+        (last, vec![prices(424_250, 150), prices(424_251, 100)]),
+    ] {
+        let snapshot = Snapshot {
+            items,
+            fingerprint: u64::try_from(at).unwrap(),
+        };
+        zesquad::db::store_auctions(&db, Region::Eu, 113, at, &snapshot)
+            .await
+            .unwrap();
+    }
+    let tiles = |page: &str| {
+        let stats = &page[page.find(r#"<dl class="stats">"#).unwrap()..];
+        let stats = &stats[..stats.find("</dl>").unwrap()];
+        text_of(stats)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+
+    let (_, page) = app
+        .get("/auctions/items/424250?region=eu&house=113&res=hour")
+        .await;
+    let stats = tiles(&page);
+    assert!(
+        stats.starts_with("Typical price 1 s 50 c half on sale cost less"),
+        "{stats}"
+    );
+    assert!(stats.contains("24 hours +25% 7 days +50%"), "{stats}");
+
+    let (_, page) = app
+        .get("/auctions/items/424251?region=eu&house=113&res=hour")
+        .await;
+    let stats = tiles(&page);
+    assert!(
+        stats.contains("24 hours −50% 7 days – no price from 7 days before"),
+        "{stats}"
+    );
 }
 
 #[tokio::test]

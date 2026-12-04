@@ -3258,6 +3258,8 @@ struct Stat {
     text: String,
     /// `up`, `down`, `thin` (a change in a thin market, muted) or empty.
     class: &'static str,
+    /// What the figure is, in a few words, when its label alone doesn't say; may be empty.
+    about: &'static str,
     /// Small print under it, such as when the figure is from, in parts it breaks between;
     /// may be empty.
     note: Vec<String>,
@@ -3438,6 +3440,10 @@ const HOURS_SIZE: time_of_day::Size = time_of_day::Size {
 const HEAT_ROW_H: f64 = 20.0;
 const HEAT_LABELS_W: f64 = 76.0;
 
+/// How far back an item page reads prices for its tiles: the longest change (7 days), and
+/// two hours more so the snapshot before it is there whatever the minute.
+const TILE_REACH: i64 = 7 * auctions::DAY + 2 * 3_600;
+
 /// The cookie the page's script keeps the browser's time zone in (`static/time-zone.js`).
 const TZ_COOKIE: &str = "zesquad_tz";
 
@@ -3555,9 +3561,7 @@ async fn item_page(
         return Ok(ItemSearchPage { nav, head, found }.into_response());
     }
 
-    let since = res.start(now - res.span());
-    let history = db::item_history(&state.db, house.region, house.id, id, since).await?;
-    let candles = candles::candles(&history.readings, &history.sales, res);
+    let (history, candles) = item_history(&state.db, house, id, res, now).await?;
     let sold = db::sales_since(
         &state.db,
         house.region,
@@ -3604,6 +3608,37 @@ async fn item_page(
         houses: houses_now(houses, id, house, res, picked, now),
     }
     .into_response())
+}
+
+/// Item `id`'s readings in `house`, from a week before its last for the tiles, and its
+/// candles at `res` over the chart's span.
+async fn item_history(
+    db: &SqlitePool,
+    house: auctions::House,
+    id: u32,
+    res: candles::Resolution,
+    now: i64,
+) -> Result<(db::ItemHistory, Vec<candles::Candle>)> {
+    let since = res.start(now - res.span());
+    // The 7 days tile needs a price from a week before the last snapshot, a little before
+    // the hourly chart's first candle: read from then, but chart from `since`.
+    let history =
+        db::item_history(db, house.region, house.id, id, since.min(now - TILE_REACH)).await?;
+    let charted = |at: i64| at >= since;
+    let readings: Vec<_> = history
+        .readings
+        .iter()
+        .filter(|r| charted(r.at))
+        .copied()
+        .collect();
+    let sales: Vec<_> = history
+        .sales
+        .iter()
+        .filter(|(at, _)| charted(*at))
+        .copied()
+        .collect();
+    let candles = candles::candles(&readings, &sales, res);
+    Ok((history, candles))
 }
 
 /// What a link to item `id`'s page previews as: its card in `house` as of its snapshot at
@@ -3878,10 +3913,11 @@ fn item_stats(
             "–".to_owned()
         },
         class: "",
+        about: "",
         note: Vec::new(),
     };
     let last = readings.last();
-    let change = |label, ago: i64| {
+    let change = |label: &'static str, ago: i64| {
         let before = last.and_then(|l| readings.iter().rev().find(|r| r.at <= l.at - ago));
         match (before, last) {
             (Some(b), Some(l)) => Stat {
@@ -3894,24 +3930,35 @@ fn item_stats(
                     std::cmp::Ordering::Less => "down",
                     std::cmp::Ordering::Equal => "",
                 },
+                about: "",
                 note: if thin {
                     vec!["thin market".to_owned()]
                 } else {
                     Vec::new()
                 },
             },
+            // Prices are only kept while it's on sale: none that long before the last.
             _ => Stat {
                 label,
                 money: None,
                 text: "–".to_owned(),
                 class: "",
-                note: Vec::new(),
+                about: "",
+                note: if last.is_some() {
+                    vec!["no price from".to_owned(), format!("{} before", label)]
+                } else {
+                    Vec::new()
+                },
             },
         }
     };
     let per_day = sold_a_day(sold, item).map(sales::rate);
-    let mut latest = money("Latest price", now.map(|p| p.median_price));
-    latest.note = taken.unwrap_or_default();
+    // The median of what's on sale: the price the chart draws, and the overview's typical.
+    let mut typical = money("Typical price", now.map(|p| p.median_price));
+    if now.is_some() {
+        typical.about = "half on sale cost less";
+    }
+    typical.note = taken.unwrap_or_default();
     // How many, then in how many auctions under it.
     let (on_sale, auctions) = now.map_or_else(
         || ("none".to_owned(), Vec::new()),
@@ -3924,13 +3971,14 @@ fn item_stats(
         },
     );
     vec![
-        latest,
+        typical,
         money("Lowest listing", now.map(|p| p.min_price)),
         Stat {
             label: "On sale",
             money: None,
             text: on_sale,
             class: "",
+            about: "",
             note: auctions,
         },
         change("24 hours", auctions::DAY),
@@ -3940,6 +3988,7 @@ fn item_stats(
             money: None,
             text: per_day.map_or_else(|| "–".to_owned(), |n| format!("≈{n}")),
             class: "",
+            about: "",
             note: Vec::new(),
         },
     ]

@@ -249,8 +249,11 @@ read from, then crafting and the other houses. The auction pages get a wider col
 `<body class="wide">`) than the squad pages; on a wide screen each chart and the ladder have
 their notes beside them.
 
-- Figures: median and lowest listing now, units and auctions on sale, the median against 24
-  hours and 7 days before, and sold a day over the last week (like a search's). In a thin
+- Figures: the typical price (the median on sale now, "half on sale cost less"; the chart and
+  the search call it the same), the lowest listing, units and auctions on sale, the median
+  against 24 hours and 7 days before, and sold a day over the last week (like a search's). The
+  changes read prices from a week before the last snapshot (`TILE_REACH`), a little before the
+  hourly chart's first candle; a change with no price that long before says so. In a thin
   market (`market::thin`: under 5 auctions now or 10 sold a day) the two changes are muted and
   marked "thin market", left out of the link preview, and the time of day isn't drawn.
 - Candles (`zesquad_core::candles`) of the median: hourly over the last 7 days, daily over 90,
@@ -457,7 +460,7 @@ With `ZESQUAD_PASSWORD` set, previews get the login page instead.
 
 Every page names a picture for its preview (`og:image`, 1200 by 630, with
 `twitter:card=summary_large_image` so X shows it big): an item's page its **item card** (icon,
-name, house, latest price, the change over 24 hours, sales a day and units on sale, and the
+name, house, typical price (the median on sale), the change over 24 hours, sales a day and units on sale, and the
 last 7 days' price line, with the snapshot's time in realm time), a squad's page its **squad
 card** (name, the roster's summary and how many of each class), a character's page its
 **character card** (name, level, race and class, guild, faction and ruleset, talents and

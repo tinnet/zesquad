@@ -3,7 +3,7 @@
 {%- if found.regions.is_empty() || found.regions[0].rows.is_empty() %}
 <p class="empty">No item seen at the auction houses has a name like that. Names are still being looked up, so a few may be missing.</p>
 {%- else %}
-<p class="hint">Latest price per unit, from each house's latest snapshot, how it moved over the last 7 days, its lowest and highest in that time, and about how many sell a day (auctions gone between hourly dumps while they still had hours left, so bought or cancelled).{% if found.more %} Only the first {{ found.regions[0].rows.len() }} matches are shown; type more to narrow it down.{% endif %}</p>
+<p class="hint">Typical price per unit (the median of what's on sale: half cost less), from each house's latest snapshot, how it moved over the last 7 days, its lowest and highest in that time, and about how many sell a day (auctions gone between hourly dumps while they still had hours left, so bought or cancelled).{% if found.more %} Only the first {{ found.regions[0].rows.len() }} matches are shown; type more to narrow it down.{% endif %}</p>
 {%- endif %}
 {%- for r in found.regions %}
 {%- if !r.rows.is_empty() %}
