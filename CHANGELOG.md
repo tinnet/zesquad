@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.04.1
+
+### Features
+
+- **web**: Pick a light or dark theme in the header ([e15e0db](https://github.com/tinnet/zesquad/commit/e15e0db524f8f062fc37da876dae9c32520811c4))
+
 ## 2026.12.04
 
 ### Features
