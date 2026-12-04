@@ -7,6 +7,12 @@
 //! day's hourly medians, steadier than one snapshot), need some volume on both days, and moves
 //! and gaps are ranked by the money they involve (the price difference times the units on
 //! sale), not by how many times dearer: otherwise penny items top every list.
+//!
+//! Ranking by money still lets one seller lead a list: a single stack of 20 listed at a
+//! thousand times the going price is a big move by that measure. So every list but the bargains
+//! needs a market under it: several auctions (more than one seller's whim) and, where a price
+//! is compared, some units sold (a price nobody pays isn't a price). See [`MIN_AUCTIONS`] and
+//! [`MIN_SOLD`].
 
 use std::collections::BTreeMap;
 
@@ -25,14 +31,24 @@ pub struct DayPrice {
     pub quantity: u64,
     /// Snapshots the day had.
     pub snapshots: u64,
+    /// Auctions on sale, on average over the day.
+    pub auctions: u64,
+    /// Units sold that day (see [`crate::sales`]).
+    pub sold: u64,
 }
 
 /// Units on sale both days for a move to count: fewer is one seller's whim.
 pub const MIN_UNITS: u64 = 20;
 /// Snapshots both days for a move to count: a day mostly missed isn't a day's price.
 pub const MIN_SNAPSHOTS: u64 = 12;
-/// Auctions on both sides for a faction gap to count.
+/// Auctions for a price to be a market's: a move's both days, a gap's both sides, a big
+/// market's houses together. Fewer, and one or two listings set the median: a single stack of
+/// 20 at a thousand times the going price was leading Rising.
 pub const MIN_AUCTIONS: u64 = 5;
+/// Units sold a day for a price to be one people pay: a move's both days (in its house) and a
+/// gap's both sides. Under ten a day, a buyer or two decide it, and an asking price nobody takes (faction gaps of ×1,000 on potions
+/// listed by one seller) passes for a market.
+pub const MIN_SOLD: u64 = 10;
 
 /// An item's price in one house from one day to the next. `house` is the caller's index.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -54,11 +70,16 @@ impl Move {
 }
 
 /// The items in `house` whose typical price changed from `before` to `now`, with enough on
-/// sale both days to mean something.
+/// sale and sold both days to mean something.
 #[must_use]
 pub fn moves(house: usize, before: &[DayPrice], now: &[DayPrice]) -> Vec<Move> {
-    let enough =
-        |d: &DayPrice| d.quantity >= MIN_UNITS && d.snapshots >= MIN_SNAPSHOTS && d.median > 0;
+    let enough = |d: &DayPrice| {
+        d.quantity >= MIN_UNITS
+            && d.snapshots >= MIN_SNAPSHOTS
+            && d.auctions >= MIN_AUCTIONS
+            && d.sold >= MIN_SOLD
+            && d.median > 0
+    };
     let before: BTreeMap<u32, &DayPrice> = before
         .iter()
         .filter(|d| enough(d))
@@ -123,18 +144,29 @@ pub fn weight(a: u64, b: u64, quantity: u64) -> u64 {
     a.abs_diff(b).saturating_mul(quantity)
 }
 
-/// Items on sale on both factions' houses of `pool` with enough auctions on each, in no
-/// particular order (see [`top_gaps`]).
+/// Items on sale on both factions' houses of `pool` with enough auctions on each and enough
+/// sold a day on each (by their `sold`, see [`sold_a_day`]), in no particular order (see
+/// [`top_gaps`]).
 #[must_use]
-pub fn gaps(pool: usize, alliance: &[ItemPrices], horde: &[ItemPrices]) -> Vec<Gap> {
+pub fn gaps(
+    pool: usize,
+    (alliance, alliance_sold): (&[ItemPrices], &Sales),
+    (horde, horde_sold): (&[ItemPrices], &Sales),
+) -> Vec<Gap> {
+    let deep = |sold: &BTreeMap<u32, u64>, p: &ItemPrices| {
+        p.auctions >= MIN_AUCTIONS
+            && p.median_price > 0
+            && sold.get(&p.item).is_some_and(|&n| n >= MIN_SOLD)
+    };
+    let (alliance_sold, horde_sold) = (sold_a_day(alliance_sold), sold_a_day(horde_sold));
     let horde: BTreeMap<u32, &ItemPrices> = horde
         .iter()
-        .filter(|p| p.auctions >= MIN_AUCTIONS && p.median_price > 0)
+        .filter(|p| deep(&horde_sold, p))
         .map(|p| (p.item, p))
         .collect();
     alliance
         .iter()
-        .filter(|p| p.auctions >= MIN_AUCTIONS && p.median_price > 0)
+        .filter(|p| deep(&alliance_sold, p))
         .filter_map(|a| {
             let h = horde.get(&a.item)?;
             (a.median_price != h.median_price).then_some(Gap {
@@ -216,12 +248,14 @@ pub struct Market {
 }
 
 /// The `n` items with the most worth on sale across `houses` (units times the median), most
-/// first.
+/// first; only items with [`MIN_AUCTIONS`] across them, so one dear listing isn't a market.
 #[must_use]
 pub fn biggest(houses: &[&[ItemPrices]], n: usize) -> Vec<Market> {
     let mut by_item: BTreeMap<u32, Market> = BTreeMap::new();
+    let mut auctions: BTreeMap<u32, u64> = BTreeMap::new();
     for prices in houses {
         for p in *prices {
+            *auctions.entry(p.item).or_default() += p.auctions;
             let m = by_item.entry(p.item).or_insert(Market {
                 item: p.item,
                 value: 0,
@@ -233,7 +267,10 @@ pub fn biggest(houses: &[&[ItemPrices]], n: usize) -> Vec<Market> {
             m.quantity = m.quantity.saturating_add(p.quantity);
         }
     }
-    let mut markets: Vec<Market> = by_item.into_values().collect();
+    let mut markets: Vec<Market> = by_item
+        .into_values()
+        .filter(|m| auctions.get(&m.item).is_some_and(|&a| a >= MIN_AUCTIONS))
+        .collect();
     markets.sort_by(|a, b| b.value.cmp(&a.value).then(a.item.cmp(&b.item)));
     markets.truncate(n);
     markets
@@ -348,33 +385,77 @@ pub struct Sold {
     pub item: u32,
     /// Units a day.
     pub units: u64,
-    /// What they sold for a day, copper.
+    /// Their worth a day, copper: at the typical price now or what they asked, whichever is
+    /// less (see [`most_sold`]).
     pub value: u64,
 }
 
-/// The `n` items that sold for the most a day across `houses`, most first. Each house's sales
-/// are scaled to a day by the time it was compared; houses compared for less than
-/// [`MIN_COMPARED`] are left out.
+/// `sales` scaled to units a day by item; empty when less than [`MIN_COMPARED`] was compared,
+/// as a few hours are a guess at the day.
 #[must_use]
-pub fn most_sold(houses: &[Sales], n: usize) -> Vec<Sold> {
-    let a_day = |n: u64, seconds: i64| {
-        let seconds = u128::try_from(seconds).unwrap_or(1).max(1);
-        let scaled = u128::from(n) * u128::from(DAY.unsigned_abs()) / seconds;
-        u64::try_from(scaled).unwrap_or(u64::MAX)
-    };
+pub fn sold_a_day(sales: &Sales) -> BTreeMap<u32, u64> {
+    if sales.seconds < MIN_COMPARED {
+        return BTreeMap::new();
+    }
+    let seconds = u128::try_from(sales.seconds).unwrap_or(1).max(1);
+    sales
+        .items
+        .iter()
+        .map(|s| {
+            let scaled = u128::from(s.sold) * u128::from(DAY.unsigned_abs()) / seconds;
+            (s.item, u64::try_from(scaled).unwrap_or(u64::MAX))
+        })
+        .collect()
+}
+
+/// The `n` items whose sales a day across `houses` are worth the most, most first. Each house
+/// is its sales with its prices now; its sales are scaled to a day by the time it was compared
+/// (see [`sold_a_day`]), and valued at the item's median there now (or where most is on sale,
+/// if it's sold out there) or at what the gone auctions asked on average, whichever is less.
+/// Items on sale nowhere aren't valued, so aren't ranked.
+///
+/// Both prices can be one seller's whim, and both only ever upwards: a gone auction may have
+/// been cancelled (gear can't be told apart, see [`crate::sales`]), and one cancelled joke
+/// listing at ten million gold made an axe that sells at 400g the most sold item; a stack
+/// listed far above the rest can make the median now while the cheap ones sell. The lesser of
+/// the two takes a whim on one side only.
+#[must_use]
+pub fn most_sold(houses: &[(&Sales, &[ItemPrices])], n: usize) -> Vec<Sold> {
+    // Where most of each item is on sale, for a house that sold out.
+    let mut deepest: BTreeMap<u32, &ItemPrices> = BTreeMap::new();
+    for p in houses.iter().flat_map(|(_, prices)| prices.iter()) {
+        let best = deepest.entry(p.item).or_insert(p);
+        if p.quantity > best.quantity {
+            *best = p;
+        }
+    }
     let mut by_item: BTreeMap<u32, Sold> = BTreeMap::new();
-    for house in houses.iter().filter(|h| h.seconds >= MIN_COMPARED) {
-        for s in &house.items {
-            let sold = by_item.entry(s.item).or_insert(Sold {
-                item: s.item,
+    for (sales, prices) in houses {
+        let here: BTreeMap<u32, u64> = prices.iter().map(|p| (p.item, p.median_price)).collect();
+        // What each item's gone auctions asked a unit, on average; bid-only ones asked nothing.
+        let asked: BTreeMap<u32, u64> = sales
+            .items
+            .iter()
+            .filter(|s| s.sold > 0 && s.value > 0)
+            .map(|s| (s.item, s.value / s.sold))
+            .collect();
+        for (item, units) in sold_a_day(sales) {
+            let now = here
+                .get(&item)
+                .or_else(|| deepest.get(&item).map(|p| &p.median_price))
+                .copied()
+                .unwrap_or(0);
+            let price = asked.get(&item).map_or(now, |&a| a.min(now));
+            let sold = by_item.entry(item).or_insert(Sold {
+                item,
                 units: 0,
                 value: 0,
             });
-            sold.units = sold.units.saturating_add(a_day(s.sold, house.seconds));
-            sold.value = sold.value.saturating_add(a_day(s.value, house.seconds));
+            sold.units = sold.units.saturating_add(units);
+            sold.value = sold.value.saturating_add(units.saturating_mul(price));
         }
     }
-    let mut sold: Vec<Sold> = by_item.into_values().collect();
+    let mut sold: Vec<Sold> = by_item.into_values().filter(|s| s.value > 0).collect();
     sold.sort_by(|a, b| b.value.cmp(&a.value).then(a.item.cmp(&b.item)));
     sold.truncate(n);
     sold
@@ -454,6 +535,25 @@ mod tests {
             median,
             quantity: 100,
             snapshots: 24,
+            auctions: 10,
+            sold: 30,
+        }
+    }
+
+    /// A day of `sales`: each item and units sold.
+    fn sales(items: &[(u32, u64)]) -> Sales {
+        use crate::sales::ItemSales;
+        Sales {
+            seconds: DAY,
+            items: items
+                .iter()
+                .map(|&(item, sold)| ItemSales {
+                    item,
+                    sold,
+                    value: 0,
+                    high: 0,
+                })
+                .collect(),
         }
     }
 
@@ -468,7 +568,7 @@ mod tests {
     }
 
     #[test]
-    fn most_sold_by_money_a_day() {
+    fn most_sold_by_worth_a_day_at_the_price_now() {
         use crate::sales::{ItemSales, Sales};
         let sales = |seconds, items: &[(u32, u64, u64)]| Sales {
             seconds,
@@ -482,25 +582,40 @@ mod tests {
                 })
                 .collect(),
         };
-        let houses = [
-            // Half a day: counts double.
-            sales(DAY / 2, &[(1, 10, 1_000), (2, 1, 5_000)]),
-            sales(DAY, &[(1, 4, 400), (3, 100, 100)]),
-            // Too little compared to count.
-            sales(MIN_COMPARED - 1, &[(4, 1, 1_000_000)]),
-        ];
+        // Half a day: counts double. Item 2's one gone auction asked a fortune (cancelled,
+        // likely), but it's valued at its median now. Item 5 is on sale nowhere.
+        let half = sales(DAY / 2, &[(1, 10, 1_000), (2, 1, 5_000_000), (5, 9, 9_000)]);
+        let a = [quote(1, 100, 5), quote(2, 300, 5)];
+        // Item 1 is sold out here: valued where most is on sale (house a).
+        // Item 6's median now is one seller's dear stack; what sold went at 1s.
+        let whole = sales(DAY, &[(1, 4, 400), (3, 100, 100), (6, 10, 1_000)]);
+        let b = [quote(3, 1, 5), quote(6, 1_000_000, 5)];
+        // Too little compared to count.
+        let short = sales(MIN_COMPARED - 1, &[(4, 1, 1_000_000)]);
+        let c = [quote(4, 1_000_000, 5)];
+        let houses = [(&half, a.as_slice()), (&whole, &b), (&short, &c)];
         assert_eq!(
-            most_sold(&houses, 2),
+            most_sold(&houses, 4),
             [
-                Sold {
-                    item: 2,
-                    units: 2,
-                    value: 10_000
-                },
                 Sold {
                     item: 1,
                     units: 24,
                     value: 2_400
+                },
+                Sold {
+                    item: 6,
+                    units: 10,
+                    value: 1_000
+                },
+                Sold {
+                    item: 2,
+                    units: 2,
+                    value: 600
+                },
+                Sold {
+                    item: 3,
+                    units: 100,
+                    value: 100
                 },
             ]
         );
@@ -521,6 +636,8 @@ mod tests {
                 snapshots: 3,
                 ..day(5, 100)
             },
+            day(7, 100),
+            day(8, 100),
         ];
         let now = [
             day(1, 300),
@@ -529,6 +646,16 @@ mod tests {
             day(4, 50),
             day(5, 900),
             day(6, 900),
+            // One seller's stack: plenty of units, but in two auctions.
+            DayPrice {
+                auctions: 2,
+                ..day(7, 90_000)
+            },
+            // Listed dear, but nobody bought.
+            DayPrice {
+                sold: MIN_SOLD - 1,
+                ..day(8, 90_000)
+            },
         ];
         let found: Vec<(u32, u64, u64)> = moves(0, &before, &now)
             .iter()
@@ -537,7 +664,7 @@ mod tests {
         assert_eq!(
             found,
             [(1, 100, 300), (4, 100, 50)],
-            "2 didn't move, 3 and 5 thin, 6 new"
+            "2 didn't move, 3 and 5 thin, 6 new, 7 one seller's, 8 unsold"
         );
     }
 
@@ -598,13 +725,25 @@ mod tests {
             quote(2, 110, 10),
             quote(3, 900, 10),
             quote(4, 100, 9),
+            quote(5, 90_000, 10),
         ];
-        let found: Vec<(u32, u64, u64)> = top_gaps(gaps(1, &alliance, &horde), 5)
+        let alliance = [alliance.as_slice(), &[quote(5, 10, 10)]].concat();
+        // Item 5 doesn't sell on the Horde side at that price.
+        let sold = sales(&[(1, 20), (2, 20), (3, 20), (4, 20), (5, 20)]);
+        let horde_sold = sales(&[(1, 20), (2, 20), (3, 20), (4, 20), (5, MIN_SOLD - 1)]);
+        let all = || gaps(1, (&alliance, &sold), (&horde, &horde_sold));
+        let found: Vec<(u32, u64, u64)> = top_gaps(all(), 5)
             .iter()
             .map(|g| (g.item, g.alliance, g.horde))
             .collect();
         assert_eq!(found, [(4, 500, 100), (1, 100, 300), (2, 100, 110)]);
-        assert!((top_gaps(gaps(1, &alliance, &horde), 1)[0].ratio() - 5.0).abs() < 1e-9);
+        assert!((top_gaps(all(), 1)[0].ratio() - 5.0).abs() < 1e-9);
+        // Too little compared to know what sells: no gaps.
+        let short = Sales {
+            seconds: MIN_COMPARED - 1,
+            ..sold.clone()
+        };
+        assert_eq!(gaps(1, (&alliance, &short), (&horde, &horde_sold)), []);
     }
 
     #[test]
@@ -725,21 +864,26 @@ mod tests {
 
     #[test]
     fn biggest_markets_add_up_across_houses() {
-        let a = [quote(1, 100, 10), quote(2, 1_000, 1)];
-        let b = [quote(1, 100, 10), quote(3, 5, 10)];
+        // Item 4 is one dear listing, not a market; 2's auctions add up to enough.
+        let a = [
+            quote(1, 100, 10),
+            quote(2, 1_000, 3),
+            quote(4, 9_000_000, 1),
+        ];
+        let b = [quote(1, 100, 10), quote(3, 5, 10), quote(2, 1_000, 2)];
         let found = biggest(&[&a, &b], 2);
         assert_eq!(
             found,
             [
                 Market {
+                    item: 2,
+                    value: 50_000,
+                    quantity: 50
+                },
+                Market {
                     item: 1,
                     value: 20_000,
                     quantity: 200
-                },
-                Market {
-                    item: 2,
-                    value: 10_000,
-                    quantity: 10
                 },
             ]
         );
@@ -783,6 +927,43 @@ mod tests {
             items.sort_unstable();
             items.dedup();
             prop_assert_eq!(items.len(), up.len());
+        }
+
+        #[test]
+        fn what_sold_is_never_worth_more_than_its_dearest_price_now(
+            raw in prop::collection::vec(
+                (
+                    prop::collection::vec((1u32..6, 1u64..100, 0u64..u64::MAX / 4), 0..8),
+                    prop::collection::vec((1u32..6, 1u64..1_000_000), 0..6),
+                ),
+                0..4,
+            ),
+        ) {
+            use crate::sales::ItemSales;
+            let houses: Vec<(Sales, Vec<ItemPrices>)> = raw
+                .into_iter()
+                .map(|(sold, prices)| {
+                    let items = sold
+                        .into_iter()
+                        .map(|(item, sold, value)| ItemSales { item, sold, value, high: 0 })
+                        .collect();
+                    let prices = prices.into_iter().map(|(item, m)| quote(item, m, 5)).collect();
+                    (Sales { seconds: DAY, items }, prices)
+                })
+                .collect();
+            let refs: Vec<(&Sales, &[ItemPrices])> =
+                houses.iter().map(|(s, p)| (s, p.as_slice())).collect();
+            for s in most_sold(&refs, 10) {
+                let dearest = houses
+                    .iter()
+                    .flat_map(|(_, p)| p)
+                    .filter(|p| p.item == s.item)
+                    .map(|p| p.median_price)
+                    .max()
+                    .unwrap_or(0);
+                prop_assert!(s.value > 0);
+                prop_assert!(s.value <= s.units.saturating_mul(dearest), "{:?}", s);
+            }
         }
 
         #[test]

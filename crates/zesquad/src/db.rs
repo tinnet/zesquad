@@ -2434,8 +2434,8 @@ async fn snapshots(
 }
 
 /// A condensed day's row: item, lowest listing, median, lowest median (`None` before it was
-/// kept), highest median, units, snapshots.
-type DailyRow = (u32, i64, i64, Option<i64>, i64, i64, i64);
+/// kept), highest median, units, snapshots, auctions (`None` before it was kept).
+type DailyRow = (u32, i64, i64, Option<i64>, i64, i64, i64, Option<i64>);
 
 /// A house's daily prices for `day` (days since the epoch, UTC), by item.
 ///
@@ -2450,7 +2450,7 @@ pub async fn daily_auctions(
     day: i64,
 ) -> anyhow::Result<Vec<auctions::DailyPrices>> {
     let rows: Vec<DailyRow> = sqlx::query_as(
-        "SELECT item, min_price, median_price, low_price, max_price, quantity, snapshots
+        "SELECT item, min_price, median_price, low_price, max_price, quantity, snapshots, auctions
          FROM auction_daily WHERE region = ? AND house = ? AND day = ? ORDER BY item",
     )
     .bind(region.as_str())
@@ -2461,7 +2461,7 @@ pub async fn daily_auctions(
     Ok(rows
         .into_iter()
         .map(
-            |(item, min, median, low, max, quantity, snapshots)| auctions::DailyPrices {
+            |(item, min, median, low, max, quantity, snapshots, auctions)| auctions::DailyPrices {
                 item,
                 min_price: uint(min),
                 median_price: uint(median),
@@ -2470,6 +2470,7 @@ pub async fn daily_auctions(
                 max_price: uint(max),
                 quantity: uint(quantity),
                 snapshots: uint(snapshots),
+                auctions: uint(auctions.unwrap_or(0)),
             },
         )
         .collect())
@@ -2547,8 +2548,8 @@ async fn condense_day(db: &SqlitePool, region: Region, house: u32, day: i64) -> 
         sqlx::query(
             "INSERT OR REPLACE INTO auction_daily
              (region, house, day, item, min_price, median_price, low_price, max_price,
-              quantity, snapshots)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+              quantity, snapshots, auctions)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
         .bind(region.as_str())
         .bind(house)
@@ -2560,6 +2561,7 @@ async fn condense_day(db: &SqlitePool, region: Region, house: u32, day: i64) -> 
         .bind(int(d.max_price))
         .bind(int(d.quantity))
         .bind(int(d.snapshots))
+        .bind(int(d.auctions))
         .execute(&mut *tx)
         .await?;
     }
@@ -3193,9 +3195,10 @@ mod tests {
                 days[0].min_price,
                 days[0].median_price,
                 days[0].max_price,
-                days[0].snapshots
+                days[0].snapshots,
+                days[0].auctions
             ),
-            (50, 120, 140, 3)
+            (50, 120, 140, 3, 2)
         );
         assert_eq!(
             daily_auctions(&db, Region::Eu, 110, 20_001).await.unwrap(),
@@ -3804,7 +3807,8 @@ pub async fn condensed_through(
     Ok(row.and_then(|(day,)| day))
 }
 
-/// A house's typical price of every item on a finished day.
+/// A house's typical price of every item on a finished day, with its auctions and units sold
+/// (0 for a day condensed before auctions were kept, so it doesn't count as a market).
 ///
 /// # Errors
 ///
@@ -3816,9 +3820,13 @@ pub async fn day_prices(
     house: u32,
     day: i64,
 ) -> anyhow::Result<Vec<zesquad_core::market::DayPrice>> {
-    let rows: Vec<(u32, i64, i64, i64)> = sqlx::query_as(
-        "SELECT item, median_price, quantity, snapshots FROM auction_daily
-         WHERE region = ? AND house = ? AND day = ?",
+    let rows: Vec<(u32, i64, i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT d.item, d.median_price, d.quantity, d.snapshots, COALESCE(d.auctions, 0),
+                COALESCE(s.sold, 0)
+         FROM auction_daily d
+         LEFT JOIN auction_daily_sales s
+           ON s.region = d.region AND s.house = d.house AND s.day = d.day AND s.item = d.item
+         WHERE d.region = ? AND d.house = ? AND d.day = ?",
     )
     .bind(region.as_str())
     .bind(house)
@@ -3828,11 +3836,13 @@ pub async fn day_prices(
     Ok(rows
         .into_iter()
         .map(
-            |(item, median, quantity, snapshots)| zesquad_core::market::DayPrice {
+            |(item, median, quantity, snapshots, auctions, sold)| zesquad_core::market::DayPrice {
                 item,
                 median: uint(median),
                 quantity: uint(quantity),
                 snapshots: uint(snapshots),
+                auctions: uint(auctions),
+                sold: uint(sold),
             },
         )
         .collect())

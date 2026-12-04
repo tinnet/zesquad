@@ -19,7 +19,7 @@ use crate::db;
 
 /// The stored format and ranking rules. Bump it when either changes, so rankings stored by an
 /// older version are ranked again instead of read.
-pub const VERSION: i64 = 4;
+pub const VERSION: i64 = 5;
 /// Rows each overview list keeps.
 pub const ROWS: usize = 8;
 /// The pools whose factions' prices are compared; a gap's `pool` indexes this.
@@ -161,7 +161,9 @@ async fn read(db: &SqlitePool, region: Region) -> anyhow::Result<Data> {
                     .position(|h| h.pool == pool && h.faction == faction)
             };
             match (side(Faction::Alliance), side(Faction::Horde)) {
-                (Some(a), Some(h)) => market::gaps(p, &latest[a], &latest[h]),
+                (Some(a), Some(h)) => {
+                    market::gaps(p, (&latest[a], &sold[a]), (&latest[h], &sold[h]))
+                }
                 _ => Vec::new(),
             }
         })
@@ -212,7 +214,10 @@ fn rank(data: &Data, scope: Scope) -> Ranked {
         .flat_map(|&i| data.margins[i].iter().copied())
         .collect();
     let latest: Vec<&[ItemPrices]> = picked.iter().map(|&i| data.latest[i].as_slice()).collect();
-    let sold: Vec<Sales> = picked.iter().map(|&i| data.sold[i].clone()).collect();
+    let sold: Vec<(&Sales, &[ItemPrices])> = picked
+        .iter()
+        .map(|&i| (&data.sold[i], data.latest[i].as_slice()))
+        .collect();
     Ranked {
         houses: data.houses.clone(),
         last_day: data.last_day,

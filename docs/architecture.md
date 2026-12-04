@@ -134,9 +134,9 @@ through the houses:
   snapshot. As a backstop, a snapshot whose fingerprint (from the auction ids) matches the last
   one isn't stored again.
 - Finished UTC days are condensed into `auction_daily`: lowest price, the median, lowest and
-  highest of the snapshots' medians, average units, number of snapshots. (The lowest median,
-  `low_price`, is kept since 2026-11-29: days condensed before that whose snapshots were gone
-  have none.) `condensed_through` remembers how far.
+  highest of the snapshots' medians, average units and auctions, number of snapshots. (The
+  lowest median, `low_price`, is kept since 2026-11-29, and `auctions` since 2026-12-04: days
+  condensed before that whose snapshots were gone have none.) `condensed_through` remembers how far.
 - Snapshots older than fourteen whole days are deleted, but never before their day is
   condensed. Two weeks give an item's hours of the day a dozen samples an hour.
 
@@ -171,9 +171,13 @@ at Both or All is left out of the link, and an unknown value counts as all.
 
 - **Rising** and **Falling**: the last finished day's typical price (the median of its hourly
   medians, from `auction_daily`) against the day before, per house, an item's biggest move once.
-  Both days need 20 units on sale and 12 snapshots; single snapshots were too noisy to rank.
+  Both days need 20 units on sale, 12 snapshots, 5 auctions on average (`auction_daily.auctions`)
+  and 10 units sold (`auction_daily_sales`); single snapshots were too noisy to rank, and
+  without the auctions and sales one seller's stack of 20 listed at a thousand times the going
+  price led Rising.
 - **Faction gaps**: an item's median now on the Alliance and Horde houses of the same pool, each
-  with at least five auctions. Only the ruleset filter narrows it: a gap is between factions.
+  with at least five auctions and ten sold a day (over the 24 hours of Most sold), so an asking
+  price nobody pays isn't a gap. Only the ruleset filter narrows it: a gap is between factions.
 
   Moves and gaps are ranked by the money they involve, the price difference times the units on
   sale (the fewer of the two), not by how many times dearer. Forever's markets are thin and
@@ -181,10 +185,19 @@ at Both or All is left out of the link, and an unknown value counts as all.
   were all penny items; by money they show Arcanite Bars and Mooncloth.
 - **Under the vendor price**: listings now cheaper than what a vendor pays
   (`items.sell_price`), by profit per unit.
-- **Biggest markets**: units on sale times the median, summed over the region's houses.
+- **Biggest markets**: units on sale times the median, summed over the region's houses, for
+  items with five auctions across them (one listing at 11,000g isn't a market).
 - **Most sold**: what sold for the most in the 24 hours up to the region's latest snapshot
   (see Sales; not up to now, so the stored ranking stays current), each house scaled to a day
-  by the time it compared, summed over the region's houses.
+  by the time it compared, summed over the region's houses. Units are worth the item's median
+  on sale now in that house (or where most is on sale, if it sold out there) or what the gone
+  auctions asked on average, whichever is less. Each can be a whim, and only upwards: a gone
+  auction may have been cancelled, and gear's can't be told apart, so one cancelled joke
+  listing at ten million gold made an axe selling at 400g the top item; and one seller's dear
+  stack can make the median while the cheap ones sell. Items on sale nowhere aren't ranked. The units are all the houses' together, so an item's page
+  (one house, over a week) shows fewer.
+
+  The thresholds are `market::MIN_UNITS`, `MIN_AUCTIONS` and `MIN_SOLD`.
 - **Cooldown crafts**: the crafts made once every day or few (`market::CRAFTS`: Mooncloth,
   Arcanite, Forever's Legionite and Refined Deeprock Salt, as in [wow.gg's cooldown
   guide](https://wow.gg/guides/wow-forever-profession-cooldowns-goldmaking); the Legionite ids

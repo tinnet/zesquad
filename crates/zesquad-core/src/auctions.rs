@@ -375,6 +375,8 @@ pub struct DailyPrices {
     pub quantity: u64,
     /// How many snapshots had the item.
     pub snapshots: u64,
+    /// Auctions on sale, on average over the snapshots that had the item.
+    pub auctions: u64,
 }
 
 /// Condenses one item's snapshots from one day. `None` without any.
@@ -391,6 +393,7 @@ pub fn daily(item: u32, snapshots: &[ItemPrices]) -> Option<DailyPrices> {
         max_price: *medians.last()?,
         quantity: snapshots.iter().map(|s| s.quantity).sum::<u64>() / count,
         snapshots: count,
+        auctions: snapshots.iter().map(|s| s.auctions).sum::<u64>() / count,
     })
 }
 
@@ -562,6 +565,7 @@ mod tests {
                 max_price: 120,
                 quantity: 11,
                 snapshots: 3,
+                auctions: 2,
             }
         );
         assert_eq!(daily(7, &[]), None);

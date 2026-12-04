@@ -4067,19 +4067,20 @@ async fn the_auction_overview_shows_moves_gaps_bargains_and_big_markets() {
          Made-up Item 11208Alliance PvP 14s 1c 2g 3c 1g 86s 2c",
         "under the vendor price"
     );
-    // 19019 has no name (no item data has it) but the most worth on sale: 2 at 400g.
+    // 19019 has the most worth on sale, 2 at 400g, but in too few auctions to be a market.
     assert!(
-        rows[4].starts_with("Item 19019 2 800g Made-up Item 2589 176"),
+        rows[4].starts_with("Made-up Item 2589 176"),
         "biggest: {}",
         rows[4]
     );
+    assert!(!rows[4].contains("19019"), "biggest: {}", rows[4]);
     // Names link to the item's page, opening on what the row is about: the house it names,
     // a gap's ruleset, or for the biggest markets every house (the one with most on sale).
     let links = overview_links(&page);
     assert_eq!(links[0], ["/auctions/items/2589?region=eu&house=113"]);
     assert_eq!(links[2], ["/auctions/items/2589?region=eu&ruleset=pve"]);
     assert_eq!(links[3][0], "/auctions/items/2592?region=eu&house=110");
-    assert_eq!(links[4][0], "/auctions/items/19019?region=eu");
+    assert_eq!(links[4][0], "/auctions/items/2589?region=eu");
 
     // Filtered, the rows not about one house carry the filters along.
     let (_, page) = app.get("/auctions?faction=alliance").await;
@@ -4272,7 +4273,13 @@ async fn an_item_has_a_page_with_its_price_as_candles() {
         .await;
     let db = app.db().await;
     seed_overview(&db).await;
-    // An hour into yesterday, 7 of 2589 sold in Horde PvP.
+    // Only these sales in Horde PvP: an hour into yesterday, 7 of 2589.
+    for delete in [
+        "DELETE FROM auction_sales WHERE house = 113",
+        "DELETE FROM auction_daily_sales WHERE house = 113",
+    ] {
+        sqlx::query(delete).execute(&db).await.unwrap();
+    }
     let yesterday = zesquad::db::now().div_euclid(DAY) * DAY - DAY;
     sqlx::query(
         "INSERT INTO auction_sales (region, house, at, item, sold, value)
@@ -4789,8 +4796,8 @@ async fn seed_hours(db: &sqlx::SqlitePool, today: i64) {
 }
 
 // For the overview: two whole days of hourly snapshots of EU Horde PvP, condensed as the sync
-// does (2589 goes from 1s to 4s 50c, Light Leather halves, 4306 jumps but has too little on
-// sale to count), and EU's PvE houses now, with 2589 five times dearer on the Horde side.
+// does (2589 goes from 1s to 4s 50c, Light Leather halves, 4306 jumps ninetyfold but its 30
+// on sale are in two auctions, one seller's whim, so it doesn't count), and EU's PvE houses now, with 2589 five times dearer on the Horde side.
 async fn seed_overview(db: &sqlx::SqlitePool) {
     use zesquad::db;
     use zesquad_core::auctions::{DAY, ItemPrices, Snapshot};
@@ -4810,7 +4817,7 @@ async fn seed_overview(db: &sqlx::SqlitePool) {
             [
                 price(2589, 100, 30, 6),
                 price(2318, 50, 40, 5),
-                price(4306, 10, 2, 1),
+                price(4306, 10, 30, 2),
             ],
         ),
         (
@@ -4818,7 +4825,7 @@ async fn seed_overview(db: &sqlx::SqlitePool) {
             [
                 price(2589, 450, 30, 6),
                 price(2318, 25, 40, 5),
-                price(4306, 900, 2, 1),
+                price(4306, 900, 30, 2),
             ],
         ),
     ] {
@@ -4831,6 +4838,10 @@ async fn seed_overview(db: &sqlx::SqlitePool) {
             db::store_auctions(db, Region::Eu, 113, at, &snapshot)
                 .await
                 .unwrap();
+            // A sale an hour of each: a dozen a day, enough to be a market.
+            for item in [2589, 2318, 4306] {
+                sold(db, 113, at, item, 1).await;
+            }
         }
     }
     db::condense_auctions(db, Region::Eu, 113, now, 7)
@@ -4868,7 +4879,37 @@ async fn seed_overview(db: &sqlx::SqlitePool) {
         db::store_auctions(db, Region::Eu, house, now + 60, &snapshot)
             .await
             .unwrap();
+        // Six hours compared before it, 2589 selling 2 an hour on both sides: 48 a day.
+        for hour in 1..=6 {
+            let at = now - hour * 3_600;
+            sqlx::query(
+                "INSERT INTO auction_snapshot_times (region, house, at, items, compared)
+                 VALUES ('eu', ?, ?, 1, 3600)",
+            )
+            .bind(house)
+            .bind(at)
+            .execute(db)
+            .await
+            .unwrap();
+            sold(db, house, at, 2589, 2).await;
+        }
     }
+}
+
+/// Records `n` of `item` sold in EU `house` in the comparison ending at `at`.
+async fn sold(db: &sqlx::SqlitePool, house: u32, at: i64, item: u32, n: u64) {
+    sqlx::query(
+        "INSERT INTO auction_sales (region, house, at, item, sold, value)
+         VALUES ('eu', ?, ?, ?, ?, ?)",
+    )
+    .bind(house)
+    .bind(at)
+    .bind(item)
+    .bind(i64::try_from(n).unwrap())
+    .bind(i64::try_from(n * 10).unwrap())
+    .execute(db)
+    .await
+    .unwrap();
 }
 
 /// Each overview list on a page, as its title and the text of its rows.
@@ -5257,14 +5298,16 @@ async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
     );
     assert!(page.contains("2 snapshots, about 32 sold a day"), "{page}");
 
-    // The overview ranks what sold for the most a day: 4 of 11208 at 16s is 64s.
+    // The overview ranks what sold for the most a day, at the typical price now rather than
+    // what the gone auctions asked (a cancelled one may have asked anything): 4 of 11208,
+    // sold at 16s but 15s now, is 60s.
     let (_, page) = app.get("/auctions").await;
     let lists = overview_lists(&page);
     let (_, rows) = lists.iter().find(|(t, _)| t == "Most sold").unwrap();
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     assert_eq!(
         squash(rows),
-        "Made-up Item 11208 4 64s Made-up Item 2589 32 3s 20c"
+        "Made-up Item 11208 4 60s Made-up Item 2589 32 3s 20c"
     );
 
     // What to list 2589 at: 12 at 10c, 5 at 11c (new), 5 at 12c and 1 at 50c are up; buyers

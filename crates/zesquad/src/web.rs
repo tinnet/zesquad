@@ -4405,9 +4405,17 @@ fn item_row(
     }
 }
 
-const GAPS_HINT: &str = "The same item now on both factions' houses of a ruleset, biggest first \
-    by the difference times the units on sale. A neutral auction house can carry it across. \
-    The faction filter doesn't narrow this one: it always compares both.";
+/// The overview's gaps hint, with [`market::MIN_AUCTIONS`] and [`market::MIN_SOLD`].
+fn gaps_hint() -> String {
+    format!(
+        "The same item now on both factions' houses of a ruleset, biggest first by the \
+         difference times the units on sale. Only items with {} auctions up and {} sold a day \
+         on each side. A neutral auction house can carry it across. The faction filter doesn't \
+         narrow this one: it always compares both.",
+        market::MIN_AUCTIONS,
+        market::MIN_SOLD,
+    )
+}
 
 fn overview_lists(
     r: &Ranked,
@@ -4435,7 +4443,11 @@ fn overview_lists(
     });
     let moves_hint = format!(
         "The typical price over a whole day{days}. Biggest first by the money involved, the \
-         change times the units on sale."
+         change times the units on sale. Only items with {} units in {} auctions up and {} sold \
+         on both days.",
+        market::MIN_UNITS,
+        market::MIN_AUCTIONS,
+        market::MIN_SOLD,
     );
     let no_days = "Nothing yet: this needs two whole days of prices.";
     vec![
@@ -4472,8 +4484,10 @@ fn overview_lists(
         OverviewList {
             title: "Biggest markets",
             hint: format!(
-                "What's on sale now in {}, by its worth at the median price.",
-                scope.houses()
+                "What's on sale now in {}, by its worth at the median price. Only items with \
+                 {} auctions up.",
+                scope.houses(),
+                market::MIN_AUCTIONS,
             ),
             empty: "No prices yet.",
             heads: vec!["Units", "Worth"],
@@ -4507,8 +4521,8 @@ fn gaps_list(
 ) -> OverviewList {
     OverviewList {
         title: "Faction gaps",
-        hint: GAPS_HINT.to_owned(),
-        empty: "No item is on sale on both sides with enough auctions.",
+        hint: gaps_hint(),
+        empty: "No item is on sale on both sides with enough auctions and sales.",
         heads: vec!["Alliance", "Horde", "Gap"],
         rows: r
             .gaps
@@ -4548,9 +4562,11 @@ fn sold_list(
     OverviewList {
         title: "Most sold",
         hint: format!(
-            "What sold for the most over the last 24 hours in {}, per day. An estimate: \
-             auctions gone from one hourly dump to the next while they still had hours left, \
-             so bought or cancelled; ones bought within the hour aren't seen.",
+            "What sold for the most over the last 24 hours in {}, per day: units in all of them \
+             together (an item's page counts one house, over a week), worth the typical price \
+             now or what they asked, whichever is less. An estimate: auctions gone from one \
+             hourly dump to the next while they still had hours left, so bought or cancelled \
+             (gear relisted counts again); ones bought within the hour aren't seen.",
             scope.houses()
         ),
         empty: "Nothing yet: this needs a few hours of hourly dumps to compare.",
