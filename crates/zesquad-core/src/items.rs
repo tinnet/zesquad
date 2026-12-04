@@ -194,6 +194,33 @@ pub fn search(typed: &str) -> Option<String> {
     (!tidy.is_empty()).then_some(tidy)
 }
 
+/// Shorter searches to try, in order, when `search` (tidied, see [`search`]) found nothing, as
+/// names are matched as typed: each of its words, longest first, then the first four letters
+/// of each long word, which gets past a typo further on. At most [`SHORTER_MAX`], none under
+/// three letters.
+#[must_use]
+pub fn shorter(search: &str) -> Vec<String> {
+    let mut words: Vec<&str> = search.split(' ').collect();
+    // Longest first, ties in the order typed.
+    words.sort_by_key(|w| std::cmp::Reverse(w.chars().count()));
+    let whole = (words.len() > 1).then(|| words.iter().map(|w| (*w).to_owned()));
+    let starts = words
+        .iter()
+        .filter(|w| w.chars().count() >= 6)
+        .map(|w| w.chars().take(4).collect::<String>());
+    let mut out: Vec<String> = Vec::new();
+    for s in whole.into_iter().flatten().chain(starts) {
+        if s.chars().count() >= 3 && !out.contains(&s) {
+            out.push(s);
+        }
+    }
+    out.truncate(SHORTER_MAX);
+    out
+}
+
+/// Shorter searches tried at most.
+pub const SHORTER_MAX: usize = 4;
+
 /// A SQL `LIKE` pattern (with `ESCAPE '\\'`) matching names that contain `search` literally.
 #[must_use]
 pub fn contains_pattern(search: &str) -> String {
@@ -226,6 +253,20 @@ pub fn quality_class(quality: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_shorter_search_is_a_word_or_the_start_of_one() {
+        assert_eq!(
+            shorter("Light Lether"),
+            ["Lether", "Light", "Leth"],
+            "each word, then a long one's start"
+        );
+        assert_eq!(shorter("Mooncloht"), ["Moon"]);
+        assert_eq!(shorter("Moon"), Vec::<String>::new());
+        assert_eq!(shorter("of a bee"), ["bee"]);
+        assert_eq!(shorter("Ärmelschoner"), ["Ärme"]);
+        assert_eq!(shorter("aaa bbb ccc ddd eee").len(), SHORTER_MAX);
+    }
     use proptest::prelude::*;
 
     fn fixture(name: &str) -> String {

@@ -3975,6 +3975,47 @@ async fn items_can_be_searched_by_name_on_the_auction_page() {
 }
 
 #[tokio::test]
+async fn a_search_that_finds_nothing_offers_a_way_on() {
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    // Nothing found offers a part of the name that finds something, and the way back to the
+    // overview as it was filtered, which a search from it carries along.
+    let (_, page) = app.get("/auctions?region=eu&faction=horde").await;
+    assert!(
+        page.contains(
+            r#"<input type="hidden" form="auction-search" name="faction" value="horde">"#
+        )
+    );
+    assert!(page.contains(r#"<form id="auction-search" method="get" action="/auctions""#));
+    let (_, page) = app
+        .get("/auctions?q=Light+Lether&region=eu&faction=horde")
+        .await;
+    assert!(
+        page.contains("No item seen at the auction houses has “Light Lether” in its name."),
+        "{page}"
+    );
+    assert!(
+        page.contains(
+            r#"such as <a href="/auctions?q=Light&#38;region=eu&#38;faction=horde">“Light”</a>"#
+        ),
+        "{page}"
+    );
+    assert!(page.contains(
+        r#"<p class="back"><a href="/auctions?region=eu&#38;faction=horde">← Market overview</a></p>"#
+    ));
+    // Searched again from there, the filters still ride along.
+    assert!(
+        page.contains(
+            r#"<input type="hidden" form="auction-search" name="faction" value="horde">"#
+        )
+    );
+    let (_, page) = app.get("/auctions?q=zzz").await;
+    assert!(!page.contains("such as"), "nothing shorter finds anything");
+    assert!(page.contains(r#"<a href="/auctions?region=eu">← Market overview</a>"#));
+}
+
+#[tokio::test]
 async fn items_can_be_searched_from_an_item_page() {
     let app = app_with_auctions(true, None, true).await;
     app.wait_for("/auctions/items/2318?region=eu", "Light Leather")
@@ -4028,6 +4069,16 @@ async fn items_can_be_searched_from_an_item_page() {
     let (_, page) = app.get(&format!("{item}&q=")).await;
     assert!(page.contains("Typical price"));
     assert!(!page.contains("Items matching"));
+
+    // Nothing found offers a part of the name, searched from the item as it was.
+    let (_, page) = app.get(&format!("{item}&q=Lether+Light")).await;
+    assert!(
+        page.contains(
+            r#"such as <a href="/auctions/items/2318?region=us&#38;house=114&#38;res=day&#38;q=Light">“Light”</a>"#
+        ),
+        "{page}"
+    );
+    assert!(page.contains(r#"<a href="/auctions?region=us">← Market overview</a>"#));
 }
 
 #[tokio::test]

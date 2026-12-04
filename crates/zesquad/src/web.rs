@@ -2872,6 +2872,8 @@ struct AuctionsPage {
     /// Houses whose last check failed, said even with the collecting details folded away.
     failing: usize,
     items: db::ItemCounts,
+    /// The overview's filters, sent with a search so its way back keeps them.
+    keep: Vec<(&'static str, String)>,
 }
 
 /// Items found by name and their prices in every house followed, as the auctions page and an
@@ -2884,6 +2886,45 @@ struct PriceSearch {
     regions: Vec<RegionPrices>,
     /// The price lines' width and height.
     spark: (f64, f64),
+    /// The market overview, filtered as the search was made from it.
+    back: String,
+    /// With nothing found: a shorter search that finds something, and its link.
+    shorter: Option<(String, String)>,
+}
+
+impl PriceSearch {
+    /// Offers the first shorter search ([`items::shorter`]) that finds something, linked by
+    /// `href`, when nothing was found.
+    async fn offer_shorter(
+        mut self,
+        db: &SqlitePool,
+        href: impl Fn(&str) -> String,
+    ) -> anyhow::Result<Self> {
+        if self.regions.iter().any(|r| !r.rows.is_empty()) {
+            return Ok(self);
+        }
+        for shorter in items::shorter(&self.query) {
+            let (found, _) = db::search_items(db, &shorter, 1).await?;
+            if !found.is_empty() {
+                let link = href(&shorter);
+                self.shorter = Some((shorter, link));
+                break;
+            }
+        }
+        Ok(self)
+    }
+}
+
+/// `region` and `scope` as the fields of a form: what [`scope_query`] puts in a link.
+fn scope_fields(region: Region, scope: auctions::Scope) -> Vec<(&'static str, String)> {
+    [
+        ("region", Some(region.as_str().to_owned())),
+        ("faction", scope.faction.map(|f| f.slug().to_owned())),
+        ("ruleset", scope.pool.map(|p| p.slug().to_owned())),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| Some((k, v?)))
+    .collect()
 }
 
 /// A followed house and how collecting its prices is going.
@@ -2960,12 +3001,12 @@ async fn auctions_page(
     let now = db::now();
     let since = now - PRICE_DAYS * auctions::DAY;
     let search = query.q.as_deref().and_then(items::search);
+    let region = overview_region(query.region.as_deref(), state.default_region);
+    let scope = auctions::Scope::parse(query.faction.as_deref(), query.ruleset.as_deref());
     let (found, more, overview) = if let Some(search) = &search {
         let (found, more) = db::search_items(&state.db, search, SEARCH_RESULTS).await?;
         (found, more, None)
     } else {
-        let region = overview_region(query.region.as_deref(), state.default_region);
-        let scope = auctions::Scope::parse(query.faction.as_deref(), query.ruleset.as_deref());
         (
             Vec::new(),
             false,
@@ -2997,12 +3038,27 @@ async fn auctions_page(
             last_items: status.last_items,
         })
         .collect();
-    let results = search.map(|query| PriceSearch {
-        query,
-        more,
-        regions: region_prices(&found, &prices, (since, now)),
-        spark: (SPARK_WIDTH, SPARK_HEIGHT),
-    });
+    let results = match search {
+        Some(query) => Some(
+            PriceSearch {
+                query,
+                more,
+                regions: region_prices(&found, &prices, (since, now)),
+                spark: (SPARK_WIDTH, SPARK_HEIGHT),
+                back: overview_href(region, scope),
+                shorter: None,
+            }
+            .offer_shorter(&state.db, |q| {
+                format!(
+                    "/auctions?q={}&{}",
+                    urlencode(q),
+                    scope_query(region, scope)
+                )
+            })
+            .await?,
+        ),
+        None => None,
+    };
     Ok(AuctionsPage {
         nav,
         enabled: state.auctions_enabled,
@@ -3011,11 +3067,18 @@ async fn auctions_page(
         failing: houses.iter().filter(|h| h.error.is_some()).count(),
         houses,
         items: item_counts,
+        keep: scope_fields(region, scope),
     })
 }
 
-/// Items whose names match `query`, and their prices over the last [`PRICE_DAYS`].
-async fn price_search(db: &SqlitePool, query: String, now: i64) -> anyhow::Result<PriceSearch> {
+/// Items whose names match `query`, and their prices over the last [`PRICE_DAYS`]; `back` is
+/// the overview to lead back to, `href` links another search.
+async fn price_search(
+    db: &SqlitePool,
+    query: String,
+    (back, href): (String, impl Fn(&str) -> String),
+    now: i64,
+) -> anyhow::Result<PriceSearch> {
     let since = now - PRICE_DAYS * auctions::DAY;
     let (found, more) = db::search_items(db, &query, SEARCH_RESULTS).await?;
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
@@ -3023,12 +3086,16 @@ async fn price_search(db: &SqlitePool, query: String, now: i64) -> anyhow::Resul
         auctions::followed().map(|house| house_prices(db, house, &ids, since)),
     )
     .await?;
-    Ok(PriceSearch {
+    PriceSearch {
         query,
         more,
         regions: region_prices(&found, &prices, (since, now)),
         spark: (SPARK_WIDTH, SPARK_HEIGHT),
-    })
+        back,
+        shorter: None,
+    }
+    .offer_shorter(db, href)
+    .await
 }
 
 /// The `found` items' prices, a table per region with a cell per house, over `window`.
@@ -3581,7 +3648,9 @@ async fn item_page(
         )
     };
     if let Some(query) = search {
-        let found = price_search(&state.db, query, now).await?;
+        let here = head.here();
+        let href = |q: &str| format!("{here}&q={}", urlencode(q));
+        let found = price_search(&state.db, query, (head.back.clone(), href), now).await?;
         return Ok(ItemSearchPage { nav, head, found }.into_response());
     }
 

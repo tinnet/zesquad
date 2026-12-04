@@ -294,6 +294,11 @@ box, headed by what was searched for (the page's h1) with a link back to the ite
 the crumbs (swapped too, with `hx-select-oob`) read Auction house › item › Search. Emptying
 the box brings the item back.
 
+A search that finds nothing says so, offers the first shorter search that finds something
+(`items::shorter`: each word, longest first, then a long word's first four letters), and links
+back to the overview. The overview's filters ride along with a search from it as hidden fields
+inside `#prices` (`form="auction-search"`), so that link keeps them.
+
 ### Sales
 
 Battle.net doesn't say what sold, but each auction keeps its id while it's up

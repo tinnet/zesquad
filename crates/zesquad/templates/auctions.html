@@ -54,7 +54,7 @@
 <p class="hint">Price collection is off. Set <code>ZESQUAD_AUCTIONS=true</code> (with the Battle.net credentials) to start it; what was collected before is shown below.</p>
 {%- endif %}
 
-<form method="get" action="/auctions" class="add row" role="search"
+<form id="auction-search" method="get" action="/auctions" class="add row" role="search"
   hx-get="/auctions" hx-select="#prices" hx-target="#prices" hx-swap="outerHTML" hx-push-url="true"
   hx-trigger="input changed delay:300ms from:find input[name=q], submit">
   <label class="grow">
@@ -65,6 +65,11 @@
 </form>
 
 <section id="prices">
+{#- The overview's filters ride along with a search, so its way back keeps them; inside
+    `#prices`, so a filter picked since is what's sent. -#}
+{%- for (k, v) in keep %}
+<input type="hidden" form="auction-search" name="{{ k }}" value="{{ v }}">
+{%- endfor %}
 {%- if let Some(found) = results %}
 <h2>Items matching “{{ found.query }}”</h2>
 {% include "auction_results.html" %}
