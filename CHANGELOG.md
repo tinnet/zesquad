@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.04
+
+### Features
+
+- **web**: Show the character render large behind the gear (#4) ([64424ac](https://github.com/tinnet/zesquad/commit/64424ace48e798eef5da7ab01f2a55277ee9f994))
+
 ## 2026.12.02.3
 
 ### Features
