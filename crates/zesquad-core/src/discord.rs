@@ -157,30 +157,24 @@ fn is_snowflake(s: &str) -> bool {
 
 /// Text that Discord shows as typed: Markdown's special characters escaped. Mentions are
 /// switched off when posting, so `@everyone` in a squad name can't ping anyone.
+///
+/// A `-` is escaped only where it starts a line, where it would make a list or `-#` subtext.
+/// Elsewhere it means nothing to Discord, which then shows the backslash: `Ghamoo\-ra`.
 #[must_use]
 pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    let mut line_start = true;
     for c in text.chars() {
-        if matches!(
-            c,
-            '\\' | '*'
-                | '_'
-                | '~'
-                | '`'
-                | '|'
-                | '>'
-                | '#'
-                | '-'
-                | '['
-                | ']'
-                | '('
-                | ')'
-                | '<'
-                | ':'
-        ) {
+        if (c == '-' && line_start)
+            || matches!(
+                c,
+                '\\' | '*' | '_' | '~' | '`' | '|' | '>' | '#' | '[' | ']' | '(' | ')' | '<' | ':'
+            )
+        {
             out.push('\\');
         }
         out.push(c);
+        line_start = c == '\n' || (line_start && c.is_whitespace());
     }
     out
 }
@@ -1468,6 +1462,13 @@ mod tests {
         }
     }
 
+    #[test]
+    fn escape_leaves_a_dash_alone_inside_a_line() {
+        assert_eq!(escape("Ghamoo-ra's Bind"), "Ghamoo-ra's Bind");
+        assert_eq!(escape("-# small"), "\\-\\# small");
+        assert_eq!(escape("a\n  - b"), "a\n  \\- b");
+    }
+
     proptest! {
         #[test]
         fn accepted_urls_keep_only_a_discord_path(url in ".{0,120}") {
@@ -1483,6 +1484,14 @@ mod tests {
         fn real_looking_urls_read_back(id in "[0-9]{17,20}", token in "[A-Za-z0-9_-]{60,68}") {
             let hook = Webhook::parse(&format!("https://discord.com/api/webhooks/{id}/{token}")).unwrap();
             prop_assert_eq!(hook.path(), format!("/api/webhooks/{id}/{token}"));
+        }
+
+        #[test]
+        fn escaped_text_leaves_no_line_starting_with_a_bare_dash(text in "[- a\n]{0,30}") {
+            let escaped = escape(&text);
+            for line in escaped.lines() {
+                prop_assert!(!line.trim_start().starts_with('-'), "{escaped:?}");
+            }
         }
 
         #[test]
