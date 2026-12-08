@@ -5275,6 +5275,14 @@ async fn the_cooldowns_page_prices_each_craft_in_the_house_picked() {
     assert_eq!(picked(&page), ["Europe", "Alliance PvP"]);
     assert!(page.contains("Pick the house you trade in"));
     assert!(page.contains("No prices from the Alliance PvP house in the last 7 days"));
+    // A link to it previews as the page and its house, not as the site.
+    assert!(
+        page.contains(r#"<meta property="og:title" content="Cooldowns: Alliance PvP, Europe">"#)
+    );
+    assert!(page.contains(
+        "<meta property=\"og:description\" content=\"What each cooldown craft makes in \
+         Alliance PvP, Europe, buying"
+    ));
 
     // Horde PvP, picked in the link: remembered.
     let response = app

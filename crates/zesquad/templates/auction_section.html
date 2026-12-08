@@ -3,6 +3,11 @@
 {% block title %}{{ on.label() }} · {{ house.label() }} · Auction house · zesquad{% endblock %}
 {#- Tables of prices: they get the room. #}
 {% block body_class %} class="wide"{% endblock %}
+{% block meta %}
+  <meta name="description" content="{{ description() }}">
+  <meta property="og:title" content="{{ preview_title() }}">
+  <meta property="og:description" content="{{ description() }}">
+{%- endblock %}
 
 {#- A processing table's rows, `rows` (`ProcessRow`s). -#}
 {%- macro process_rows(rows) %}

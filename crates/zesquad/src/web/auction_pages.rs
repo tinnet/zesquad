@@ -248,6 +248,37 @@ pub(super) struct MaterialSection {
 }
 
 impl SectionPage {
+    /// What a link to it previews as: `Cooldowns: Alliance PvE, Europe`.
+    fn preview_title(&self) -> String {
+        format!(
+            "{}: {}, {}",
+            self.on.label(),
+            self.house.label(),
+            self.house.region.name()
+        )
+    }
+
+    /// The preview's line under its title.
+    fn description(&self) -> String {
+        let house = format!("{}, {}", self.house.label(), self.house.region.name());
+        match self.on {
+            Section::Overview => String::new(),
+            Section::Cooldowns => format!(
+                "What each cooldown craft makes in {house}, buying the reagents or using your \
+                 own, and what that comes to a day."
+            ),
+            Section::Processing => format!(
+                "Whether processing materials pays better than selling them as they are, in \
+                 {house}."
+            ),
+            Section::Material(m) => format!(
+                "{}: what's on sale in {house}, its prices now and over the week, by where \
+                 it comes from.",
+                m.name()
+            ),
+        }
+    }
+
     fn new(
         nav: Nav,
         (on, house, picked): (Section, House, Picked),
