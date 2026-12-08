@@ -14,7 +14,7 @@ use sqlx::SqlitePool;
 use zesquad_core::Region;
 use zesquad_core::auctions::{self, House, ItemPrices, Money, Scope};
 use zesquad_core::crafting::{self as craft, Cooldown, Group, Recipe};
-use zesquad_core::items::Material;
+use zesquad_core::items::{self, Material, Origin};
 use zesquad_core::theme::Theme;
 
 use super::{
@@ -83,6 +83,34 @@ pub(super) struct ScopeQuery {
     region: Option<String>,
     faction: Option<String>,
     ruleset: Option<String>,
+    /// How a material page sorts (see [`Sort`]); others ignore it.
+    sort: Option<String>,
+}
+
+/// How a material page sorts its items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sort {
+    /// Lowest item level first, which follows the gathering skill needed: the default.
+    Level,
+    /// Dearest first, at the median now.
+    Price,
+}
+
+impl Sort {
+    fn parse(sort: Option<&str>) -> Self {
+        match sort {
+            Some("price") => Self::Price,
+            _ => Self::Level,
+        }
+    }
+
+    /// Its links' query, after the house's: empty for the default.
+    fn query(self) -> &'static str {
+        match self {
+            Self::Level => "",
+            Self::Price => "&sort=price",
+        }
+    }
 }
 
 /// The cookie that remembers the house picked last: `eu-113`.
@@ -151,14 +179,15 @@ fn respond(page: SectionPage, picked: Picked, headers: &HeaderMap) -> Response {
     ([(header::SET_COOKIE, cookie)], page).into_response()
 }
 
-/// Switching house: the region, then its houses.
-fn house_choices(on: Section, house: House) -> Vec<Filter> {
+/// Switching house: the region, then its houses. `keep` is the rest of the query the links
+/// keep (`&sort=price`).
+fn house_choices(on: Section, house: House, keep: &str) -> Vec<Filter> {
     let path = on.path();
     let regions = auctions::REGIONS
         .into_iter()
         .map(|region| Choice {
             label: region.name().into(),
-            href: format!("{path}?region={}", region.as_str()),
+            href: format!("{path}?region={}{keep}", region.as_str()),
             on: region == house.region,
         })
         .collect();
@@ -166,7 +195,7 @@ fn house_choices(on: Section, house: House) -> Vec<Filter> {
         .filter(|h| h.region == house.region)
         .map(|h| Choice {
             label: h.label().into(),
-            href: format!("{path}?{}", scope_query(h.region, only(h))),
+            href: format!("{path}?{}{keep}", scope_query(h.region, only(h))),
             on: h == house,
         })
         .collect();
@@ -192,7 +221,7 @@ pub(super) struct SectionPage {
     ask: bool,
     /// The links to the other auction pages.
     sections: Vec<Filter>,
-    /// Region and house.
+    /// Region and house, and how to sort where the page can.
     filters: Vec<Filter>,
     /// The search's hidden fields, so the overview it leads back to keeps the house.
     keep: Vec<(&'static str, String)>,
@@ -209,7 +238,13 @@ pub(super) struct SectionPage {
 pub(super) enum Body {
     Cooldowns(Vec<CooldownRow>),
     Processing(Vec<GroupView>),
-    Material(Vec<RegionPrices>),
+    Material(Vec<MaterialSection>),
+}
+
+/// Some of a material page's items, by where they come from.
+pub(super) struct MaterialSection {
+    name: &'static str,
+    regions: Vec<RegionPrices>,
 }
 
 impl SectionPage {
@@ -226,7 +261,7 @@ impl SectionPage {
             house,
             ask: picked == Picked::Never,
             sections: sections(on, house.region, scope),
-            filters: house_choices(on, house),
+            filters: house_choices(on, house, ""),
             keep: scope_fields(house.region, scope),
             fresh,
             hint,
@@ -241,7 +276,10 @@ impl SectionPage {
         match &self.body {
             Body::Cooldowns(rows) => rows.iter().all(|r| r.cost.is_none() && r.sells.is_none()),
             Body::Processing(g) => g.is_empty(),
-            Body::Material(r) => r.iter().all(|r| r.rows.is_empty()),
+            Body::Material(sections) => sections
+                .iter()
+                .flat_map(|s| &s.regions)
+                .all(|r| r.rows.is_empty()),
         }
     }
 
@@ -591,26 +629,47 @@ pub(super) async fn material_page(
     let (at, prices) = latest(db, house, &ids, since).await?.unzip();
     let prices = prices.unwrap_or_default();
     found.retain(|f| prices.contains_key(&f.id));
+    let sort = Sort::parse(query.sort.as_deref());
+    if sort == Sort::Price {
+        // Stable: equal prices keep their level order.
+        found.sort_by_key(|f| std::cmp::Reverse(prices.get(&f.id).map(|p| p.median_price)));
+    }
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
     let series = house_series(db, house, &ids, since).await?;
-    let regions = region_prices(
-        &found,
-        std::slice::from_ref(&series),
-        (since, now),
-        &Lead::filtered(house.region, only(house)),
-        |item, _| Opens::House(house).href(item),
-    );
+    let sections = Origin::ALL
+        .into_iter()
+        .filter_map(|o| {
+            let of: Vec<db::FoundItem> = found
+                .iter()
+                .filter(|f| items::origin(material, f.id) == o)
+                .cloned()
+                .collect();
+            (!of.is_empty()).then(|| MaterialSection {
+                name: o.label(material),
+                regions: region_prices(
+                    &of,
+                    std::slice::from_ref(&series),
+                    (since, now),
+                    &Lead::filtered(house.region, only(house)),
+                    |item, _| Opens::House(house).href(item),
+                ),
+            })
+        })
+        .collect();
     let name = material.name().to_lowercase();
     let hint = Hint {
         read: format!(
-            "Every {name} item on sale now in this house, lowest level first: its typical \
+            "Every {name} item on sale now in this house, by where it comes from: its typical \
              price per unit (the median of what's on sale), how it moved over the last \
              {PRICE_DAYS} days, its lowest and highest, and about how many sell a day."
         ),
-        method: "Items are the item data's trade goods of this kind. Sold means gone between \
-                 hourly dumps while it still had hours left, so bought or cancelled."
+        method: "Items are the item data's trade goods of this kind. Where each comes from is \
+                 a list written down from Classic, as Battle.net doesn't say; one not on it \
+                 yet is under Not sorted yet. Level is the item's, which follows the skill \
+                 needed to gather it. Sold means gone between hourly dumps while it still had \
+                 hours left, so bought or cancelled."
             .to_owned(),
-        doc: Some((docs::SALES, "how sales are estimated")),
+        doc: Some((docs::MATERIALS, "where materials come from")),
     };
     let known = counts.forever + counts.classic + counts.missing;
     let looking_up = known < counts.seen;
@@ -618,7 +677,7 @@ pub(super) async fn material_page(
         nav,
         (Section::Material(material), house, picked),
         (freshness(at, None, now), hint),
-        Body::Material(regions),
+        Body::Material(sections),
     )
     .explain(at.is_some(), |house| {
         if looking_up {
@@ -626,6 +685,21 @@ pub(super) async fn material_page(
         } else {
             format!("No {name} is on sale in the {house} house right now.")
         }
+    });
+    page.filters = house_choices(page.on, house, sort.query());
+    let sorted = |label: &'static str, by: Sort| Choice {
+        label: label.into(),
+        href: format!(
+            "{}?{}{}",
+            page.on.path(),
+            scope_query(house.region, only(house)),
+            by.query()
+        ),
+        on: sort == by,
+    };
+    page.filters.push(Filter {
+        label: "Sort",
+        choices: vec![sorted("Level", Sort::Level), sorted("Price", Sort::Price)],
     });
     if looking_up {
         page.pending = Some(format!(

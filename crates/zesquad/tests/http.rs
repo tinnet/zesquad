@@ -5411,10 +5411,33 @@ async fn a_materials_page_shows_that_kind_on_sale() {
                 Some(7),
                 serde_json::json!({"level": 10}),
             ),
+            (
+                2320,
+                "Coarse Thread",
+                Some(5),
+                serde_json::json!({"level": 5}),
+            ),
+            (
+                2996,
+                "Bolt of Linen Cloth",
+                Some(5),
+                serde_json::json!({"level": 10}),
+            ),
         ],
     )
     .await;
-    seed_house(&db, 110, &[(14256, 30_000), (2589, 60), (2770, 25)]).await;
+    seed_house(
+        &db,
+        110,
+        &[
+            (14256, 30_000),
+            (2589, 60),
+            (2770, 25),
+            (2320, 10),
+            (2996, 200),
+        ],
+    )
+    .await;
 
     let (status, page) = app.get("/auctions/materials/cloth").await;
     assert_eq!(status, StatusCode::OK);
@@ -5427,6 +5450,21 @@ async fn a_materials_page_shows_that_kind_on_sale() {
     let felcloth = page.find(">Felcloth</a>").expect("felcloth");
     assert!(linen < felcloth);
     assert!(!page.contains("Runecloth") && !page.contains("Copper Ore"));
+    // By where it comes from: cloth, then bolts made from it, then thread from vendors.
+    let at = |text: &str| page.find(text).unwrap_or_else(|| panic!("no {text}"));
+    assert!(at("<h3>From humanoids</h3>") < linen && felcloth < at("<h3>Made from them</h3>"));
+    assert!(at("<h3>Made from them</h3>") < at(">Bolt of Linen Cloth</a>"));
+    assert!(at("<h3>From vendors</h3>") < at(">Coarse Thread</a>"));
+    assert!(!page.contains("<h3>Not sorted yet</h3>"));
+    assert_eq!(picked(&page), ["Europe", "Alliance PvP", "Level"]);
+
+    // Dearest first, and the house links keep it.
+    let (_, page) = app.get("/auctions/materials/cloth?sort=price").await;
+    assert_eq!(picked(&page), ["Europe", "Alliance PvP", "Price"]);
+    assert!(page.find(">Felcloth</a>").unwrap() < page.find(">Linen Cloth</a>").unwrap());
+    assert!(page.contains(
+        r#"href="/auctions/materials/cloth?region=eu&#38;faction=horde&#38;ruleset=pvp&#38;sort=price""#
+    ));
     // One house, so no region heading over its table.
     assert!(!page.contains(r#"<h3 class="region">"#));
     // An item's page opens on the house shown.

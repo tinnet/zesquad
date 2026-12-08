@@ -286,8 +286,9 @@ what they show on the spot: no ranking is stored. Each has the overview's search
   in the house are left out.
 - `/auctions/materials/{cloth,leather,metal,herbs,elemental,enchanting}` (also `ore` and
   `herb`): the item data's trade goods of that subclass (`items.class_id` 7, `subclass_id`
-  from `zesquad_core::items::Material`) on sale now in the house, lowest item level first, in
-  the same table as a search. No hand-picked lists, so a new Forever material shows up once its
+  from `zesquad_core::items::Material`) on sale now in the house, in sections by where they
+  come from (`docs/materials.md`), each by item level or price (`?sort=price`), in the same
+  table as a search. No hand-picked lists, so a new Forever material shows up once its
   details are looked up; until every item seen has been, the page says some may be missing.
 
 On a phone the cooldowns and processing tables drop the columns the profits are worked out

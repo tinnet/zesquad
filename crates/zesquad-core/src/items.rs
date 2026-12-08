@@ -324,9 +324,133 @@ impl Material {
     }
 }
 
+/// Where a material mostly comes from, for the sections of its page. Battle.net's item data
+/// doesn't say, so [`origin`] goes by lists written down from Classic (see
+/// `docs/materials.md`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Origin {
+    /// What the material's own gathering gives: skinned, mined, picked, disenchanted, or cloth
+    /// from humanoids.
+    Gathered,
+    /// Made by a recipe from other materials.
+    Made,
+    /// Dropped by creatures.
+    Dropped,
+    /// Sold by vendors.
+    Vendor,
+    /// Not in the lists yet, such as a material new with Forever.
+    Other,
+}
+
+impl Origin {
+    pub const ALL: [Self; 5] = [
+        Self::Gathered,
+        Self::Made,
+        Self::Dropped,
+        Self::Vendor,
+        Self::Other,
+    ];
+
+    /// The section's heading on `material`'s page.
+    #[must_use]
+    pub fn label(self, material: Material) -> &'static str {
+        match (self, material) {
+            (Self::Gathered, Material::Cloth) => "From humanoids",
+            (Self::Gathered, Material::Leather) => "Skinned",
+            (Self::Gathered, Material::Metal) => "Mined",
+            (Self::Gathered, Material::Herbs) => "Picked",
+            (Self::Gathered, Material::Enchanting) => "Disenchanted",
+            (Self::Gathered, Material::Elemental) => "Gathered",
+            (Self::Made, _) => "Made from them",
+            (Self::Dropped, _) => "Dropped by creatures",
+            (Self::Vendor, _) => "From vendors",
+            (Self::Other, _) => "Not sorted yet",
+        }
+    }
+}
+
+/// Skinned (leather, hides, scales), mined (ore, stone) or disenchanted (dust, essences,
+/// shards): Classic's.
+const GATHERED: &[u32] = &[
+    // Skinned.
+    2934, 783, 2318, 4232, 2319, 4235, 4234, 8169, 4304, 8171, 8170, 8154, 15408, 8167, 8165, 15412,
+    15414, 15415, 15416, 15417, 15419, 15422, 15423, 17012, 19767, 19768, // Mined.
+    2770, 2771, 2775, 2776, 2772, 3858, 7911, 10620, 11370, 2835, 2836, 2838, 7912, 12365, 8150,
+    // Disenchanted.
+    10940, 11083, 11137, 11176, 16204, 10938, 10939, 10998, 11082, 11134, 11135, 11174, 11175,
+    16202, 16203, 10978, 11084, 11138, 11139, 11177, 11178, 14343, 14344, 20725,
+];
+
+/// Made by recipes not in `crafting::RECIPES`: blacksmiths' grinding stones and enchanters'
+/// rods.
+const MADE: &[u32] = &[
+    3470, 3478, 3486, 7966, 12644, 6217, 6338, 11128, 11144, 16206,
+];
+
+/// Dropped by creatures: whelp, murloc and deviate scales, raptor and shadowcat hides, kodo
+/// leather, feathers, spider silk, Elementium Ore.
+const DROPPED: &[u32] = &[
+    7286, 7287, 7392, 5784, 5785, 6470, 6471, 4461, 5082, 5116, 7428, 8168, 3182, 4337, 10285,
+    14227, 18562,
+];
+
+/// Sold by vendors: thread, salt, coal, flux.
+const VENDOR: &[u32] = &[2320, 2321, 4291, 8343, 14341, 4289, 3857, 2880, 3466, 18567];
+
+/// Where `item`, a `material`, mostly comes from: the lists above, else a product of a recipe
+/// priced, else what most of its kind are (herbs are picked, cloth comes from humanoids,
+/// elementals' drops are dropped), else [`Origin::Other`].
+#[must_use]
+pub fn origin(material: Material, item: u32) -> Origin {
+    let lists = [
+        (GATHERED, Origin::Gathered),
+        (MADE, Origin::Made),
+        (DROPPED, Origin::Dropped),
+        (VENDOR, Origin::Vendor),
+    ];
+    if let Some(&(_, origin)) = lists.iter().find(|(list, _)| list.contains(&item)) {
+        return origin;
+    }
+    if crate::crafting::recipe_for(item).is_some() {
+        return Origin::Made;
+    }
+    match material {
+        Material::Herbs | Material::Cloth => Origin::Gathered,
+        Material::Elemental => Origin::Dropped,
+        Material::Leather | Material::Metal | Material::Enchanting => Origin::Other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn materials_are_sorted_by_where_they_come_from() {
+        use Origin::{Dropped, Gathered, Made, Other, Vendor};
+        let leather = |item| origin(Material::Leather, item);
+        // Light Leather is skinned, though leatherworkers also make it from scraps.
+        assert_eq!(leather(2318), Gathered);
+        assert_eq!(leather(4231), Made, "Cured Light Hide, a recipe's");
+        assert_eq!(leather(4461), Dropped, "Raptor Hide");
+        assert_eq!(leather(4289), Vendor, "Salt");
+        assert_eq!(leather(999_999), Other);
+        assert_eq!(origin(Material::Metal, 3576), Made, "Tin Bar");
+        assert_eq!(origin(Material::Metal, 3470), Made, "Rough Grinding Stone");
+        assert_eq!(origin(Material::Cloth, 2320), Vendor, "Coarse Thread");
+        assert_eq!(origin(Material::Cloth, 2589), Gathered, "Linen Cloth");
+        assert_eq!(origin(Material::Herbs, 250_000), Gathered);
+        assert_eq!(Gathered.label(Material::Leather), "Skinned");
+    }
+
+    #[test]
+    fn no_material_is_in_two_lists() {
+        let all = [GATHERED, MADE, DROPPED, VENDOR].concat();
+        let mut seen = all.clone();
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), all.len());
+    }
 
     #[test]
     fn materials_are_found_by_their_slugs() {

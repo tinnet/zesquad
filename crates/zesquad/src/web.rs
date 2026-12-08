@@ -4699,6 +4699,7 @@ mod docs {
         "https://github.com/tinnet/zesquad/blob/main/docs/architecture.md#auction-prices";
     pub const ITEM_PAGE: &str =
         "https://github.com/tinnet/zesquad/blob/main/docs/architecture.md#an-items-page";
+    pub const MATERIALS: &str = "https://github.com/tinnet/zesquad/blob/main/docs/materials.md";
     pub const SALES: &str =
         "https://github.com/tinnet/zesquad/blob/main/docs/architecture.md#sales";
     pub const BATTLENET: &str =

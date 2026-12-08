@@ -105,16 +105,19 @@
   {%- endif %}
 </section>
 {%- endfor %}
-{%- when Body::Material(regions) %}
+{%- when Body::Material(sections) %}
 {%- let region_h = "" %}
 {%- let led = false %}
-<div class="one-house">
-{%- for r in regions %}
-{%- if !r.rows.is_empty() %}
-{% include "auction_price_table.html" %}
-{%- endif %}
+{%- for section in sections %}
+<section class="overview-list one-house">
+  <h3>{{ section.name }}</h3>
+  {%- for r in section.regions %}
+  {%- if !r.rows.is_empty() %}
+  {% include "auction_price_table.html" %}
+  {%- endif %}
+  {%- endfor %}
+</section>
 {%- endfor %}
-</div>
 {%- endmatch %}
 {%- endif %}
 <script src="{{ crate::assets::base() }}/search-key.js" defer></script>
