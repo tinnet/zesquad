@@ -9,8 +9,8 @@ way (`crafting::price`, below), so they agree:
   a day over its cooldown (`web/auction_pages.rs`).
 - `/auctions/processing` asks of each processing recipe whether processing a material pays
   better than selling it as it is, in the house picked.
-- The overview's Cooldown crafts list ranks the cooldown recipes (`market::margins`), each
-  stored by its product.
+- The overview's Cooldown crafts list ranks the cooldown recipes (`market::margins`) in the
+  house picked last, each stored by its product and house.
 
 A vendor's reagent that's never listed, such as Salt, has no item details to take its price
 from until something asks: the cooldowns and processing pages queue the ones they lack

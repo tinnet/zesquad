@@ -20,7 +20,7 @@ use crate::db;
 
 /// The stored format and ranking rules. Bump it when either changes, so rankings stored by an
 /// older version are ranked again instead of read.
-pub const VERSION: i64 = 8;
+pub const VERSION: i64 = 9;
 /// Rows each overview list keeps: the page shows the first few until more are asked for.
 pub const ROWS: usize = 25;
 /// The pools whose factions' prices are compared; a gap's `pool` indexes this.
@@ -43,7 +43,8 @@ pub struct Ranked {
     pub biggest: Vec<market::Market>,
     /// What sold for the most a day over the day before the latest snapshot.
     pub sold: Vec<market::Sold>,
-    /// The cooldown crafts, each in its most profitable house.
+    /// The cooldown crafts in each house, most profitable first: the overview shows one
+    /// house's, as a character crafts and sells in its own.
     pub crafts: Vec<market::Margin>,
 }
 
@@ -230,8 +231,7 @@ fn rank(data: &Data, scope: Scope) -> Ranked {
         bargains: market::top_bargains(bargains, ROWS),
         biggest: market::biggest(&latest, ROWS),
         sold: market::most_sold(&sold, ROWS),
-        // There are few enough to show them all.
-        crafts: market::top_margins(margins, crafting::cooldowns().count()),
+        crafts: market::by_profit(margins),
     }
 }
 

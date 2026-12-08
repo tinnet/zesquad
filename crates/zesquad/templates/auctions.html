@@ -47,6 +47,9 @@
     hx-get="{{ t.get }}" hx-select="#list-{{ l.key }}" hx-target="#list-{{ l.key }}" hx-swap="outerHTML" hx-push-url="true">{{ t.label }}</a></p>
   {%- endif %}
   {%- endif %}
+  {%- if let Some(p) = l.page %}
+  <p class="toggle"><a href="{{ p.0 }}">{{ p.1 }} →</a></p>
+  {%- endif %}
 </section>
 {%- endmacro -%}
 

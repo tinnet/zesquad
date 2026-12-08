@@ -229,8 +229,11 @@ at Both or All is left out of the link, and an unknown value counts as all.
   `crafting::RECIPES`: Mooncloth, Arcanite, Forever's Legionite and Refined Deeprock Salt, as in
   [wow.gg's cooldown guide](https://wow.gg/guides/wow-forever-profession-cooldowns-goldmaking);
   the Legionite ids from [gamemaps](https://www.gamemaps.net/game/wow_forever/spells/1317279-transmute-legionite)),
-  each in the house where it pays best, priced from the houses' listings as on the cooldowns
-  page (`docs/crafting.md`), less the 5% auction cut. All of them, losses too. A margin stores its product.
+  priced from each house's listings as on the cooldowns page (`docs/crafting.md`), less the 5%
+  auction cut. All of them, losses too. A margin stores its product and house; the overview
+  shows one house's, the one the visitor picked last on an auction page (its cookie), else the
+  first of the houses filtered by, as a character crafts and sells in its own house. The list
+  links to the cooldowns page for that house.
 
 Ranking a region reads its latest snapshots and two days of `auction_daily`, about 90k rows and
 half a second on the server, so it's stored in `auction_rankings` (`crate::ranking`) with what it

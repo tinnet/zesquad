@@ -43,7 +43,7 @@ impl Section {
         }
     }
 
-    fn path(self) -> String {
+    pub(super) fn path(self) -> String {
         match self {
             Self::Overview => "/auctions".to_owned(),
             Self::Cooldowns => "/auctions/cooldowns".to_owned(),
@@ -117,7 +117,7 @@ impl Sort {
 const HOUSE_COOKIE: &str = "zesquad_house";
 
 /// The scope that holds `house` alone, for links.
-fn only(house: House) -> Scope {
+pub(super) fn only(house: House) -> Scope {
     Scope {
         faction: Some(house.faction),
         pool: Some(house.pool),
@@ -135,14 +135,19 @@ enum Picked {
     Never,
 }
 
-/// The house a page shows: the one the link names (faction and ruleset), else the one this
-/// browser picked last if it's among those asked for, else the first of those.
-fn pick_house(query: &ScopeQuery, headers: &HeaderMap, default: Region) -> (House, Picked) {
-    let remembered = crate::auth::cookie(headers, HOUSE_COOKIE).and_then(|v| {
+/// The house this browser picked last on an auction page, if it's still followed.
+pub(super) fn remembered(headers: &HeaderMap) -> Option<House> {
+    crate::auth::cookie(headers, HOUSE_COOKIE).and_then(|v| {
         let (region, id) = v.split_once('-')?;
         let (region, id) = (region.parse::<Region>().ok()?, id.parse::<u32>().ok()?);
         auctions::followed().find(|h| h.region == region && h.id == id)
-    });
+    })
+}
+
+/// The house a page shows: the one the link names (faction and ruleset), else the one this
+/// browser picked last if it's among those asked for, else the first of those.
+fn pick_house(query: &ScopeQuery, headers: &HeaderMap, default: Region) -> (House, Picked) {
+    let remembered = remembered(headers);
     let region = match (&query.region, remembered) {
         (None, Some(h)) => h.region,
         (asked, _) => overview_region(asked.as_deref(), default),

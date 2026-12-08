@@ -325,13 +325,16 @@ pub fn margins(house: usize, on_sale: &crate::pricing::OnSale) -> Vec<Margin> {
         .collect()
 }
 
-/// The `n` most profitable crafts from several houses, one per craft (its best house), most
-/// profit first; losses too, as knowing a cooldown isn't worth it is worth knowing.
+/// Crafts most profitable first (ties by craft, then house); losses too, as knowing a
+/// cooldown isn't worth it is worth knowing.
 #[must_use]
-pub fn top_margins(all: Vec<Margin>, n: usize) -> Vec<Margin> {
-    let mut top = best_per_item(all, |m: &Margin| m.craft, Margin::profit);
-    top.truncate(n);
-    top
+pub fn by_profit(mut all: Vec<Margin>) -> Vec<Margin> {
+    all.sort_by(|a, b| {
+        (b.profit().cmp(&a.profit()))
+            .then(a.craft.cmp(&b.craft))
+            .then(a.house.cmp(&b.house))
+    });
+    all
 }
 
 /// Time compared (see [`crate::sales`]) a house needs for its sales to count: a few hours of a
@@ -854,25 +857,27 @@ mod tests {
     }
 
     #[test]
-    fn crafts_are_ranked_once_by_their_best_house() {
+    fn crafts_are_ranked_by_profit_in_every_house() {
         let m = |craft, house, cost, price| Margin {
             craft,
             house,
             cost,
             price,
         };
-        let top = top_margins(
-            vec![
-                m(10, 0, 100, 200),
-                m(10, 1, 100, 1_000),
-                m(11, 0, 500, 100),
-                m(12, 1, 100, 300),
-            ],
-            5,
-        );
+        let ranked = by_profit(vec![
+            m(10, 0, 100, 200),
+            m(10, 1, 100, 1_000),
+            m(11, 0, 500, 100),
+            m(12, 1, 100, 300),
+        ]);
         assert_eq!(
-            top,
-            [m(10, 1, 100, 1_000), m(12, 1, 100, 300), m(11, 0, 500, 100)]
+            ranked,
+            [
+                m(10, 1, 100, 1_000),
+                m(12, 1, 100, 300),
+                m(10, 0, 100, 200),
+                m(11, 0, 500, 100)
+            ]
         );
     }
 

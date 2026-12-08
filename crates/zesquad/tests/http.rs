@@ -5116,24 +5116,41 @@ async fn the_auction_overview_says_what_cooldown_crafts_make() {
         seed_house(&db, house, &items).await;
     }
 
+    let crafts = |page: String| {
+        let lists = overview_lists(&page);
+        let (_, rows) = lists.iter().find(|(t, _)| t == "Cooldown crafts").unwrap();
+        rows.split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+
+    // Nothing picked yet: the first house, Alliance PvP, and a way to pick on the cooldowns page.
     let (_, page) = app.get("/auctions").await;
-    let lists = overview_lists(&page);
-    let (_, rows) = lists.iter().find(|(t, _)| t == "Cooldown crafts").unwrap();
-    let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(page.contains(r#"<meta property="og:title" content="Auction house">"#));
+    assert!(
+        page.contains("in Alliance PvP: the first of these houses until you pick one"),
+        "{page}"
+    );
+    assert!(page.contains(
+        r#"<a href="/auctions/cooldowns?region=eu&#38;faction=alliance&#38;ruleset=pvp">"#
+    ));
     assert_eq!(
-        squash(rows),
-        "Item 14342from 2 × Item 14256Horde PvP 2g 3g 85s \
-         Item 251290from Item 251291, Item 248819Alliance PvP 2g 40s 2g −50s"
+        crafts(page),
+        "Item 14342from 2 × Item 14256 2g 2g 11s 45c \
+         Item 251290from Item 251291, Item 248819 2g 40s 2g −50s"
     );
 
-    // Alliance alone: Mooncloth's best house there.
-    let (_, page) = app.get("/auctions?faction=alliance").await;
-    let lists = overview_lists(&page);
-    let (_, rows) = lists.iter().find(|(t, _)| t == "Cooldown crafts").unwrap();
-    assert!(
-        squash(rows).starts_with("Item 14342from 2 × Item 14256Alliance PvP 2g 2g 11s 45c"),
-        "{rows}"
-    );
+    // The house picked last on an auction page: Horde PvP, where Legionite isn't on sale.
+    let app = &app;
+    let with_house = |path: &'static str| async move {
+        let r = app.get_with(path, "zesquad_house=eu-113").await;
+        r.text().await.unwrap()
+    };
+    let page = with_house("/auctions").await;
+    assert!(page.contains("in Horde PvP: the house you picked last."));
+    assert_eq!(crafts(page), "Item 14342from 2 × Item 14256 2g 3g 85s");
+
+    // Unless the overview is filtered to other houses: then the first of those.
+    let page = with_house("/auctions?faction=alliance").await;
+    assert!(crafts(page).starts_with("Item 14342from 2 × Item 14256 2g 2g 11s 45c"));
 }
 
 /// Stores a snapshot of EU `house` now with each item's lowest and median price at `price`.

@@ -3057,6 +3057,7 @@ const SPARK_PAD: f64 = 3.0;
 async fn auctions_page(
     State(state): State<AppState>,
     nav: Nav,
+    headers: HeaderMap,
     Query(query): Query<AuctionsQuery>,
 ) -> Result<AuctionsPage> {
     let now = db::now();
@@ -3071,7 +3072,15 @@ async fn auctions_page(
         (
             Vec::new(),
             false,
-            Some(overview(&state.db, (region, scope), query.more.as_deref(), now).await?),
+            Some(
+                overview(
+                    &state.db,
+                    (region, scope),
+                    (auction_pages::remembered(&headers), query.more.as_deref()),
+                    now,
+                )
+                .await?,
+            ),
         )
     };
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
@@ -4856,6 +4865,8 @@ struct OverviewList {
     rows: Vec<OverviewRow>,
     /// The link to more of its rows, or back to fewer; `None` when it has no more.
     toggle: Option<Toggle>,
+    /// The auction page that says more, and what its link says.
+    page: Option<(String, String)>,
 }
 
 /// A link that shows more of a list or fewer again: `href` reloads the overview at the list,
@@ -4991,7 +5002,7 @@ fn overview_region(asked: Option<&str>, default: Region) -> Region {
 async fn overview(
     db: &SqlitePool,
     (region, scope): (Region, auctions::Scope),
-    more: Option<&str>,
+    (remembered, more): (Option<auctions::House>, Option<&str>),
     now: i64,
 ) -> anyhow::Result<Overview> {
     let ranked = ranking::load(db, region, scope, now).await?;
@@ -5004,7 +5015,12 @@ async fn overview(
     for house in auctions::followed().filter(|h| h.region == region && scope.contains(*h)) {
         latest = latest.max(db::latest_snapshot_at(db, region, house.id).await?);
     }
+    let mut lists_for = remembered.filter(|h| h.region == region && scope.contains(*h));
+    let picked = lists_for.is_some();
+    lists_for = lists_for
+        .or_else(|| auctions::followed().find(|h| h.region == region && scope.contains(*h)));
     let (mut moves, mut lists) = overview_lists(&ranked, (region, scope), &known);
+    lists.extend(lists_for.map(|h| crafts_list(&ranked, (h, picked), &known)));
     for l in moves.lists.iter_mut().chain(&mut lists) {
         l.fold((region, scope), more);
     }
@@ -5135,6 +5151,7 @@ fn overview_lists(
             heads: vec!["Day before", "Last day", "Change"],
             rows: moves.iter().map(move_row).collect(),
             toggle: None,
+            page: None,
         }),
     };
     let lists = vec![
@@ -5168,9 +5185,9 @@ fn overview_lists(
                 })
                 .collect(),
             toggle: None,
+            page: None,
         },
         sold_list(r, (region, scope), known),
-        crafts_list(r, known),
     ];
     (moves, lists)
 }
@@ -5196,6 +5213,7 @@ fn vendor_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList 
             })
             .collect(),
         toggle: None,
+        page: None,
     }
 }
 
@@ -5248,6 +5266,7 @@ fn gaps_list(
             })
             .collect(),
         toggle: None,
+        page: None,
     }
 }
 
@@ -5293,30 +5312,43 @@ fn sold_list(
             })
             .collect(),
         toggle: None,
+        page: None,
     }
 }
 
-/// The overview's list of what cooldown crafts make.
-fn crafts_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList {
+/// The overview's list of what cooldown crafts make in `house`, which the visitor `picked`
+/// on an auction page (else it's the first in the overview's houses).
+fn crafts_list(
+    r: &Ranked,
+    (house, picked): (auctions::House, bool),
+    known: &HashMap<u32, db::FoundItem>,
+) -> OverviewList {
+    let which = if picked {
+        "the house you picked last"
+    } else {
+        "the first of these houses until you pick one on the Cooldowns page"
+    };
     OverviewList {
         key: "crafts",
         title: "Cooldown crafts",
         hint: Hint {
-            read: "Crafts that can only be made every day or few, each in its most profitable \
-                   house."
-                .to_owned(),
+            read: format!(
+                "Crafts that can only be made every day or few, in {}: {which}.",
+                house.label()
+            ),
             method: format!(
-                "The reagents bought at their median price now against the result sold at its, \
-                 less the auction house's {}% cut.",
+                "The reagents bought from the cheapest listings up, against the result sold \
+                 at its cheapest listing, less the auction house's {}% cut.",
                 crafting::CUT_PERCENT
             ),
             doc: Some((docs::CRAFTING, "how a craft's profit is worked out")),
         },
-        empty: "No house has these crafts' reagents and results on sale.",
+        empty: "This house doesn't have these crafts' reagents and results on sale.",
         heads: vec!["Reagents", "Sells for", "Profit"],
         rows: r
             .crafts
             .iter()
+            .filter(|m| r.houses[m.house] == house)
             .map(|m| {
                 // Brief, so three columns of gold fit beside the name and reagents.
                 let figures = vec![
@@ -5330,14 +5362,22 @@ fn crafts_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList 
                     ..item_row(
                         known,
                         m.craft,
-                        Opens::House(r.houses[m.house]),
-                        r.house(m.house),
+                        Opens::House(house),
+                        (String::new(), ""),
                         figures,
                     )
                 }
             })
             .collect(),
         toggle: None,
+        page: Some((
+            format!(
+                "{}?{}",
+                auction_pages::Section::Cooldowns.path(),
+                scope_query(house.region, auction_pages::only(house))
+            ),
+            "What each makes a day, on the Cooldowns page".to_owned(),
+        )),
     }
 }
 
