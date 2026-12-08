@@ -314,31 +314,6 @@ async fn latest(
     Ok(now.map(|(at, prices)| (at, prices.into_iter().map(|p| (p.item, p)).collect())))
 }
 
-/// Every item `recipes` use or make, once.
-fn recipe_items<'a>(recipes: impl IntoIterator<Item = &'a Recipe>) -> Vec<u32> {
-    let mut ids: Vec<u32> = recipes
-        .into_iter()
-        .flat_map(|r| std::iter::once(r.product).chain(r.reagents.iter().map(|g| g.item)))
-        .collect();
-    ids.sort_unstable();
-    ids.dedup();
-    ids
-}
-
-/// Prices one craft of `recipe`: reagents and product at their median now, vendors' reagents
-/// at what vendors charge.
-fn costing(
-    recipe: &Recipe,
-    now: &HashMap<u32, ItemPrices>,
-    vendor: &HashMap<u32, u64>,
-) -> craft::Costing {
-    craft::price(
-        recipe,
-        |item| now.get(&item).map(|p| p.median_price),
-        |item| vendor.get(&item).copied(),
-    )
-}
-
 /// What vendors charge for `recipes`' reagents that vendors sell. One whose details were never
 /// looked up, as it's never listed (Salt), is queued to be, so it's priced from the next round.
 async fn vendor_prices<'a>(
@@ -446,21 +421,21 @@ pub(super) async fn cooldowns_page(
     let since = now - PRICE_DAYS * auctions::DAY;
     let (house, picked) = pick_house(&query, &headers, state.default_region);
     let recipes: Vec<(&Recipe, Cooldown)> = craft::cooldowns().collect();
-    let ids = recipe_items(recipes.iter().map(|(r, _)| *r));
+    let ids = craft::items(recipes.iter().map(|(r, _)| *r));
     let products: Vec<u32> = recipes.iter().map(|(r, _)| r.product).collect();
     let db = &state.db;
-    let (latest, series, known, vendor) = tokio::try_join!(
-        latest(db, house, &ids, since),
+    let (on_sale, series, known, vendor) = tokio::try_join!(
+        db::on_sale(db, house.region, house.id, &ids, since),
         house_series(db, house, &products, since),
         known(db, &ids),
         vendor_prices(db, recipes.iter().map(|(r, _)| *r)),
     )?;
-    let (at, prices) = latest.unzip();
-    let prices = prices.unwrap_or_default();
+    let (at, on_sale) = on_sale.unzip();
+    let on_sale = on_sale.unwrap_or_default();
     let mut rows: Vec<(Option<i64>, CooldownRow)> = recipes
         .iter()
         .map(|&(recipe, cooldown)| {
-            let c = costing(recipe, &prices, &vendor);
+            let c = craft::price_on(recipe, &on_sale, |item| vendor.get(&item).copied());
             let note = format!(
                 "{} · {}, {}",
                 recipe.made_by(),
@@ -485,10 +460,11 @@ pub(super) async fn cooldowns_page(
                over the cooldown."
             .to_owned(),
         method: format!(
-            "Reagents and results at their typical price now (the median of what's on sale), \
-             reagents vendors sell at the vendor's price, the result less the auction house's \
-             {}% cut. Using your own reagents counts what selling them would have left after \
-             the cut: gathered isn't free. Cooldowns are from wow.gg's guide to Forever.",
+            "Reagents cost what buying them takes from the cheapest listing up, or a vendor's \
+             price; the result sells at its cheapest listing, less the auction house's {}% \
+             cut. Using your own reagents counts what selling them at their cheapest listing \
+             would have left after the cut: gathered isn't free. Cooldowns are from wow.gg's \
+             guide to Forever.",
             craft::CUT_PERCENT
         ),
         doc: Some((docs::CRAFTING, "how a craft's profit is worked out")),
@@ -538,22 +514,22 @@ pub(super) async fn processing_page(
     let now = db::now();
     let since = now - PRICE_DAYS * auctions::DAY;
     let (house, picked) = pick_house(&query, &headers, state.default_region);
-    let ids = recipe_items(Group::ALL.into_iter().flat_map(craft::processing));
+    let ids = craft::items(Group::ALL.into_iter().flat_map(craft::processing));
     let db = &state.db;
-    let (latest, known, vendor) = tokio::try_join!(
-        latest(db, house, &ids, since),
+    let (on_sale, known, vendor) = tokio::try_join!(
+        db::on_sale(db, house.region, house.id, &ids, since),
         known(db, &ids),
         vendor_prices(db, Group::ALL.into_iter().flat_map(craft::processing)),
     )?;
-    let (at, prices) = latest.unzip();
-    let prices = prices.unwrap_or_default();
+    let (at, on_sale) = on_sale.unzip();
+    let on_sale = on_sale.unwrap_or_default();
     let groups = Group::ALL
         .into_iter()
         .filter_map(|group| {
             // Only recipes priced here: most of a quiet house's aren't.
             let mut costed: Vec<(i64, i64, ProcessRow)> = craft::processing(group)
                 .filter_map(|recipe| {
-                    let c = costing(recipe, &prices, &vendor);
+                    let c = craft::price_on(recipe, &on_sale, |item| vendor.get(&item).copied());
                     let (own, buying) = (c.own?, c.buying?);
                     let note = format!("{} · {}", reagents_note(recipe, &known), recipe.made_by());
                     let row = ProcessRow {
@@ -587,9 +563,9 @@ pub(super) async fn processing_page(
                both ways is folded under each group."
             .to_owned(),
         method: format!(
-            "Materials and results at their typical price now (the median of what's on sale), \
-             each sale less the auction house's {}% cut; reagents vendors sell (salt, vials) \
-             at the vendor's price. Recipes are Battle.net's.",
+            "Materials cost what buying them takes from the cheapest listing up, or a vendor's \
+             price (salt, vials); results and your own materials sell at their cheapest \
+             listing, each sale less the auction house's {}% cut. Recipes are Battle.net's.",
             craft::CUT_PERCENT
         ),
         doc: Some((docs::CRAFTING, "how a craft's profit is worked out")),

@@ -41,6 +41,67 @@ pub fn ladder(offers: impl IntoIterator<Item = (u64, u64)>) -> Vec<Step> {
     steps
 }
 
+/// What buying `units` costs from the cheapest of `steps` up, as buyers take them; `None` when
+/// fewer are on sale. One cheap listing covers only its own units, so a joke price under the
+/// market doesn't make a whole batch look cheap.
+#[must_use]
+pub fn buy(steps: &[Step], units: u64) -> Option<u64> {
+    let mut left = units;
+    let mut cost: u64 = 0;
+    for step in steps {
+        if left == 0 {
+            break;
+        }
+        let take = left.min(step.units);
+        cost = cost.saturating_add(step.price.saturating_mul(take));
+        left -= take;
+    }
+    (left == 0).then_some(cost)
+}
+
+/// What's on sale of some items in a house, each as a [`ladder`]: what crafts are priced from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OnSale(std::collections::HashMap<u32, Vec<Step>>);
+
+impl OnSale {
+    /// From a house's listings (see [`crate::sales`]), for `items` only; bid-only auctions
+    /// have no price and are left out.
+    #[must_use]
+    pub fn of(listings: &[crate::sales::Listing], items: &[u32]) -> Self {
+        let mut offers: std::collections::HashMap<u32, Vec<(u64, u64)>> =
+            std::collections::HashMap::new();
+        for l in listings.iter().filter(|l| items.contains(&l.item)) {
+            if let Some(price) = l.unit_price {
+                offers.entry(l.item).or_default().push((price, l.quantity));
+            }
+        }
+        Self(
+            offers
+                .into_iter()
+                .map(|(item, offers)| (item, ladder(offers)))
+                .collect(),
+        )
+    }
+
+    /// What buying `units` of `item` costs from the cheapest up (see [`buy`]).
+    #[must_use]
+    pub fn buy(&self, item: u32, units: u64) -> Option<u64> {
+        buy(self.0.get(&item)?, units)
+    }
+
+    /// `item`'s cheapest listing.
+    #[must_use]
+    pub fn lowest(&self, item: u32) -> Option<u64> {
+        Some(self.0.get(&item)?.first()?.price)
+    }
+
+    /// Whether any of `item` is on sale.
+    #[must_use]
+    pub fn has(&self, item: u32) -> bool {
+        self.0.contains_key(&item)
+    }
+}
+
 /// How soon a listing should sell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Pace {
@@ -333,6 +394,30 @@ pub fn range(prices: impl IntoIterator<Item = u64>) -> Option<Range> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn buying_takes_the_cheapest_first() {
+        let steps = ladder([(15_00, 2), (25_00, 10), (14_98, 1)]);
+        assert_eq!(buy(&steps, 0), Some(0));
+        assert_eq!(buy(&steps, 1), Some(14_98));
+        assert_eq!(buy(&steps, 4), Some(14_98 + 2 * 15_00 + 25_00));
+        assert_eq!(buy(&steps, 14), None, "only 13 on sale");
+        assert_eq!(buy(&[], 1), None);
+    }
+
+    proptest! {
+        #[test]
+        fn buying_more_never_costs_less(
+            offers in proptest::collection::vec((1u64..1_000_000, 1u64..50), 1..20),
+            n in 1u64..100,
+        ) {
+            let steps = ladder(offers);
+            if let (Some(a), Some(b)) = (buy(&steps, n), buy(&steps, n + 1)) {
+                prop_assert!(b >= a);
+                prop_assert!(b - a >= steps[0].price);
+            }
+        }
+    }
 
     fn steps() -> Vec<Step> {
         // 10 at 1s, 30 at 1s 10c, 100 at 1s 20c, 5 at 9g (wishful).

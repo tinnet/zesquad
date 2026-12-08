@@ -3567,7 +3567,7 @@ struct ReagentRow {
     icon: String,
     href: String,
     count: u64,
-    /// Where the price is from: `lowest listing` or `vendor`.
+    /// Where the price is from: `cheapest on sale` or `vendor`.
     from: &'static str,
     each: Option<Money>,
     total: Option<Money>,
@@ -3858,7 +3858,7 @@ async fn item_page(
             Resolution::Week => "the last two years, a candle a week".to_owned(),
         },
         selling,
-        crafting: crafting(pool, house, id, current, (res, picked)).await?,
+        crafting: crafting(pool, house, id, (res, picked)).await?,
         hours,
         thin,
         zone: clock.zone.name(),
@@ -4451,7 +4451,6 @@ async fn crafting(
     db: &SqlitePool,
     house: auctions::House,
     product: u32,
-    now: Option<auctions::ItemPrices>,
     view: (candles::Resolution, Option<&Zone>),
 ) -> Result<Option<Crafting>> {
     use zesquad_core::crafting::{self as craft, Source};
@@ -4461,29 +4460,21 @@ async fn crafting(
     let ids: Vec<u32> = recipe.reagents.iter().map(|r| r.item).collect();
     let found = db::items_by_id(db, &ids).await?;
     let vendor = db::buy_prices(db, &ids).await?;
-    let mut lowest = HashMap::new();
-    for r in recipe.reagents {
-        if r.source == Source::AuctionHouse
-            && let Some((_, p)) = db::item_now(db, house.region, house.id, r.item).await?
-        {
-            lowest.insert(r.item, p.min_price);
-        }
-    }
-    let costing = craft::price(
-        recipe,
-        |item| {
-            if item == product {
-                now.map(|p| p.min_price)
-            } else {
-                lowest.get(&item).copied()
-            }
-        },
-        |item| vendor.get(&item).copied(),
-    );
+    // The house's last listings however old, like the rest of the page.
+    let on_sale = db::on_sale(
+        db,
+        house.region,
+        house.id,
+        &craft::items([recipe]),
+        i64::MIN,
+    )
+    .await?
+    .map_or_else(Default::default, |(_, s)| s);
+    let costing = craft::price_on(recipe, &on_sale, |item| vendor.get(&item).copied());
     let rows = costing
         .reagents
         .iter()
-        .map(|(r, each)| {
+        .map(|&(r, total)| {
             let f = found.iter().find(|f| f.id == r.item);
             ReagentRow {
                 name: f.map_or_else(|| format!("Item {}", r.item), |f| f.name.clone()),
@@ -4492,11 +4483,12 @@ async fn crafting(
                 href: item_href(r.item, house, view.0, view.1),
                 count: r.count,
                 from: match r.source {
-                    Source::AuctionHouse => "lowest listing",
+                    Source::AuctionHouse => "cheapest on sale",
                     Source::Vendor => "vendor",
                 },
-                each: each.map(Money::from_copper),
-                total: each.map(|p| Money::from_copper(p.saturating_mul(r.count))),
+                // Buying several can climb past the cheapest: the average.
+                each: total.map(|t| Money::from_copper(t / r.count.max(1))),
+                total: total.map(Money::from_copper),
             }
         })
         .collect();

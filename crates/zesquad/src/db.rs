@@ -2193,6 +2193,37 @@ pub async fn last_listings(
     .await?)
 }
 
+/// What's on sale of `items` in a house's last stored dumps, and when Battle.net made them;
+/// `None` without listings made at or after `since`, so an old dump never passes for now. The
+/// listings are a whole house's, so they're unpacked off the async threads.
+///
+/// # Errors
+///
+/// On database errors, or listings that can't be unpacked.
+#[tracing::instrument(skip_all, fields(%region, house))]
+pub async fn on_sale(
+    db: &SqlitePool,
+    region: Region,
+    house: u32,
+    items: &[u32],
+    since: i64,
+) -> anyhow::Result<Option<(i64, zesquad_core::pricing::OnSale)>> {
+    let Some((taken, packed)) = last_listings(db, region, house)
+        .await?
+        .filter(|&(taken, _)| taken >= since)
+    else {
+        return Ok(None);
+    };
+    let items = items.to_vec();
+    let on_sale = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let bytes = zstd::stream::decode_all(packed.as_slice())?;
+        let listings = sales::decode(&bytes)?;
+        Ok(zesquad_core::pricing::OnSale::of(&listings, &items))
+    })
+    .await??;
+    Ok(Some((taken, on_sale)))
+}
+
 /// The `Last-Modified` of a house's items and commodities dumps in its last stored snapshot.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DumpsModified {

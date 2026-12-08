@@ -492,22 +492,37 @@ pub const RECIPES: &[Recipe] = &[
     ),
 ];
 
-/// Prices one craft of `recipe`: the product and the reagents bought at the auction house at
-/// `market`'s price for a unit, the vendors' reagents at `vendor`'s.
+/// The sum of `amounts`, when every one is known.
+fn total(amounts: impl IntoIterator<Item = Option<u64>>) -> Option<u64> {
+    amounts
+        .into_iter()
+        .try_fold(0u64, |sum, a| a.map(|a| sum.saturating_add(a)))
+}
+
+/// [`price`] from what's `on_sale` in a house, vendors' reagents at `vendor`'s price.
 #[must_use]
-pub fn price(
+pub fn price_on(
     recipe: &Recipe,
-    market: impl Fn(u32) -> Option<u64>,
+    on_sale: &crate::pricing::OnSale,
     vendor: impl Fn(u32) -> Option<u64>,
 ) -> Costing {
-    cost(
+    price(
         recipe,
-        |r| match r.source {
-            Source::AuctionHouse => market(r.item),
-            Source::Vendor => vendor(r.item),
-        },
-        market(recipe.product),
+        |item, units| on_sale.buy(item, units),
+        |item| on_sale.lowest(item),
+        vendor,
     )
+}
+
+/// Every item `recipes` use or make, once, in order.
+pub fn items<'a>(recipes: impl IntoIterator<Item = &'a Recipe>) -> Vec<u32> {
+    let mut ids: Vec<u32> = recipes
+        .into_iter()
+        .flat_map(|r| std::iter::once(r.product).chain(r.reagents.iter().map(|g| g.item)))
+        .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }
 
 /// The recipe that makes `product`, if it's one priced.
@@ -542,11 +557,12 @@ pub fn after_cut(price: u64) -> u64 {
 /// One craft, priced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Costing {
-    /// Each reagent with its price for one; `None` when it isn't known (not on sale).
+    /// Each reagent with what the craft's count of it costs; `None` when it can't be bought
+    /// (not enough on sale, or a vendor's price unknown).
     pub reagents: Vec<(Reagent, Option<u64>)>,
-    /// All the reagents for one craft, when every price is known.
+    /// All the reagents for one craft, when every one can be bought.
     pub cost: Option<u64>,
-    /// What one craft's products sell for, before the house's cut.
+    /// What one craft's products sell for at the cheapest listing, before the house's cut.
     pub sells_for: Option<u64>,
     /// Buying the reagents and selling the product: what's left after the cut, less the cost.
     pub buying: Option<i64>,
@@ -555,29 +571,40 @@ pub struct Costing {
     pub own: Option<i64>,
 }
 
-/// Prices one craft of `recipe`, with `price` giving a unit's price for a reagent (the lowest
-/// listing, or a vendor's) and `product` a unit of the product's.
+/// Prices one craft of `recipe` in a house, as a crafter would deal there:
+///
+/// - `buy(item, units)`: what buying that many costs from the cheapest listing up (see
+///   [`crate::pricing::buy`]), for the reagents bought at the auction house;
+/// - `lowest(item)`: its cheapest listing, which the product sells at, and your own reagents
+///   would have (matching it puts a listing first in line, see `docs/selling.md`);
+/// - `vendor(item)`: what a vendor charges for one.
 #[must_use]
-pub fn cost(
+pub fn price(
     recipe: &Recipe,
-    price: impl Fn(&Reagent) -> Option<u64>,
-    product: Option<u64>,
+    buy: impl Fn(u32, u64) -> Option<u64>,
+    lowest: impl Fn(u32) -> Option<u64>,
+    vendor: impl Fn(u32) -> Option<u64>,
 ) -> Costing {
-    let reagents: Vec<(Reagent, Option<u64>)> =
-        recipe.reagents.iter().map(|r| (*r, price(r))).collect();
-    let each = |given: fn(&Reagent, u64) -> u64| -> Option<u64> {
-        reagents
-            .iter()
-            .map(|(r, p)| p.map(|p| given(r, p).saturating_mul(r.count)))
-            .try_fold(0u64, |sum, p| p.map(|p| sum.saturating_add(p)))
-    };
-    let cost = each(|_, p| p);
-    // Your own reagents would have fetched their price after the cut; the vendor's cost the same.
-    let forgone = each(|r, p| match r.source {
-        Source::AuctionHouse => after_cut(p),
-        Source::Vendor => p,
-    });
-    let sells_for = product.map(|p| p.saturating_mul(recipe.makes));
+    let vendors = |r: &Reagent| vendor(r.item).map(|p| p.saturating_mul(r.count));
+    let reagents: Vec<(Reagent, Option<u64>)> = recipe
+        .reagents
+        .iter()
+        .map(|r| {
+            let total = match r.source {
+                Source::AuctionHouse => buy(r.item, r.count),
+                Source::Vendor => vendors(r),
+            };
+            (*r, total)
+        })
+        .collect();
+    let cost = total(reagents.iter().map(|&(_, t)| t));
+    // Your own reagents would have sold at the cheapest listing, less the cut; the vendor's
+    // cost the same either way.
+    let forgone = total(recipe.reagents.iter().map(|r| match r.source {
+        Source::AuctionHouse => lowest(r.item).map(|p| after_cut(p).saturating_mul(r.count)),
+        Source::Vendor => vendors(r),
+    }));
+    let sells_for = lowest(recipe.product).map(|p| p.saturating_mul(recipe.makes));
     let net = sells_for.map(after_cut);
     let less = |a: Option<u64>, b: Option<u64>| {
         a.zip(b).map(|(a, b)| {
@@ -636,12 +663,18 @@ mod tests {
         assert_eq!(arcanite.per_day(470), 240);
     }
 
+    /// Prices from `(item, cheapest listing)` pairs, as if each had plenty on sale at it.
+    fn flat(prices: &[(u32, u64)]) -> impl Fn(u32) -> Option<u64> + '_ {
+        move |item| prices.iter().find(|&&(i, _)| i == item).map(|&(_, p)| p)
+    }
+
     #[test]
     fn a_craft_is_priced_buying_or_using_your_own() {
         // Cerulean Dye at 93s 78c; Frilled Lichen at 42s, the vial 4c from a vendor.
         let dye = recipe_for(249_409).unwrap();
-        let price = |r: &Reagent| Some(if r.item == 249_399 { 4_200 } else { 4 });
-        let c = cost(dye, price, Some(9_378));
+        let lowest = flat(&[(249_399, 4_200), (249_409, 9_378)]);
+        let buy = |item, n: u64| lowest(item).map(|p| p * n);
+        let c = price(dye, buy, &lowest, |_| Some(4));
         assert_eq!(c.cost, Some(8_404));
         assert_eq!(c.sells_for, Some(9_378));
         // 9,378 less the 5% cut (468) is 8,910.
@@ -650,24 +683,43 @@ mod tests {
         assert_eq!(c.own, Some(8_910 - 2 * 3_990 - 4));
         assert_eq!(
             c.reagents,
-            [(dye.reagents[0], Some(4_200)), (dye.reagents[1], Some(4))]
+            [(dye.reagents[0], Some(8_400)), (dye.reagents[1], Some(4))]
         );
+    }
+
+    #[test]
+    fn reagents_cost_what_buying_them_from_the_cheapest_up_costs() {
+        // Two Felcloth for Mooncloth: one left at 1g, the next at 3g. Your own would have sold
+        // at the 1g listing.
+        let mooncloth = recipe_for(14342).unwrap();
+        let steps = crate::pricing::ladder([(10_000, 1), (30_000, 5)]);
+        let buy = |_, n| crate::pricing::buy(&steps, n);
+        let lowest = flat(&[(14256, 10_000), (14342, 100_000)]);
+        let c = price(mooncloth, buy, lowest, |_| None);
+        assert_eq!(c.cost, Some(40_000));
+        assert_eq!(c.buying, Some(95_000 - 40_000));
+        assert_eq!(c.own, Some(95_000 - 2 * 9_500));
     }
 
     #[test]
     fn a_price_missing_leaves_the_profit_unknown() {
         let mooncloth = recipe_for(14342).unwrap();
-        let c = cost(mooncloth, |_| None, Some(100_000));
+        let c = price(mooncloth, |_, _| None, flat(&[(14342, 100_000)]), |_| None);
         assert_eq!((c.cost, c.buying, c.own), (None, None, None));
         assert_eq!(c.sells_for, Some(100_000));
-        let c = cost(mooncloth, |_| Some(10), None);
+        let c = price(mooncloth, |_, n| Some(10 * n), |_| None, |_| None);
         assert_eq!((c.cost, c.buying), (Some(20), None));
     }
 
     #[test]
     fn a_loss_is_negative() {
         let arcanite = recipe_for(12360).unwrap();
-        let c = cost(arcanite, |_| Some(10_000), Some(10_000));
+        let c = price(
+            arcanite,
+            |_, n| Some(10_000 * n),
+            |_| Some(10_000),
+            |_| None,
+        );
         assert_eq!(c.buying, Some(9_500 - 20_000));
     }
 
@@ -684,7 +736,7 @@ mod tests {
             product in any::<u64>(),
         ) {
             for recipe in RECIPES {
-                let c = cost(recipe, |_| Some(reagent), Some(product));
+                let c = price(recipe, |_, _| Some(reagent), |_| Some(product), |_| Some(reagent));
                 prop_assert!(c.cost.is_some() && c.sells_for.is_some());
             }
         }

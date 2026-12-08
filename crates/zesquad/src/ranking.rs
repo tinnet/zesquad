@@ -20,7 +20,7 @@ use crate::db;
 
 /// The stored format and ranking rules. Bump it when either changes, so rankings stored by an
 /// older version are ranked again instead of read.
-pub const VERSION: i64 = 7;
+pub const VERSION: i64 = 8;
 /// Rows each overview list keeps: the page shows the first few until more are asked for.
 pub const ROWS: usize = 25;
 /// The pools whose factions' prices are compared; a gap's `pool` indexes this.
@@ -174,11 +174,13 @@ async fn read(db: &SqlitePool, region: Region) -> anyhow::Result<Data> {
         .enumerate()
         .map(|(i, prices)| market::under_vendor(i, prices, |id| vendor.get(&id).copied()))
         .collect();
-    let margins = latest
-        .iter()
-        .enumerate()
-        .map(|(i, prices)| market::margins(i, prices))
-        .collect();
+    // Priced from the listings, as the cooldowns page prices them.
+    let crafted = crafting::items(crafting::cooldowns().map(|(r, _)| r));
+    let mut margins = Vec::new();
+    for (i, house) in houses.iter().enumerate() {
+        let on_sale = db::on_sale(db, region, house.id, &crafted, i64::MIN).await?;
+        margins.push(on_sale.map_or_else(Vec::new, |(_, s)| market::margins(i, &s)));
+    }
     Ok(Data {
         houses,
         latest,

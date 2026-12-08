@@ -1,16 +1,16 @@
 # What crafting an item makes
 
-Crafts are priced in three places, all from `zesquad_core::crafting::RECIPES`:
+Crafts are priced in four places, all from `zesquad_core::crafting::RECIPES` and all the same
+way (`crafting::price`, below), so they agree:
 
-- An item's page made by one of them has a **Crafting it** panel: the reagents at the house's
-  lowest listings now, what the product sells for, and the profit (laid out in `web.rs`).
-- `/auctions/cooldowns` prices each cooldown craft in the house picked, at the median now,
-  with what it comes to a day over its cooldown (`web/auction_pages.rs`).
+- An item's page made by one of them has a **Crafting it** panel: the reagents, what the
+  product sells for, and the profit (laid out in `web.rs`).
+- `/auctions/cooldowns` prices each cooldown craft in the house picked, with what it comes to
+  a day over its cooldown (`web/auction_pages.rs`).
 - `/auctions/processing` asks of each processing recipe whether processing a material pays
-  better than selling it as it is, at the median now, in the house picked.
-
-The overview's Cooldown crafts list ranks the same cooldown recipes (`market::margins`), each
-stored by its product.
+  better than selling it as it is, in the house picked.
+- The overview's Cooldown crafts list ranks the cooldown recipes (`market::margins`), each
+  stored by its product.
 
 A vendor's reagent that's never listed, such as Salt, has no item details to take its price
 from until something asks: the cooldowns and processing pages queue the ones they lack
@@ -53,19 +53,27 @@ earns 24/47 of its profit a day. Shared cooldowns don't add up: an alchemist mak
 
 ## The figures
 
-All per craft, at the house's latest snapshot (the panel at the lowest listing, the pages at the
-median of what's on sale, which one cheap listing doesn't move):
+All per craft, from the house's listings in its last dumps, as a crafter would deal there:
 
-- **Each reagent**: its price there, or for one vendors sell (a vial) the item data's
-  `purchase_price` for its `purchase_quantity`. Not on sale means no total and no profit.
-- **Sells for**: the product's price there, times how many a craft makes. Matching the lowest
-  listing puts a listing first in line (see `selling.md`).
+- **Each reagent**: what buying the craft's count of it takes from the cheapest listing up
+  (`pricing::buy`), or for one vendors sell (a vial) the item data's `purchase_price` for its
+  `purchase_quantity`. Not enough on sale means no total and no profit.
+- **Sells for**: the product's cheapest listing, times how many a craft makes. Matching it
+  puts a listing first in line (see `selling.md`).
 - **Profit buying the reagents**: the sale after the house's cut, less the reagents' cost.
 - **Gain over selling your own reagents**: the sale after the cut, less what selling the
-  auction-house reagents would have left after the cut, less the vendor's. For someone who
+  auction-house reagents at their cheapest listing would have left after the cut, less the
+  vendor's. For someone who
   farmed the reagents, this is the question: craft, or sell them as they are?
 - **The cut** is 5% of each sale, Classic's for a faction's own house. Not verified on
   Forever. Deposits aren't counted: they come back when an auction sells.
+
+Until 2026-12-08 the pages priced at the median of what's on sale, which one odd cheap
+listing doesn't move. It also hid real bargains: in EU Alliance PvE, 37 of 78 Arcane Crystals
+were at about 15g and the rest at 25g, so the median said 25g while a transmute, needing one,
+could have it for 15g. Buying from the cheapest up keeps the bargain and still doesn't let one
+cheap listing price a whole batch; one listing far under the market can still make a craft
+needing a single unit look better than it will be once it's bought.
 
 ## What it can't know
 

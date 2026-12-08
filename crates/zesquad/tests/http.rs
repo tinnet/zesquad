@@ -5093,44 +5093,27 @@ async fn the_auction_overview_narrows_to_a_faction_and_a_ruleset() {
 
 #[tokio::test]
 async fn the_auction_overview_says_what_cooldown_crafts_make() {
-    use zesquad::db;
-    use zesquad_core::auctions::{ItemPrices, Snapshot};
-
     let app = app_with_auctions(false, None, false).await;
     let db = app.db().await;
-    let price = |item, median| ItemPrices {
-        item,
-        min_price: median,
-        median_price: median,
-        quantity: 10,
-        auctions: 3,
-    };
-    let now = db::now();
     // Mooncloth (14342) from two Felcloth (14256): 85s profit on Horde PvP after the 5% cut,
     // 45c on Alliance PvP. Legionite (251290 from 251291 and 248819) loses 50s. Arcanite's crystal isn't on
     // sale, so it isn't shown.
     for (house, items) in [
-        (113, vec![price(14256, 10_000), price(14342, 30_000)]),
+        (113, vec![(14256, 10_000), (14342, 30_000)]),
         (
             110,
             vec![
-                price(14256, 10_000),
-                price(14342, 21_100),
-                price(251_291, 10_000),
-                price(248_819, 14_000),
-                price(251_290, 20_000),
-                price(12359, 5_000),
-                price(12360, 400_000),
+                (14256, 10_000),
+                (14342, 21_100),
+                (251_291, 10_000),
+                (248_819, 14_000),
+                (251_290, 20_000),
+                (12359, 5_000),
+                (12360, 400_000),
             ],
         ),
     ] {
-        let snapshot = Snapshot {
-            items,
-            fingerprint: u64::from(house),
-        };
-        db::store_auctions(&db, Region::Eu, house, now, &snapshot)
-            .await
-            .unwrap();
+        seed_house(&db, house, &items).await;
     }
 
     let (_, page) = app.get("/auctions").await;
@@ -5178,6 +5161,51 @@ async fn seed_house_at(db: &sqlx::SqlitePool, house: u32, at: i64, prices: &[(u3
     db::store_auctions(db, Region::Eu, house, at, &snapshot)
         .await
         .unwrap();
+    let listings: Vec<_> = prices
+        .iter()
+        .map(|&(item, price)| (item, price, 10))
+        .collect();
+    seed_listings(db, house, at, &listings).await;
+}
+
+/// Adds listings, `(item, copper each, units)`, to EU `house`'s last dumps, made at `taken`:
+/// what crafts are priced from.
+async fn seed_listings(db: &sqlx::SqlitePool, house: u32, taken: i64, offers: &[(u32, u64, u64)]) {
+    use zesquad_core::sales::{self, Listing, TimeLeft};
+    let mut listings = match zesquad::db::last_listings(db, Region::Eu, house)
+        .await
+        .unwrap()
+    {
+        Some((_, packed)) => {
+            sales::decode(&zstd::stream::decode_all(packed.as_slice()).unwrap()).unwrap()
+        }
+        None => Vec::new(),
+    };
+    let next = listings.iter().map(|l| l.id).max().unwrap_or(0);
+    listings.extend(
+        offers
+            .iter()
+            .zip(1..)
+            .map(|(&(item, price, quantity), n)| Listing {
+                id: next + n,
+                item,
+                quantity,
+                unit_price: Some(price),
+                time_left: TimeLeft::default(),
+                commodity: true,
+            }),
+    );
+    let packed = zstd::bulk::compress(&sales::encode(&listings), 3).unwrap();
+    sqlx::query(
+        "INSERT OR REPLACE INTO auction_listings (region, house, taken, listings)
+         VALUES ('eu', ?, ?, ?)",
+    )
+    .bind(house)
+    .bind(taken)
+    .bind(packed)
+    .execute(db)
+    .await
+    .unwrap();
 }
 
 /// Stores item details: id, name, trade goods subclass (if any) and the rest of the document.
@@ -5318,6 +5346,48 @@ async fn the_cooldowns_page_prices_each_craft_in_the_house_picked() {
     let (_, page) = app.get("/auctions").await;
     assert_eq!(picked_pages(&page), ["Overview"]);
     assert!(page.contains(r#"href="/auctions/cooldowns?region=eu""#));
+}
+
+#[tokio::test]
+async fn a_craft_costs_the_same_on_its_item_page_and_the_cooldowns_page() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // Arcane Crystals: 37 at 15g and ten at 25g, so the median says 25g, but a transmute
+    // needs only one and can have it for 15g. A Thorium Bar at 1g, the Arcanite Bar at 32g.
+    let now = zesquad::db::now();
+    seed_house(
+        &db,
+        111,
+        &[(12359, 10_000), (12363, 250_000), (12360, 320_000)],
+    )
+    .await;
+    seed_listings(&db, 111, now, &[(12363, 150_000, 37)]).await;
+
+    // 32g less the 5% cut is 30g 40s, 14g 40s more than the 16g of reagents.
+    let profit = "14 g 40 s";
+    let (_, page) = app
+        .get("/auctions/cooldowns?region=eu&faction=alliance&ruleset=pve")
+        .await;
+    let row = {
+        let at = page.find("Transmute: Arcanite</a>").expect("arcanite");
+        let row = &page[at..at + page[at..].find("</tr>").unwrap()];
+        text_of(row)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    assert!(row.contains("16 g 32 g"), "{row}");
+    assert!(row.contains(profit), "{row}");
+    let page = app.get("/auctions/items/12360?region=eu&house=111").await.1;
+    let panel = &page[page.find(r#"<section class="panel crafting">"#).unwrap()..];
+    let panel = text_of(&panel[..panel.find("</section>").unwrap()])
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        panel.contains(&format!("Profit buying the reagents {profit}")),
+        "{panel}"
+    );
 }
 
 #[tokio::test]
@@ -6731,20 +6801,17 @@ async fn a_crafted_items_page_prices_its_reagents() {
         .await
         .unwrap()
         .unwrap();
-    for (item, min) in [(249_409, 9_378), (249_399, 4_200), (14342, 100_000)] {
-        sqlx::query(
-            "INSERT INTO auction_snapshots
-                 (region, house, at, item, min_price, median_price, quantity, auctions)
-             VALUES ('eu', 110, ?, ?, ?, ?, 10, 3)",
-        )
-        .bind(at)
-        .bind(item)
-        .bind(min)
-        .bind(min)
-        .execute(&db)
-        .await
-        .unwrap();
-    }
+    seed_listings(
+        &db,
+        110,
+        at,
+        &[
+            (249_409, 9_378, 10),
+            (249_399, 4_200, 10),
+            (14342, 100_000, 10),
+        ],
+    )
+    .await;
     let squash = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
     let panel = |page: &str| {
         let start = page.find(r#"<section class="panel crafting">"#)?;
@@ -6761,12 +6828,12 @@ async fn a_crafted_items_page_prices_its_reagents() {
     let text = panel(&page).expect("a crafting panel");
     assert!(text.starts_with("Crafting it Alchemy 40 "), "{text}");
     assert!(
-        text.contains("Frilled Lichen lowest listing 2 42 s 84 s Empty Vial vendor 1 4 c 4 c"),
+        text.contains("Frilled Lichen cheapest on sale 2 42 s 84 s Empty Vial vendor 1 4 c 4 c"),
         "{text}"
     );
     assert!(text.contains("Reagents 84 s 4 c"), "{text}");
     assert!(
-        text.contains("Sells for (lowest listing) 93 s 78 c"),
+        text.contains("Sells for (cheapest listing) 93 s 78 c"),
         "{text}"
     );
     assert!(
@@ -6783,7 +6850,7 @@ async fn a_crafted_items_page_prices_its_reagents() {
     );
     assert!(
         text.contains(
-            "How it's worked out The cut is 5% of each sale: Classic's, not verified on Forever."
+            "How it's worked out Reagents cost what buying them takes from the cheapest listing up;"
         ),
         "{text}"
     );
@@ -6797,7 +6864,7 @@ async fn a_crafted_items_page_prices_its_reagents() {
     let text = panel(&page).expect("a crafting panel");
     assert!(text.contains("Tailoring 250"), "{text}");
     assert!(
-        text.contains("Item 14256 lowest listing 2 not on sale"),
+        text.contains("Item 14256 cheapest on sale 2 not on sale"),
         "{text}"
     );
     assert!(

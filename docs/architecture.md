@@ -229,8 +229,8 @@ at Both or All is left out of the link, and an unknown value counts as all.
   `crafting::RECIPES`: Mooncloth, Arcanite, Forever's Legionite and Refined Deeprock Salt, as in
   [wow.gg's cooldown guide](https://wow.gg/guides/wow-forever-profession-cooldowns-goldmaking);
   the Legionite ids from [gamemaps](https://www.gamemaps.net/game/wow_forever/spells/1317279-transmute-legionite)),
-  each in the house where it pays best: the reagents at their median now against the result's
-  median less the 5% auction cut. All of them, losses too. A margin stores its product.
+  each in the house where it pays best, priced from the houses' listings as on the cooldowns
+  page (`docs/crafting.md`), less the 5% auction cut. All of them, losses too. A margin stores its product.
 
 Ranking a region reads its latest snapshots and two days of `auction_daily`, about 90k rows and
 half a second on the server, so it's stored in `auction_rankings` (`crate::ranking`) with what it
@@ -271,12 +271,13 @@ Visitors switch house with the Region and House links (`?region=&faction=&rulese
 never picked one sees the region's first house and a line asking them to pick theirs. The links between
 the pages, and from the overview when it's narrowed to one house, keep it.
 
-They look up the items they need in the house's latest snapshot of the last week (an older one
-counts as no prices, and the page says the house hasn't been collected lately) and work out
+Cooldowns and processing price from the house's listings in its last dumps, materials from its
+latest snapshot, either only from the last week (older counts as no prices, and the page says
+the house hasn't been collected lately), and work out
 what they show on the spot: no ranking is stored. Each has the overview's search box.
 
-- `/auctions/cooldowns`: each cooldown craft, priced as in `docs/crafting.md`: the reagents and
-  the result at their median now, the result's line over the last week, the profit using your
+- `/auctions/cooldowns`: each cooldown craft, priced as in `docs/crafting.md` from the house's
+  listings: the reagents and the result, the result's line over the last week, the profit using your
   own reagents and buying them, each with what it comes to a day over the cooldown, best a day
   first.
 - `/auctions/processing`: each processing recipe (smelting, bolts, leather and hides,
@@ -346,10 +347,10 @@ their notes beside them.
   the cheapest of what's on sale as a ladder. A pace left out (two landing on one step) says
   why (`pricing::fewer`). Gear gets no prices, only why, its cheapest buyouts now and the middle
   half of what most hours' gone auctions asked.
-- Crafting it (`zesquad_core::crafting`, see [`crafting.md`](crafting.md)): for a few recipes
-  picked by hand, the reagents at the house's lowest listings (or a vendor's price, from the
-  item data's `purchase_price`), what the product sells for, and the profit after the house's
-  cut, buying the reagents or using your own.
+- Crafting it (`zesquad_core::crafting`, see [`crafting.md`](crafting.md)): for the recipes
+  priced, the reagents as bought from the house's cheapest listings up (or at a vendor's price,
+  from the item data's `purchase_price`), what the product sells for at its cheapest listing,
+  and the profit after the house's cut, buying the reagents or using your own.
 - Under it, the item now in every followed house, each linking to its chart.
 
 A search from the item page (`?q=`) shows the results in place of the item, under the same

@@ -279,7 +279,8 @@ pub fn biggest(houses: &[&[ItemPrices]], n: usize) -> Vec<Market> {
     markets
 }
 
-/// A cooldown craft in one house: its reagents bought and its result sold at their median.
+/// A cooldown craft in one house: its reagents bought from the cheapest listings up and its
+/// result sold at its cheapest listing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Margin {
     /// What the craft makes: its recipe is [`crafting::recipe_for`] this.
@@ -307,17 +308,13 @@ impl Margin {
 }
 
 /// Each cooldown craft ([`crafting::cooldowns`]) whose reagents and result are all on sale
-/// in `house`. One with a vendor's reagent isn't priced: there's none yet.
+/// in `house`, priced from what's `on_sale` there as on the cooldowns page (see
+/// [`crafting::price`]). One with a vendor's reagent isn't priced: there's none yet.
 #[must_use]
-pub fn margins(house: usize, prices: &[ItemPrices]) -> Vec<Margin> {
-    let median: BTreeMap<u32, u64> = prices
-        .iter()
-        .filter(|p| p.median_price > 0)
-        .map(|p| (p.item, p.median_price))
-        .collect();
+pub fn margins(house: usize, on_sale: &crate::pricing::OnSale) -> Vec<Margin> {
     crafting::cooldowns()
         .filter_map(|(recipe, _)| {
-            let c = crafting::price(recipe, |item| median.get(&item).copied(), |_| None);
+            let c = crafting::price_on(recipe, on_sale, |_| None);
             Some(Margin {
                 craft: recipe.product,
                 house,
@@ -809,28 +806,46 @@ mod tests {
 
     #[test]
     fn crafts_cost_their_reagents_and_sell_after_the_cut() {
+        use crate::pricing::OnSale;
+        use crate::sales::{Listing, TimeLeft};
+        let on_sale = |offers: &[(u32, u64, u64)]| {
+            let listings: Vec<Listing> = offers
+                .iter()
+                .map(|&(item, unit_price, quantity)| Listing {
+                    id: 0,
+                    item,
+                    quantity,
+                    unit_price: Some(unit_price),
+                    time_left: TimeLeft::default(),
+                    commodity: true,
+                })
+                .collect();
+            OnSale::of(&listings, &crafting::items(crafting::RECIPES))
+        };
         let (mooncloth, arcanite) = (14342, 12360);
-        // Two Felcloth at 1g against a Mooncloth at 3g: 2g 85s after the cut, 85s profit.
-        // Arcanite has no Arcane Crystal on sale, so it isn't priced.
-        let prices = [
-            quote(14256, 10_000, 5),
-            quote(14342, 30_000, 5),
-            quote(12359, 5_000, 5),
-            quote(12360, 400_000, 5),
+        // Two Felcloth, one at 1g and the next at 1g 50s, against a Mooncloth at 3g: 2g 85s
+        // after the cut, 35s profit. Arcanite has no Arcane Crystal on sale, so it isn't
+        // priced.
+        let offers = [
+            (14256, 10_000, 1),
+            (14256, 15_000, 4),
+            (14342, 30_000, 5),
+            (12359, 5_000, 5),
+            (12360, 400_000, 5),
         ];
-        let found = margins(3, &prices);
+        let found = margins(3, &on_sale(&offers));
         assert_eq!(
             found,
             [Margin {
                 craft: mooncloth,
                 house: 3,
-                cost: 20_000,
+                cost: 25_000,
                 price: 30_000
             }]
         );
-        assert_eq!(found[0].profit(), 8_500);
-        let with_crystal = [prices.as_slice(), &[quote(12363, 600_000, 5)]].concat();
-        let arcanite_margin = margins(1, &with_crystal)
+        assert_eq!(found[0].profit(), 3_500);
+        let with_crystal = [offers.as_slice(), &[(12363, 600_000, 1)]].concat();
+        let arcanite_margin = margins(1, &on_sale(&with_crystal))
             .into_iter()
             .find(|m| m.craft == arcanite)
             .unwrap();

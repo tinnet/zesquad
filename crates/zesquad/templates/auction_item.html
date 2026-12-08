@@ -400,16 +400,16 @@
     </tbody>
     <tfoot>
       <tr><th scope="row" colspan="3">Reagents</th><td class="num">{% if let Some(m) = c.cost %}{% call mac::coins(m) %}{% endcall %}{% else %}unknown{% endif %}</td></tr>
-      <tr><th scope="row" colspan="3">Sells for (lowest listing{% if c.makes > 1 %}, all {{ c.makes }}{% endif %})</th><td class="num">{% if let Some(m) = c.sells_for %}{% call mac::coins(m) %}{% endcall %}{% else %}not on sale{% endif %}</td></tr>
+      <tr><th scope="row" colspan="3">Sells for (cheapest listing{% if c.makes > 1 %}, all {{ c.makes }}{% endif %})</th><td class="num">{% if let Some(m) = c.sells_for %}{% call mac::coins(m) %}{% endcall %}{% else %}not on sale{% endif %}</td></tr>
       <tr class="profit"><th scope="row" colspan="3">Profit buying the reagents</th><td class="num {% if let Some(f) = c.buying %}{{ f.class }}{% endif %}">{% if let Some(f) = c.buying %}{{ f.text }}{% if let Some(m) = f.money %}{% call mac::coins(m) %}{% endcall %}{% endif %}{% else %}unknown{% endif %}</td></tr>
       <tr class="profit"><th scope="row" colspan="3">Gain over selling your own reagents</th><td class="num {% if let Some(f) = c.own %}{{ f.class }}{% endif %}">{% if let Some(f) = c.own %}{{ f.text }}{% if let Some(m) = f.money %}{% call mac::coins(m) %}{% endcall %}{% endif %}{% else %}unknown{% endif %}</td></tr>
     </tfoot>
   </table>
   </div>
-  <p class="hint">At this house's lowest listings now, per craft, after the auction house's cut. If you farmed the reagents, read the gain over selling them.</p>
+  <p class="hint">Per craft, at what's on sale in this house now, after the auction house's cut. If you farmed the reagents, read the gain over selling them.</p>
   <details class="method">
     <summary>How it's worked out</summary>
-    <p class="hint">The cut is 5% of each sale: Classic's, not verified on Forever. Deposits aren't counted. The gain over selling your own reagents compares the product's sale with what the reagents would have fetched.</p>
+    <p class="hint">Reagents cost what buying them takes from the cheapest listing up; the product, and your own reagents, sell at the cheapest listing. The cut is 5% of each sale: Classic's, not verified on Forever. Deposits aren't counted. The cooldowns and processing pages work it out the same way.</p>
     <p class="hint doc">In full: <a href="{{ docs::CRAFTING }}">how a craft's profit is worked out and what it can't know</a>, on GitHub.</p>
   </details>
 </section>
