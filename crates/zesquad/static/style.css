@@ -375,7 +375,8 @@ details h3 { font-size: .95rem; margin: .75rem 0 .25rem; }
 .data .sub { display: block; color: var(--muted); font-size: .8rem; }
 .data th.num { text-align: right; }
 /* Price tables scroll sideways on a phone; the item names stay put. */
-.prices tbody th, .prices thead th:first-child {
+.prices tbody th, .prices thead th:first-child,
+.data.market tbody th, .data.market thead th:first-child {
   position: sticky; left: 0; z-index: 1; background: var(--card);
   box-shadow: inset 0 -1px var(--line); /* collapsed borders don't stick along */
 }
@@ -898,3 +899,23 @@ p.back a:hover { text-decoration: underline; }
 .data.figures th, .data.figures td { padding: .3rem .6rem; }
 .data.figures caption { text-align: left; color: var(--muted); padding: 0 0 .35rem; caption-side: top; max-width: 70ch; }
 .data.figures.heat th, .data.figures.heat td { padding: .3rem .4rem; }
+
+/* The pages for one house: its name beside the page's, and processing's groups in step. */
+.house-name { color: var(--muted); font-weight: 400; }
+.data.processing { table-layout: fixed; width: 100%; }
+.data.processing .col-item { width: 34%; }
+.data.market tbody th { min-width: 9rem; }
+.data.processing td.num { white-space: normal; }
+.losing { margin: .5rem 0 0; }
+.losing > summary { color: var(--muted); font-size: .85rem; cursor: pointer; }
+.jump { margin: 1rem 0; }
+/* One house's materials: a single price column, kept beside the names. */
+.one-house .table-wrap { width: fit-content; max-width: 100%; }
+.one-house .data.prices { min-width: 30rem; }
+@media (max-width: 40rem) {
+  .data.processing { table-layout: auto; width: auto; }
+  .data.processing .col-item { width: auto; }
+  /* The profits are the answer; what they're worked out from gives way on a phone. */
+  .data.decide :is(th, td):is(:nth-child(2), :nth-child(3)) { display: none; }
+  .data.decide tbody th { min-width: 7rem; }
+}

@@ -3867,15 +3867,17 @@ async fn auction_prices_are_followed_in_eu_and_us() {
         "Americas",
         "Alliance PvP",
         "Horde PvE",
-        // 45 copper, shown with a coin, and a line of the one snapshot so far.
+        // 45 copper, shown with a coin.
         "<span class=\"coin copper\">45<span class=\"visually-hidden\">c</span></span>",
-        "<svg class=\"spark\"",
         "7 days: average 45c, lowest 45c, highest 45c, 1 snapshots",
         "no data",
     ] {
         assert!(page.contains(shown), "missing {shown:?} in {page}");
     }
     assert!(!page.contains("collection is off"));
+    // One snapshot so far: no line to draw, no range to give.
+    assert!(!page.contains("<svg class=\"spark\""));
+    assert!(!page.contains(r#"class="sub range""#));
 
     // How collecting goes is folded away, but says when a house is failing (US 111 is down).
     assert!(
@@ -5209,7 +5211,7 @@ fn section_text(page: &str, start: &str) -> String {
 }
 
 #[tokio::test]
-async fn the_cooldowns_page_prices_each_craft_in_each_house() {
+async fn the_cooldowns_page_prices_each_craft_in_the_house_picked() {
     let app = app_with_auctions(false, None, false).await;
     let db = app.db().await;
     seed_items(
@@ -5217,56 +5219,102 @@ async fn the_cooldowns_page_prices_each_craft_in_each_house() {
         &[
             (14342, "Mooncloth", None, serde_json::json!({})),
             (14256, "Felcloth", None, serde_json::json!({})),
-            (12360, "Arcanite Bar", None, serde_json::json!({})),
         ],
     )
     .await;
-    // Mooncloth from two Felcloth at 1g: 3g on Horde PvP, nothing on Alliance PvP.
-    seed_house(&db, 113, &[(14256, 10_000), (14342, 30_000)]).await;
-    seed_house(&db, 110, &[(14256, 10_000)]).await;
+    // Mooncloth from two Felcloth at 1g: 3g on Horde PvP. Arcanite's bar and crystal are on
+    // sale there too, but not the bar it makes.
+    seed_house(
+        &db,
+        113,
+        &[
+            (14256, 10_000),
+            (14342, 30_000),
+            (12359, 5_000),
+            (12363, 600_000),
+        ],
+    )
+    .await;
     // Horde PvE's last snapshot is eight days old: not a price now.
     let old = zesquad::db::now() - 8 * 24 * 3_600;
     seed_house_at(&db, 114, old, &[(14256, 10_000), (14342, 30_000)]).await;
 
+    // Nothing picked yet: the region's first house, Alliance PvP, never collected here, and
+    // the page asks for the visitor's house.
     let (status, page) = app.get("/auctions/cooldowns").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(picked_pages(&page), ["Cooldowns"]);
-    assert_eq!(picked(&page), ["Europe", "Both", "All"]);
-    let mooncloth = section_text(&page, r#"<section class="overview-list craft">"#);
-    assert!(
-        mooncloth
-            .starts_with("Mooncloth Mooncloth · Tailoring 250, from 2 × Felcloth. Every 95 hours."),
-        "{mooncloth}"
-    );
-    // Buying: 3g less the 5% cut is 2g 85s, 85s more than the Felcloth; every 95 hours, 21s
-    // 47c a day. Your own Felcloth would have left 95s each after the cut: 95s, 24s a day.
-    assert!(mooncloth.contains("Horde PvP 2 g 3 g"), "{mooncloth}");
-    assert!(
-        mooncloth.contains("85 s 21s 47c a day 95 s 24s a day"),
-        "{mooncloth}"
-    );
-    assert!(
-        mooncloth.contains("Alliance PvP 2 g not on sale — —"),
-        "{mooncloth}"
-    );
-    assert!(
-        mooncloth.contains("Horde PvE not on sale not on sale — —"),
-        "{mooncloth}"
-    );
-    // The transmutes share a cooldown.
-    assert!(page.contains("Every 47 hours, shared with Transmute: Legionite."));
+    assert_eq!(picked(&page), ["Europe", "Alliance PvP"]);
+    assert!(page.contains("Pick the house you trade in"));
+    assert!(page.contains("No prices from the Alliance PvP house in the last 7 days"));
 
-    // Horde alone, its houses kept in the links to the other pages.
-    let (_, page) = app.get("/auctions/cooldowns?faction=horde").await;
-    assert_eq!(picked(&page), ["Europe", "Horde", "All"]);
-    assert!(!page.contains("Alliance PvP"));
-    assert!(page.contains(r#"href="/auctions/processing?region=eu&#38;faction=horde""#));
-    // Nothing collected in the Americas.
-    let (_, page) = app.get("/auctions/cooldowns?region=us").await;
-    assert!(page.contains("No prices yet"));
-    let (_, page) = app.get("/auctions/cooldowns").await;
-    assert!(!page.contains("No prices yet"));
-    // And from the overview.
+    // Horde PvP, picked in the link: remembered.
+    let response = app
+        .http
+        .get(format!(
+            "{}/auctions/cooldowns?region=eu&faction=horde&ruleset=pvp",
+            app.base
+        ))
+        .send()
+        .await
+        .unwrap();
+    let cookie = response.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(cookie.starts_with("zesquad_house=eu-113;"), "{cookie}");
+    let page = response.text().await.unwrap();
+    assert_eq!(picked(&page), ["Europe", "Horde PvP"]);
+    assert!(!page.contains("Pick the house you trade in"));
+    let table = {
+        let at = page.find(r#"<table class="data market decide">"#).unwrap();
+        let table = &page[at..at + page[at..].find("</table>").unwrap()];
+        text_of(table)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    // Mooncloth first, as it pays: 3g less the 5% cut is 2g 85s. Your own Felcloth would
+    // have left 95s each: 95s, 24s a day over 95 hours. Bought at 1g each: 85s, 21s 47c.
+    // Arcanite's bar isn't on sale, so it can't be priced and goes last.
+    assert!(
+        table.starts_with(
+            "Craft Reagents Sells for Profit, your own reagents Your own Profit, buying them Bought \
+             Mooncloth Tailoring 250 · from 2 × Felcloth, every 95 hours 2 g 3 g \
+             95 s 24 s a day 85 s 21 s 47 c a day"
+        ),
+        "{table}"
+    );
+    assert!(
+        table.contains("every 47 hours, shared with Transmute: Legionite"),
+        "{table}"
+    );
+    let arcanite = table.find("Transmute: Arcanite").unwrap();
+    assert!(
+        table[arcanite..].contains("60 g 50 s not on sale — —"),
+        "{table}"
+    );
+    // An item opens on the house shown.
+    assert!(page.contains(r#"href="/auctions/items/14342?region=eu&#38;house=113""#));
+    // The links to the other pages keep it.
+    assert!(
+        page.contains(r#"href="/auctions/processing?region=eu&#38;faction=horde&#38;ruleset=pvp""#)
+    );
+
+    // Remembered from the cookie.
+    let page = app
+        .get_with("/auctions/cooldowns", "zesquad_house=eu-113")
+        .await
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(picked(&page), ["Europe", "Horde PvP"]);
+    // An old snapshot isn't now.
+    let (_, page) = app
+        .get("/auctions/cooldowns?region=eu&faction=horde&ruleset=pve")
+        .await;
+    assert!(page.contains("No prices from the Horde PvE house in the last 7 days"));
+    // From the overview.
     let (_, page) = app.get("/auctions").await;
     assert_eq!(picked_pages(&page), ["Overview"]);
     assert!(page.contains(r#"href="/auctions/cooldowns?region=eu""#));
@@ -5302,23 +5350,29 @@ async fn the_processing_page_says_whether_processing_pays() {
     let (status, page) = app.get("/auctions/processing").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(picked_pages(&page), ["Processing"]);
-    // A bolt sells for 2s 85c after the cut; two Linen Cloth would have left 1s 90c: 95c
-    // more, or 85c buying them at 2s.
+    // A bolt sells for 3s, 2s 85c after the cut; two Linen Cloth would have left 1s 90c:
+    // 95c more, or 85c buying them at 2s.
     let cloth = section_text(&page, r#"id="cloth""#);
     assert!(
-        cloth.contains(
-            "Bolt of Linen Cloth from 2 × Linen Cloth · Tailoring 95 c buying 85c not on sale"
-        ),
+        cloth.contains("Bolt of Linen Cloth from 2 × Linen Cloth · Tailoring 3 s 2 s 95 c 85 c"),
         "{cloth}"
     );
-    // Curing a hide loses: 4s 75c after the cut against 9s 50c for the hide and 50c of salt.
+    // Curing a hide loses both ways (4s 75c after the cut against 9s 50c for the hide and
+    // 50c of salt), so it's folded away.
     let leather = section_text(&page, r#"id="leather""#);
     assert!(
+        leather
+            .contains("Nothing here pays in this house right now. 1 that loses either way Makes"),
+        "{leather}"
+    );
+    assert!(
         leather.contains(
-            "Cured Light Hide from Light Hide, Salt (vendor) · Leatherworking − 5 s 25 c buying −5s 75c"
+            "Cured Light Hide from Light Hide, Salt (vendor) · Leatherworking 5 s 10 s 50 c \
+             − 5 s 25 c − 5 s 75 c"
         ),
         "{leather}"
     );
+    assert!(page.contains(r##"<a class="segment" href="#cloth">Bolts of cloth</a>"##));
     // Leaded Vials were never seen, so nothing knows their price yet: they're queued to be
     // looked up with the items seen at houses.
     let queued: Option<(i64,)> = sqlx::query_as("SELECT id FROM items WHERE id = 3372")
@@ -5326,7 +5380,7 @@ async fn the_processing_page_says_whether_processing_pays() {
         .await
         .unwrap();
     assert_eq!(queued, Some((3372,)));
-    // Only what can be priced somewhere: no essences are on sale.
+    // Only what can be priced here: no essences are on sale.
     assert!(!page.contains("Medium Leather") && !page.contains("Item 2319"));
     assert!(!page.contains("<h3>Enchanting essences</h3>"));
 }
@@ -5365,17 +5419,24 @@ async fn a_materials_page_shows_that_kind_on_sale() {
     let (status, page) = app.get("/auctions/materials/cloth").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(picked_pages(&page), ["Cloth"]);
-    assert!(page.contains("<h2>Cloth</h2>"));
+    assert!(
+        page.contains("<h2>Cloth <span class=\"house-name\">· Alliance PvP, Europe</span></h2>")
+    );
     // Lowest level first; Runecloth isn't on sale, the ore isn't cloth.
     let linen = page.find(">Linen Cloth</a>").expect("linen");
     let felcloth = page.find(">Felcloth</a>").expect("felcloth");
     assert!(linen < felcloth);
     assert!(!page.contains("Runecloth") && !page.contains("Copper Ore"));
-    assert!(page.contains("Alliance PvP"));
+    // One house, so no region heading over its table.
+    assert!(!page.contains(r#"<h3 class="region">"#));
+    // An item's page opens on the house shown.
+    assert!(page.contains(r#"href="/auctions/items/2589?region=eu&#38;house=110""#));
 
-    // An item's page opens on the houses picked.
-    let (_, page) = app.get("/auctions/materials/cloth?faction=alliance").await;
-    assert!(page.contains(r#"href="/auctions/items/2589?region=eu&#38;faction=alliance""#));
+    // Another house has none.
+    let (_, page) = app
+        .get("/auctions/materials/cloth?region=eu&faction=horde&ruleset=pvp")
+        .await;
+    assert!(page.contains("No prices from the Horde PvP house"));
 
     let (_, page) = app.get("/auctions/materials/ore").await;
     assert_eq!(picked_pages(&page), ["Metal &#38; stone"]);

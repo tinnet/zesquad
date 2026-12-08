@@ -1,8 +1,10 @@
 {#- One region's price table, `r` (a `RegionPrices`): a row per item, a cell per house. Needs
-    `region_h` (the region heading's level), `spark` (the price lines'
+    `region_h` (the region heading's level, empty for none), `spark` (the price lines'
     width and height) and `led` (whether to mark the houses that lead). -#}
 {%- import "auction_macros.html" as mac %}
+{%- if !region_h.is_empty() %}
 <{{ region_h }} class="region">{{ r.region.name() }}</{{ region_h }}>
+{%- endif %}
 <div class="table-wrap">
 <table class="data prices">
   <thead>

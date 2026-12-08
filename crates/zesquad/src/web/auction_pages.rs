@@ -1,13 +1,14 @@
 //! The auction pages beside the overview: cooldown crafts, processing materials, and each kind
-//! of material's prices. Each shows one region's houses, narrowed like the overview.
+//! of material's prices. Each shows one house at a time, the one picked last: a character
+//! trades in one house, so comparing houses is left to switching between them.
 
 use std::collections::HashMap;
-use std::future::Future;
 
 use askama::Template;
 use askama_web::WebTemplate;
 use axum::extract::{Path, Query, State};
-use futures_util::{StreamExt as _, TryStreamExt as _};
+use axum::http::{HeaderMap, header};
+use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
 use sqlx::SqlitePool;
 use zesquad_core::Region;
@@ -17,10 +18,9 @@ use zesquad_core::items::Material;
 use zesquad_core::theme::Theme;
 
 use super::{
-    AppError, AppState, Choice, Figure, Filter, HOUSES_AT_ONCE, Hint, HousePrices, Lead, Nav,
-    Opens, OverviewRow, PRICE_DAYS, PriceCell, RegionPrices, Result, docs, freshness, house_series,
-    item_row, overview_region, price_cell, reagents_note, region_prices, scope_filters,
-    scope_query,
+    AppError, AppState, Choice, Figure, Filter, Hint, Lead, Nav, Opens, OverviewRow, PRICE_DAYS,
+    PriceCell, RegionPrices, Result, docs, freshness, house_series, item_row, overview_region,
+    price_cell, reagents_note, region_prices, scope_fields, scope_query,
 };
 use crate::db;
 
@@ -56,7 +56,7 @@ impl Section {
 /// The links between the auction pages, `on` picked, each keeping the region and houses.
 pub(super) fn sections(on: Section, region: Region, scope: Scope) -> Vec<Filter> {
     let choice = |s: Section| Choice {
-        label: s.label(),
+        label: s.label().into(),
         href: format!("{}?{}", s.path(), scope_query(region, scope)),
         on: s == on,
     };
@@ -85,13 +85,101 @@ pub(super) struct ScopeQuery {
     ruleset: Option<String>,
 }
 
-impl ScopeQuery {
-    fn picked(&self, default: Region) -> (Region, Scope) {
-        (
-            overview_region(self.region.as_deref(), default),
-            Scope::parse(self.faction.as_deref(), self.ruleset.as_deref()),
-        )
+/// The cookie that remembers the house picked last: `eu-113`.
+const HOUSE_COOKIE: &str = "zesquad_house";
+
+/// The scope that holds `house` alone, for links.
+fn only(house: House) -> Scope {
+    Scope {
+        faction: Some(house.faction),
+        pool: Some(house.pool),
     }
+}
+
+/// How the house shown was picked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Picked {
+    /// In the link: remember it.
+    Now,
+    /// Remembered from before.
+    Before,
+    /// Not yet: the region's first is shown, and the page asks.
+    Never,
+}
+
+/// The house a page shows: the one the link names (faction and ruleset), else the one this
+/// browser picked last if it's among those asked for, else the first of those.
+fn pick_house(query: &ScopeQuery, headers: &HeaderMap, default: Region) -> (House, Picked) {
+    let remembered = crate::auth::cookie(headers, HOUSE_COOKIE).and_then(|v| {
+        let (region, id) = v.split_once('-')?;
+        let (region, id) = (region.parse::<Region>().ok()?, id.parse::<u32>().ok()?);
+        auctions::followed().find(|h| h.region == region && h.id == id)
+    });
+    let region = match (&query.region, remembered) {
+        (None, Some(h)) => h.region,
+        (asked, _) => overview_region(asked.as_deref(), default),
+    };
+    let scope = Scope::parse(query.faction.as_deref(), query.ruleset.as_deref());
+    let mut asked = auctions::followed().filter(|h| h.region == region && scope.contains(*h));
+    if scope.faction.is_some()
+        && scope.pool.is_some()
+        && let Some(house) = asked.next()
+    {
+        return (house, Picked::Now);
+    }
+    if let Some(house) = remembered.filter(|h| h.region == region && scope.contains(*h)) {
+        return (house, Picked::Before);
+    }
+    let house = asked
+        .next()
+        .or_else(|| auctions::followed().find(|h| h.region == region))
+        .unwrap_or_else(|| auctions::followed().next().expect("houses are followed"));
+    (house, Picked::Never)
+}
+
+/// The page, with the cookie that remembers its house when the link picked it.
+fn respond(page: SectionPage, picked: Picked, headers: &HeaderMap) -> Response {
+    if picked != Picked::Now {
+        return page.into_response();
+    }
+    let cookie = format!(
+        "{HOUSE_COOKIE}={}-{}; Path=/; Max-Age=31536000; SameSite=Lax{}",
+        page.house.region.as_str(),
+        page.house.id,
+        crate::auth::secure(headers)
+    );
+    ([(header::SET_COOKIE, cookie)], page).into_response()
+}
+
+/// Switching house: the region, then its houses.
+fn house_choices(on: Section, house: House) -> Vec<Filter> {
+    let path = on.path();
+    let regions = auctions::REGIONS
+        .into_iter()
+        .map(|region| Choice {
+            label: region.name().into(),
+            href: format!("{path}?region={}", region.as_str()),
+            on: region == house.region,
+        })
+        .collect();
+    let houses = auctions::followed()
+        .filter(|h| h.region == house.region)
+        .map(|h| Choice {
+            label: h.label().into(),
+            href: format!("{path}?{}", scope_query(h.region, only(h))),
+            on: h == house,
+        })
+        .collect();
+    vec![
+        Filter {
+            label: "Region",
+            choices: regions,
+        },
+        Filter {
+            label: "House",
+            choices: houses,
+        },
+    ]
 }
 
 #[derive(Template, WebTemplate)]
@@ -99,103 +187,93 @@ impl ScopeQuery {
 pub(super) struct SectionPage {
     nav: Nav,
     on: Section,
+    house: House,
+    /// Asks the visitor to pick their house, until they have.
+    ask: bool,
     /// The links to the other auction pages.
     sections: Vec<Filter>,
-    /// Region, faction and ruleset.
+    /// Region and house.
     filters: Vec<Filter>,
-    /// When the latest snapshot of the houses shown was taken; empty without one.
+    /// The search's hidden fields, so the overview it leads back to keeps the house.
+    keep: Vec<(&'static str, String)>,
+    /// When the house's latest snapshot was taken; empty without one.
     fresh: String,
     hint: Hint,
+    /// Said instead of the page's tables when it has none, and why.
+    empty: Option<String>,
+    /// Said above them when some may be missing.
+    pending: Option<String>,
     body: Body,
 }
 
 pub(super) enum Body {
-    Cooldowns(Vec<CooldownView>),
-    /// The houses, a column each, and the groups of recipes.
-    Processing(Vec<House>, Vec<GroupView>),
+    Cooldowns(Vec<CooldownRow>),
+    Processing(Vec<GroupView>),
     Material(Vec<RegionPrices>),
 }
 
 impl SectionPage {
     fn new(
         nav: Nav,
-        on: Section,
-        (region, scope): (Region, Scope),
+        (on, house, picked): (Section, House, Picked),
         (fresh, hint): (String, Hint),
         body: Body,
     ) -> Self {
+        let scope = only(house);
         Self {
             nav,
             on,
-            sections: sections(on, region, scope),
-            filters: scope_filters(&on.path(), region, scope),
+            house,
+            ask: picked == Picked::Never,
+            sections: sections(on, house.region, scope),
+            filters: house_choices(on, house),
+            keep: scope_fields(house.region, scope),
             fresh,
             hint,
+            empty: None,
+            pending: None,
             body,
         }
     }
 
-    /// Whether there's nothing to show yet.
+    /// Whether there's nothing to show.
     fn is_empty(&self) -> bool {
         match &self.body {
-            Body::Cooldowns(c) => c
-                .iter()
-                .flat_map(|c| &c.rows)
-                .all(|r| r.cost.is_none() && r.sells.is_none()),
-            Body::Processing(_, g) => g.is_empty(),
+            Body::Cooldowns(rows) => rows.iter().all(|r| r.cost.is_none() && r.sells.is_none()),
+            Body::Processing(g) => g.is_empty(),
             Body::Material(r) => r.iter().all(|r| r.rows.is_empty()),
         }
     }
+
+    /// Says why it's empty: `none` for the house's label, or that the house has no snapshot
+    /// lately unless it was `collected`.
+    fn explain(mut self, collected: bool, none: impl FnOnce(&str) -> String) -> Self {
+        if !self.is_empty() {
+            return self;
+        }
+        let house = self.house.label();
+        self.empty = Some(if collected {
+            none(&house)
+        } else {
+            format!(
+                "No prices from the {house} house in the last {PRICE_DAYS} days: it hasn't \
+                 been collected lately."
+            )
+        });
+        self
+    }
 }
 
-/// The houses of `region` in `scope`, as followed.
-fn houses(region: Region, scope: Scope) -> Vec<House> {
-    auctions::followed()
-        .filter(|h| h.region == region && scope.contains(*h))
-        .collect()
-}
-
-/// `f` for each of `houses`, a few at a time like the overview's, in their order.
-async fn each_house<T, F, Fut>(houses: &[House], f: F) -> anyhow::Result<Vec<T>>
-where
-    F: Fn(House) -> Fut,
-    Fut: Future<Output = anyhow::Result<T>>,
-{
-    futures_util::stream::iter(houses.iter().copied().map(f))
-        .buffered(HOUSES_AT_ONCE)
-        .try_collect()
-        .await
-}
-
-/// Some items' prices in a house's latest snapshot of the last [`PRICE_DAYS`], and when it was
-/// taken; no prices when it has none that recent.
-struct Latest {
-    house: House,
-    at: Option<i64>,
-    prices: HashMap<u32, ItemPrices>,
-}
-
+/// Some items' prices in a house's latest snapshot of the last [`PRICE_DAYS`], by item, and
+/// when it was taken; `None` when it has none that recent.
 async fn latest(
     db: &SqlitePool,
-    houses: &[House],
+    house: House,
     items: &[u32],
     since: i64,
-) -> anyhow::Result<Vec<Latest>> {
-    each_house(houses, |house| async move {
-        let now = db::items_now(db, house.region, house.id, items, since).await?;
-        let (at, prices) = now.map_or((None, Vec::new()), |(at, p)| (Some(at), p));
-        Ok(Latest {
-            house,
-            at,
-            prices: prices.into_iter().map(|p| (p.item, p)).collect(),
-        })
-    })
-    .await
-}
-
-/// The freshness line for the houses in `latest`.
-fn fresh(latest: &[Latest], now: i64) -> String {
-    freshness(latest.iter().filter_map(|l| l.at).max(), None, now)
+) -> anyhow::Result<Option<(i64, HashMap<u32, ItemPrices>)>> {
+    let now = db::items_now(db, house.region, house.id, items, since).await?;
+    Ok(now.map(|(at, prices)| (at, prices.into_iter().map(|p| (p.item, p)).collect())))
 }
 
 /// Every item `recipes` use or make, once.
@@ -209,8 +287,8 @@ fn recipe_items<'a>(recipes: impl IntoIterator<Item = &'a Recipe>) -> Vec<u32> {
     ids
 }
 
-/// Prices one craft of `recipe` in a house: reagents and product at their median now, vendors'
-/// reagents at what vendors charge.
+/// Prices one craft of `recipe`: reagents and product at their median now, vendors' reagents
+/// at what vendors charge.
 fn costing(
     recipe: &Recipe,
     now: &HashMap<u32, ItemPrices>,
@@ -253,60 +331,60 @@ async fn known(db: &SqlitePool, ids: &[u32]) -> anyhow::Result<HashMap<u32, db::
         .collect())
 }
 
-/// An item as a row's head, without figures, its page opening in `region` and `scope`.
-fn head(
+/// A recipe's product as a row's head, opening on `house`, with `note` under it: named after
+/// the recipe while the item's own name isn't known (`Mooncloth`, not `Item 14342`).
+fn recipe_head(
     known: &HashMap<u32, db::FoundItem>,
-    item: u32,
-    (region, scope): (Region, Scope),
+    recipe: &Recipe,
+    house: House,
+    note: String,
 ) -> OverviewRow {
-    item_row(
+    let row = item_row(
         known,
-        item,
-        Opens::Scope(region, scope),
+        recipe.product,
+        Opens::House(house),
         (String::new(), ""),
         Vec::new(),
-    )
+    );
+    OverviewRow {
+        name: if known.contains_key(&recipe.product) {
+            row.name.clone()
+        } else {
+            recipe.name.to_owned()
+        },
+        note,
+        ..row
+    }
+}
+
+/// A gain or loss, with what it comes to a day over a cooldown under it.
+fn with_per_day(amount: i64, cooldown: Cooldown) -> Figure {
+    let daily = cooldown.per_day(amount);
+    Figure {
+        sub_money: Some((
+            if daily < 0 { "−" } else { "" },
+            Money::brief(daily.unsigned_abs()),
+            "a day",
+        )),
+        ..Figure::signed(amount)
+    }
 }
 
 // ---- cooldowns ----
 
-pub(super) struct CooldownView {
-    item: OverviewRow,
-    /// The recipe's name and who can make it: `Transmute: Arcanite · Alchemy 275`.
-    recipe: String,
-    from: String,
-    /// `Every 47 hours, shared with Transmute: Legionite.`
-    every: String,
-    rows: Vec<CooldownRow>,
-}
-
 pub(super) struct CooldownRow {
-    house: House,
+    /// The product, with its recipe and cooldown under it.
+    item: OverviewRow,
     cost: Option<Money>,
     /// The product's price now and over the last days.
     sells: Option<PriceCell>,
-    buying: Option<Figure>,
     own: Option<Figure>,
-}
-
-/// A gain or loss as text, brief: `−4s 75c`, `1g 20s`.
-fn signed_text(copper: i64) -> String {
-    let sign = if copper < 0 { "−" } else { "" };
-    format!("{sign}{}", Money::brief(copper.unsigned_abs()).text())
-}
-
-/// A profit and, under it, what it comes to a day over the cooldown.
-fn per_day(amount: Option<i64>, cooldown: Cooldown) -> Option<Figure> {
-    let amount = amount?;
-    Some(Figure {
-        sub: format!("{} a day", signed_text(cooldown.per_day(amount))),
-        ..Figure::signed(amount)
-    })
+    buying: Option<Figure>,
 }
 
 /// How often `recipe` can be made, and what shares the wait.
 fn every(recipe: &Recipe, cooldown: Cooldown) -> String {
-    let mut line = format!("Every {} hours", cooldown.hours);
+    let mut line = format!("every {} hours", cooldown.hours);
     if let Some(shared) = cooldown.shared {
         let others: Vec<&str> = craft::cooldowns()
             .filter(|(r, c)| r.product != recipe.product && c.shared == Some(shared))
@@ -317,58 +395,57 @@ fn every(recipe: &Recipe, cooldown: Cooldown) -> String {
             line.push_str(&others.join(" and "));
         }
     }
-    line.push('.');
     line
 }
 
 pub(super) async fn cooldowns_page(
     State(state): State<AppState>,
     nav: Nav,
+    headers: HeaderMap,
     Query(query): Query<ScopeQuery>,
-) -> Result<SectionPage> {
+) -> Result<Response> {
     let now = db::now();
     let since = now - PRICE_DAYS * auctions::DAY;
-    let picked = query.picked(state.default_region);
-    let shown = houses(picked.0, picked.1);
+    let (house, picked) = pick_house(&query, &headers, state.default_region);
     let recipes: Vec<(&Recipe, Cooldown)> = craft::cooldowns().collect();
     let ids = recipe_items(recipes.iter().map(|(r, _)| *r));
     let products: Vec<u32> = recipes.iter().map(|(r, _)| r.product).collect();
     let db = &state.db;
     let (latest, series, known, vendor) = tokio::try_join!(
-        latest(db, &shown, &ids, since),
-        each_house(&shown, |house| house_series(db, house, &products, since)),
+        latest(db, house, &ids, since),
+        house_series(db, house, &products, since),
         known(db, &ids),
         vendor_prices(db, recipes.iter().map(|(r, _)| *r)),
     )?;
-    let crafts = recipes
+    let (at, prices) = latest.unzip();
+    let prices = prices.unwrap_or_default();
+    let mut rows: Vec<(Option<i64>, CooldownRow)> = recipes
         .iter()
-        .map(|&(recipe, cooldown)| CooldownView {
-            item: head(&known, recipe.product, picked),
-            recipe: format!("{} · {}", recipe.name, recipe.made_by()),
-            from: reagents_note(recipe, &known),
-            every: every(recipe, cooldown),
-            rows: latest
-                .iter()
-                .zip(&series)
-                .map(|(l, p)| {
-                    let c = costing(recipe, &l.prices, &vendor);
-                    CooldownRow {
-                        house: l.house,
-                        cost: c.cost.map(Money::from_copper),
-                        sells: price_cell(recipe.product, &p.series, &p.sold, (since, now)),
-                        buying: per_day(c.buying, cooldown),
-                        own: per_day(c.own, cooldown),
-                    }
-                })
-                .collect(),
+        .map(|&(recipe, cooldown)| {
+            let c = costing(recipe, &prices, &vendor);
+            let note = format!(
+                "{} · {}, {}",
+                recipe.made_by(),
+                reagents_note(recipe, &known),
+                every(recipe, cooldown)
+            );
+            let row = CooldownRow {
+                item: recipe_head(&known, recipe, house, note),
+                cost: c.cost.map(Money::from_copper),
+                sells: price_cell(recipe.product, &series.series, &series.sold, (since, now)),
+                own: c.own.map(|o| with_per_day(o, cooldown)),
+                buying: c.buying.map(|b| with_per_day(b, cooldown)),
+            };
+            (c.own.map(|o| cooldown.per_day(o)), row)
         })
         .collect();
+    // What pays most a day first; what can't be priced last.
+    rows.sort_by_key(|&(daily, _)| std::cmp::Reverse(daily));
     let hint = Hint {
-        read: format!(
-            "What each cooldown craft makes in {}: buying the reagents, or using your own \
-             instead of selling them, and what that comes to a day over the cooldown.",
-            picked.1.houses()
-        ),
+        read: "What each cooldown craft makes in this house, best a day first: using reagents \
+               of your own instead of selling them, or buying them, and what that comes to a \
+               day over the cooldown."
+            .to_owned(),
         method: format!(
             "Reagents and results at their typical price now (the median of what's on sale), \
              reagents vendors sell at the vendor's price, the result less the auction house's \
@@ -378,13 +455,16 @@ pub(super) async fn cooldowns_page(
         ),
         doc: Some((docs::CRAFTING, "how a craft's profit is worked out")),
     };
-    Ok(SectionPage::new(
+    let page = SectionPage::new(
         nav,
-        Section::Cooldowns,
-        picked,
-        (fresh(&latest, now), hint),
-        Body::Cooldowns(crafts),
-    ))
+        (Section::Cooldowns, house, picked),
+        (freshness(at, None, now), hint),
+        Body::Cooldowns(rows.into_iter().map(|(_, r)| r).collect()),
+    )
+    .explain(at.is_some(), |house| {
+        format!("None of these crafts' reagents and results are on sale in the {house} house.")
+    });
+    Ok(respond(page, picked, &headers))
 }
 
 // ---- processing ----
@@ -392,65 +472,81 @@ pub(super) async fn cooldowns_page(
 pub(super) struct GroupView {
     slug: &'static str,
     name: &'static str,
+    /// What pays one way or the other, best first.
     rows: Vec<ProcessRow>,
+    /// What loses both ways, folded away.
+    losing: Vec<ProcessRow>,
 }
 
 pub(super) struct ProcessRow {
-    /// The product, with the recipe under its name.
+    /// The product, with its recipe under it.
     item: OverviewRow,
-    /// Per house: using your own reagents, with buying them under it; `None` when a price is
-    /// missing.
-    cells: Vec<Option<Figure>>,
+    /// What a craft's results sell for, before the cut.
+    sells: Money,
+    /// What its materials cost to buy.
+    cost: Money,
+    /// Using your own materials instead of selling them.
+    own: Figure,
+    /// Buying the materials.
+    buying: Figure,
 }
 
 pub(super) async fn processing_page(
     State(state): State<AppState>,
     nav: Nav,
+    headers: HeaderMap,
     Query(query): Query<ScopeQuery>,
-) -> Result<SectionPage> {
+) -> Result<Response> {
     let now = db::now();
     let since = now - PRICE_DAYS * auctions::DAY;
-    let picked = query.picked(state.default_region);
-    let shown = houses(picked.0, picked.1);
+    let (house, picked) = pick_house(&query, &headers, state.default_region);
     let ids = recipe_items(Group::ALL.into_iter().flat_map(craft::processing));
     let db = &state.db;
     let (latest, known, vendor) = tokio::try_join!(
-        latest(db, &shown, &ids, since),
+        latest(db, house, &ids, since),
         known(db, &ids),
         vendor_prices(db, Group::ALL.into_iter().flat_map(craft::processing)),
     )?;
+    let (at, prices) = latest.unzip();
+    let prices = prices.unwrap_or_default();
     let groups = Group::ALL
         .into_iter()
-        .map(|group| GroupView {
-            slug: group.slug(),
-            name: group.name(),
-            rows: craft::processing(group)
-                .map(|recipe| ProcessRow {
-                    item: OverviewRow {
-                        note: format!("{} · {}", reagents_note(recipe, &known), recipe.made_by()),
-                        ..head(&known, recipe.product, picked)
-                    },
-                    cells: latest
-                        .iter()
-                        .map(|l| {
-                            let c = costing(recipe, &l.prices, &vendor);
-                            Some(Figure {
-                                sub: format!("buying {}", signed_text(c.buying?)),
-                                ..Figure::signed(c.own?)
-                            })
-                        })
-                        .collect(),
+        .filter_map(|group| {
+            // Only recipes priced here: most of a quiet house's aren't.
+            let mut costed: Vec<(i64, i64, ProcessRow)> = craft::processing(group)
+                .filter_map(|recipe| {
+                    let c = costing(recipe, &prices, &vendor);
+                    let (own, buying) = (c.own?, c.buying?);
+                    let note = format!("{} · {}", reagents_note(recipe, &known), recipe.made_by());
+                    let row = ProcessRow {
+                        item: recipe_head(&known, recipe, house, note),
+                        sells: Money::brief(c.sells_for?),
+                        cost: Money::brief(c.cost?),
+                        own: Figure::signed(own),
+                        buying: Figure::signed(buying),
+                    };
+                    Some((own, buying, row))
                 })
-                // Only recipes priced in some house: most of a quiet house's aren't.
-                .filter(|row| row.cells.iter().any(Option::is_some))
-                .collect(),
+                .collect();
+            if costed.is_empty() {
+                return None;
+            }
+            costed.sort_by_key(|&(own, buying, _)| std::cmp::Reverse(own.max(buying)));
+            let (rows, losing): (Vec<_>, Vec<_>) = costed
+                .into_iter()
+                .partition(|&(own, buying, _)| own >= 0 || buying >= 0);
+            Some(GroupView {
+                slug: group.slug(),
+                name: group.name(),
+                rows: rows.into_iter().map(|(_, _, r)| r).collect(),
+                losing: losing.into_iter().map(|(_, _, r)| r).collect(),
+            })
         })
-        .filter(|g| !g.rows.is_empty())
         .collect();
     let hint = Hint {
-        read: "Whether turning a material into another pays: what the result sells for against \
-               selling the materials as they are, per craft. Under it, the profit buying the \
-               materials instead."
+        read: "Whether turning a material into another pays in this house, best first: \
+               against selling the materials as they are, and buying them. What loses both \
+               ways is folded under each group."
             .to_owned(),
         method: format!(
             "Materials and results at their typical price now (the median of what's on sale), \
@@ -460,13 +556,16 @@ pub(super) async fn processing_page(
         ),
         doc: Some((docs::CRAFTING, "how a craft's profit is worked out")),
     };
-    Ok(SectionPage::new(
+    let page = SectionPage::new(
         nav,
-        Section::Processing,
-        picked,
-        (fresh(&latest, now), hint),
-        Body::Processing(shown, groups),
-    ))
+        (Section::Processing, house, picked),
+        (freshness(at, None, now), hint),
+        Body::Processing(groups),
+    )
+    .explain(at.is_some(), |house| {
+        format!("No recipe here has its materials and results on sale in the {house} house.")
+    });
+    Ok(respond(page, picked, &headers))
 }
 
 // ---- materials ----
@@ -474,49 +573,66 @@ pub(super) async fn processing_page(
 pub(super) async fn material_page(
     State(state): State<AppState>,
     nav: Nav,
+    headers: HeaderMap,
     Path(slug): Path<String>,
     Query(query): Query<ScopeQuery>,
-) -> Result<SectionPage> {
+) -> Result<Response> {
     let material = Material::parse(&slug).ok_or(AppError::NotFound)?;
     let now = db::now();
     let since = now - PRICE_DAYS * auctions::DAY;
-    let (region, scope) = query.picked(state.default_region);
-    let shown = houses(region, scope);
+    let (house, picked) = pick_house(&query, &headers, state.default_region);
     let db = &state.db;
-    let mut found = db::trade_goods(db, material.subclass()).await?;
+    let (mut found, counts) = tokio::try_join!(
+        db::trade_goods(db, material.subclass()),
+        db::item_counts(db)
+    )?;
     // Only what's on sale now: the item data knows every cloth ever made.
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
-    let latest = latest(db, &shown, &ids, since).await?;
-    found.retain(|f| latest.iter().any(|l| l.prices.contains_key(&f.id)));
+    let (at, prices) = latest(db, house, &ids, since).await?.unzip();
+    let prices = prices.unwrap_or_default();
+    found.retain(|f| prices.contains_key(&f.id));
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
-    let prices: Vec<HousePrices> =
-        each_house(&shown, |house| house_series(db, house, &ids, since)).await?;
+    let series = house_series(db, house, &ids, since).await?;
     let regions = region_prices(
         &found,
-        &prices,
+        std::slice::from_ref(&series),
         (since, now),
-        &Lead::filtered(region, scope),
-        |item, region| Opens::Scope(region, scope).href(item),
+        &Lead::filtered(house.region, only(house)),
+        |item, _| Opens::House(house).href(item),
     );
+    let name = material.name().to_lowercase();
     let hint = Hint {
         read: format!(
-            "Every {} item on sale now in {}, lowest level first: its typical price per unit \
-             (the median of what's on sale), how it moved over the last {PRICE_DAYS} days, its \
-             lowest and highest, and about how many sell a day.",
-            material.name().to_lowercase(),
-            scope.houses()
+            "Every {name} item on sale now in this house, lowest level first: its typical \
+             price per unit (the median of what's on sale), how it moved over the last \
+             {PRICE_DAYS} days, its lowest and highest, and about how many sell a day."
         ),
-        method: "Items are the item data's trade goods of this kind, so one shows up once its \
-                 details have been looked up. Sold means gone between hourly dumps while it \
-                 still had hours left, so bought or cancelled."
+        method: "Items are the item data's trade goods of this kind. Sold means gone between \
+                 hourly dumps while it still had hours left, so bought or cancelled."
             .to_owned(),
         doc: Some((docs::SALES, "how sales are estimated")),
     };
-    Ok(SectionPage::new(
+    let known = counts.forever + counts.classic + counts.missing;
+    let looking_up = known < counts.seen;
+    let mut page = SectionPage::new(
         nav,
-        Section::Material(material),
-        (region, scope),
-        (fresh(&latest, now), hint),
+        (Section::Material(material), house, picked),
+        (freshness(at, None, now), hint),
         Body::Material(regions),
-    ))
+    )
+    .explain(at.is_some(), |house| {
+        if looking_up {
+            format!("No {name} identified on sale in the {house} house yet.")
+        } else {
+            format!("No {name} is on sale in the {house} house right now.")
+        }
+    });
+    if looking_up {
+        page.pending = Some(format!(
+            "Item details are still being looked up ({known} of {} so far), so some {name} \
+             may be missing.",
+            counts.seen
+        ));
+    }
+    Ok(respond(page, picked, &headers))
 }

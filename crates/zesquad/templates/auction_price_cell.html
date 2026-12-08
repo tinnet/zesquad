@@ -9,6 +9,8 @@
           <circle cx="{{ line.last_x }}" cy="{{ line.last_y }}" r="2.5"/>
         </svg>
         {%- endif %}
-        <span class="sub range">{% call mac::coins(c.low) %}{% endcall %} – {% call mac::coins(c.high) %}{% endcall %}</span>
+        {%- if let Some((low, high)) = c.range %}
+        <span class="sub range">{% call mac::coins(low) %}{% endcall %} – {% call mac::coins(high) %}{% endcall %}</span>
+        {%- endif %}
         {%- if let Some(n) = c.sold %}<span class="sub sold">{{ n }} sold a day</span>{% endif %}
       </td>

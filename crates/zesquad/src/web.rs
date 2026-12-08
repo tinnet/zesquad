@@ -3038,8 +3038,8 @@ const ICON_SIZE: u32 = 36;
 struct PriceCell {
     /// The latest snapshot's median.
     now: Money,
-    low: Money,
-    high: Money,
+    /// The lowest and highest median, when they differ.
+    range: Option<(Money, Money)>,
     /// For the tooltip.
     summary: String,
     line: Option<Sparkline>,
@@ -3302,8 +3302,7 @@ fn price_cell(
     let &(_, latest) = points.last()?;
     Some(PriceCell {
         now: Money::from_copper(latest),
-        low: Money::brief(r.min),
-        high: Money::brief(r.max),
+        range: (r.min < r.max).then(|| (Money::brief(r.min), Money::brief(r.max))),
         summary: format!(
             "{PRICE_DAYS} days: average {}, lowest {}, highest {}, {} snapshots{}",
             auctions::money(r.avg),
@@ -3314,7 +3313,10 @@ fn price_cell(
                 .as_ref()
                 .map_or_else(String::new, |n| format!(", about {n} sold a day")),
         ),
-        line: sparkline(&points, since, now, SPARK_WIDTH, SPARK_HEIGHT, SPARK_PAD),
+        // One point is a dot, not a line.
+        line: (points.len() > 1)
+            .then(|| sparkline(&points, since, now, SPARK_WIDTH, SPARK_HEIGHT, SPARK_PAD))
+            .flatten(),
         // `<1` is already a bound; an estimate of a number gets `≈`.
         sold: per_day.map(|n| {
             if n.starts_with('<') {
@@ -4754,7 +4756,7 @@ struct Filter {
 }
 
 struct Choice {
-    label: &'static str,
+    label: std::borrow::Cow<'static, str>,
     /// The overview with this picked and the other filters as they are.
     href: String,
     on: bool,
@@ -4811,7 +4813,7 @@ fn scope_filters(path: &str, region: Region, scope: auctions::Scope) -> Vec<Filt
     let regions = auctions::REGIONS
         .into_iter()
         .map(|r| Choice {
-            label: r.name(),
+            label: r.name().into(),
             href: overview_href(r, scope),
             on: r == region,
         })
@@ -4819,7 +4821,7 @@ fn scope_filters(path: &str, region: Region, scope: auctions::Scope) -> Vec<Filt
     let factions = [None, Some(Faction::Alliance), Some(Faction::Horde)]
         .into_iter()
         .map(|faction| Choice {
-            label: faction.map_or("Both", Faction::name),
+            label: faction.map_or("Both", Faction::name).into(),
             href: overview_href(region, Scope { faction, ..scope }),
             on: faction == scope.faction,
         })
@@ -4827,7 +4829,7 @@ fn scope_filters(path: &str, region: Region, scope: auctions::Scope) -> Vec<Filt
     let pools = [None, Some(Pool::Pvp), Some(Pool::Pve)]
         .into_iter()
         .map(|pool| Choice {
-            label: pool.map_or("All", Pool::name),
+            label: pool.map_or("All", Pool::name).into(),
             href: overview_href(region, Scope { pool, ..scope }),
             on: pool == scope.pool,
         })
@@ -4935,6 +4937,8 @@ struct Figure {
     was: Option<Money>,
     /// A line under it; may be empty.
     sub: String,
+    /// Money in a line under it, between a sign and words: `−2s 40c a day`.
+    sub_money: Option<(&'static str, Money, &'static str)>,
 }
 
 impl Figure {
@@ -4949,6 +4953,7 @@ impl Figure {
             class,
             was: None,
             sub: String::new(),
+            sub_money: None,
         }
     }
 
@@ -4972,6 +4977,7 @@ impl Figure {
             class,
             was: None,
             sub: String::new(),
+            sub_money: None,
         }
     }
 }

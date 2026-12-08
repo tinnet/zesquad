@@ -52,5 +52,6 @@
 {%- macro figure(f) -%}
 <td class="num {{ f.class }}">{{ f.text }}{% if let Some(money) = f.money %}{% call coins(money) %}{% endcall %}{% endif %}
   {%- if !f.sub.is_empty() %} <span class="sub">{{ f.sub }}</span>{% endif %}
+  {%- if let Some((sign, money, after)) = f.sub_money %} <span class="sub">{{ sign }}{% call coins(money) %}{% endcall %} {{ after }}</span>{% endif %}
   {%- if let Some(w) = f.was %} <span class="sub was">from {% call coins(w) %}{% endcall %}</span>{% endif %}</td>
 {%- endmacro -%}

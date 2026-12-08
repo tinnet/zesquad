@@ -264,23 +264,35 @@ check; the house's snapshots stay.
 ### Cooldowns, processing and materials
 
 Three more pages hang off `/auctions` (`web/auction_pages.rs`), linked from a row above the
-overview and from each other. Each shows one region's houses and has the overview's Region,
-Faction and Ruleset filters, which the links between them keep. They look up the items they need in
-each house's latest snapshot of the last week (an older one counts as no prices) and work out
-what they show on the spot: no ranking is stored.
+overview and from each other. Each shows one house: a character trades in one house and can't
+move its materials to another, so the pages answer for that house rather than compare houses.
+Visitors switch house with the Region and House links (`?region=&faction=&ruleset=`); the one
+picked in a link is remembered in the `zesquad_house` cookie (`eu-113`), and a visitor who has
+never picked one sees the region's first house and is asked to pick theirs. The links between
+the pages, and from the overview when it's narrowed to one house, keep it.
 
-- `/auctions/cooldowns`: each cooldown craft in each house, priced as in `docs/crafting.md`:
-  the reagents and the result at their median now, the result's line over the last week, the
-  profit buying the reagents and using your own, and each a day over the cooldown.
+They look up the items they need in the house's latest snapshot of the last week (an older one
+counts as no prices, and the page says the house hasn't been collected lately) and work out
+what they show on the spot: no ranking is stored. Each has the overview's search box.
+
+- `/auctions/cooldowns`: each cooldown craft, priced as in `docs/crafting.md`: the reagents and
+  the result at their median now, the result's line over the last week, the profit using your
+  own reagents and buying them, each with what it comes to a day over the cooldown, best a day
+  first.
 - `/auctions/processing`: each processing recipe (smelting, bolts, leather and hides,
-  essences, enchanting and alchemy reagents) per house: what processing gains over selling the
-  material as it is, and under it the profit buying it. Recipes not priced in any house shown
-  are left out.
+  essences, enchanting and alchemy reagents): what it sells for, what its materials cost, what
+  processing gains over selling the materials as they are, and the profit buying them. Best
+  first in each group; what loses both ways is folded under the group, and recipes not priced
+  in the house are left out.
 - `/auctions/materials/{cloth,leather,metal,herbs,elemental,enchanting}` (also `ore` and
   `herb`): the item data's trade goods of that subclass (`items.class_id` 7, `subclass_id`
-  from `zesquad_core::items::Material`) on sale now in a house shown, lowest item level first,
-  in the same table as a search. No hand-picked lists, so a new Forever material shows up once its
-  details are looked up.
+  from `zesquad_core::items::Material`) on sale now in the house, lowest item level first, in
+  the same table as a search. No hand-picked lists, so a new Forever material shows up once its
+  details are looked up; until every item seen has been, the page says some may be missing.
+
+On a phone the cooldowns and processing tables drop the columns the profits are worked out
+from, so the profits fit beside the names. A price cell draws its line and its range only once
+there are two prices to draw.
 
 ### An item's page
 

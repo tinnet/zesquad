@@ -1,84 +1,121 @@
 {% extends "base.html" %}
 {%- import "auction_macros.html" as mac %}
-{% block title %}{{ on.label() }} · Auction house · zesquad{% endblock %}
-{#- Tables of houses and prices: they get the room. #}
+{% block title %}{{ on.label() }} · {{ house.label() }} · Auction house · zesquad{% endblock %}
+{#- Tables of prices: they get the room. #}
 {% block body_class %} class="wide"{% endblock %}
+
+{#- A processing table's rows, `rows` (`ProcessRow`s). -#}
+{%- macro process_rows(rows) %}
+<table class="data market processing decide">
+  <colgroup><col class="col-item"><col><col><col><col></colgroup>
+  <thead>
+    <tr><th>Makes</th><th class="num">Sells for</th><th class="num">Materials</th><th class="num"><span class="col-wide">Profit, your own materials</span><span class="col-phone">Your own</span></th><th class="num"><span class="col-wide">Profit, buying them</span><span class="col-phone">Bought</span></th></tr>
+  </thead>
+  <tbody>
+    {%- for row in rows %}
+    <tr>
+      <th scope="row"{% if !row.item.quality.is_empty() %} class="q-{{ row.item.quality }}"{% endif %}>{% call mac::item(row.item) %}{% endcall %}</th>
+      <td class="num">{% call mac::coins(row.sells) %}{% endcall %}</td>
+      <td class="num">{% call mac::coins(row.cost) %}{% endcall %}</td>
+      {% call mac::figure(row.own) %}{% endcall %}
+      {% call mac::figure(row.buying) %}{% endcall %}
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+{%- endmacro -%}
 
 {% block content %}
 {%- let spark = (super::SPARK_WIDTH, super::SPARK_HEIGHT) %}
 <h1>Auction house</h1>
+
+{#- Searching leads to the overview's results, for this house. -#}
+<form id="auction-search" method="get" action="/auctions" class="add row" role="search">
+  <label class="grow">
+    <span class="visually-hidden">Search items</span>
+    <input type="search" name="q" placeholder="Search items by name" autocomplete="off" aria-keyshortcuts="/">
+  </label>
+  {%- for (k, v) in keep %}
+  <input type="hidden" name="{{ k }}" value="{{ v }}">
+  {%- endfor %}
+  <button type="submit">Search</button>
+</form>
+
 {%- call mac::links(sections, " auction-pages") %}{% endcall %}
-<h2>{{ on.label() }}</h2>
+<h2>{{ on.label() }} <span class="house-name">· {{ house.label() }}, {{ house.region.name() }}</span></h2>
+{%- call mac::links(filters, "") %}{% endcall %}
+{%- if ask %}
+<p class="hint">Showing the {{ house.label() }} house. Pick the house you trade in: these pages remember it.</p>
+{%- endif %}
 {%- if !fresh.is_empty() %}
 <p class="hint fresh">{{ fresh }}</p>
 {%- endif %}
-{%- call mac::links(filters, "") %}{% endcall %}
 {%- call mac::hint(hint, "") %}{% endcall %}
-
-{%- if self.is_empty() %}
-<p class="empty">No prices yet: these houses haven't been collected, or nothing here is on sale.</p>
+{%- if let Some(p) = pending %}
+<p class="hint">{{ p }}</p>
 {%- endif %}
 
+{%- if let Some(e) = empty %}
+<p class="empty">{{ e }}</p>
+{%- else %}
 {%- match body %}
-{%- when Body::Cooldowns(crafts) %}
-{%- for c in crafts %}
-<section class="overview-list craft">
-  <h3{% if !c.item.quality.is_empty() %} class="q-{{ c.item.quality }}"{% endif %}>{% call mac::item(c.item) %}{% endcall %}</h3>
-  <p class="hint">{{ c.recipe }}, {{ c.from }}. {{ c.every }}</p>
-  <div class="table-wrap">
-  <table class="data market">
-    <thead>
-      <tr><th>House</th><th class="num">Reagents</th><th class="num">Sells for</th><th class="num">Buying them</th><th class="num">Your own</th></tr>
-    </thead>
-    <tbody>
-      {%- for r in c.rows %}
-      <tr>
-        <th scope="row" class="faction-{{ r.house.faction.name()|lower }}">{{ r.house.label() }}</th>
-        <td class="num">{% if let Some(money) = r.cost %}{% call mac::coins(money) %}{% endcall %}{% else %}<span class="sub">not on sale</span>{% endif %}</td>
-        {%- if let Some(c) = r.sells %}
-        {% include "auction_price_cell.html" %}
-        {%- else %}
-        <td class="num"><span class="sub">not on sale</span></td>
-        {%- endif %}
-        {%- if let Some(f) = r.buying %}{% call mac::figure(f) %}{% endcall %}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
-        {%- if let Some(f) = r.own %}{% call mac::figure(f) %}{% endcall %}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
-      </tr>
-      {%- endfor %}
-    </tbody>
-  </table>
-  </div>
-</section>
-{%- endfor %}
-{%- when Body::Processing(houses, groups) %}
+{%- when Body::Cooldowns(rows) %}
+<div class="table-wrap">
+<table class="data market decide">
+  <thead>
+    <tr><th>Craft</th><th class="num">Reagents</th><th class="num">Sells for</th><th class="num"><span class="col-wide">Profit, your own reagents</span><span class="col-phone">Your own</span></th><th class="num"><span class="col-wide">Profit, buying them</span><span class="col-phone">Bought</span></th></tr>
+  </thead>
+  <tbody>
+    {%- for r in rows %}
+    <tr>
+      <th scope="row"{% if !r.item.quality.is_empty() %} class="q-{{ r.item.quality }}"{% endif %}>{% call mac::item(r.item) %}{% endcall %}</th>
+      <td class="num">{% if let Some(money) = r.cost %}{% call mac::coins(money) %}{% endcall %}{% else %}<span class="sub">not on sale</span>{% endif %}</td>
+      {%- if let Some(c) = r.sells %}
+      {% include "auction_price_cell.html" %}
+      {%- else %}
+      <td class="num"><span class="sub">not on sale</span></td>
+      {%- endif %}
+      {%- if let Some(f) = r.own %}{% call mac::figure(f) %}{% endcall %}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
+      {%- if let Some(f) = r.buying %}{% call mac::figure(f) %}{% endcall %}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+</div>
+{%- when Body::Processing(groups) %}
+<nav class="segmented jump" aria-label="Groups">
+  <span class="segmented-label">Jump to</span>
+  {%- for g in groups %}
+  <a class="segment" href="#{{ g.slug }}">{{ g.name }}</a>
+  {%- endfor %}
+</nav>
 {%- for g in groups %}
 <section class="overview-list" id="{{ g.slug }}">
   <h3>{{ g.name }}</h3>
-  <div class="table-wrap">
-  <table class="data market">
-    <thead>
-      <tr><th>Makes</th>{% for h in houses %}<th class="num faction-{{ h.faction.name()|lower }}">{{ h.label() }}</th>{% endfor %}</tr>
-    </thead>
-    <tbody>
-      {%- for row in g.rows %}
-      <tr>
-        <th scope="row"{% if !row.item.quality.is_empty() %} class="q-{{ row.item.quality }}"{% endif %}>{% call mac::item(row.item) %}{% endcall %}</th>
-        {%- for cell in row.cells %}
-        {%- if let Some(f) = cell %}{% call mac::figure(f) %}{% endcall %}{% else %}<td class="num"><span class="sub">not on sale</span></td>{% endif %}
-        {%- endfor %}
-      </tr>
-      {%- endfor %}
-    </tbody>
-  </table>
-  </div>
+  {%- if g.rows.is_empty() %}
+  <p class="empty">Nothing here pays in this house right now.</p>
+  {%- else %}
+  <div class="table-wrap">{% call process_rows(g.rows.as_slice()) %}{% endcall %}</div>
+  {%- endif %}
+  {%- if !g.losing.is_empty() %}
+  <details class="losing">
+    <summary>{{ g.losing.len() }} that lose{% if g.losing.len() == 1 %}s{% endif %} either way</summary>
+    <div class="table-wrap">{% call process_rows(g.losing.as_slice()) %}{% endcall %}</div>
+  </details>
+  {%- endif %}
 </section>
 {%- endfor %}
 {%- when Body::Material(regions) %}
-{%- let region_h = "h3" %}
+{%- let region_h = "" %}
 {%- let led = false %}
+<div class="one-house">
 {%- for r in regions %}
 {%- if !r.rows.is_empty() %}
 {% include "auction_price_table.html" %}
 {%- endif %}
 {%- endfor %}
+</div>
 {%- endmatch %}
+{%- endif %}
+<script src="{{ crate::assets::base() }}/search-key.js" defer></script>
 {% endblock %}
