@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{%- import "auction_macros.html" as mac %}
 {% block title %}{{ head.name }} · Auction house · zesquad{% endblock %}
 {#- The auction pages are tables and charts: they get the room. #}
 {% block body_class %} class="wide"{% endblock %}
@@ -12,12 +13,6 @@
   {%- include "card_meta.html" %}
 {%- endblock %}
 
-{#- Money as the game shows it, like the auction page's. -#}
-{%- macro coins(m) -%}
-<span class="money">
-{%- for (n, coin, letter) in m.coins() %}{% if !loop.first %} {% endif %}<span class="coin {{ coin }}">{{ n }}<span class="visually-hidden">{{ letter }}</span></span>{% endfor -%}
-</span>
-{%- endmacro -%}
 
 {% block content %}
 {% include "auction_item_head.html" %}
@@ -32,7 +27,7 @@
   <div class="grow">
     <h1{% if !head.quality.is_empty() %} class="q-{{ head.quality }}"{% endif %}>{{ head.name }}</h1>
     <p class="line sub">{{ head.place }}
-      {%- if let Some(v) = head.vendor %} · vendor {% call coins(v) %}{% endcall %}{% endif %}
+      {%- if let Some(v) = head.vendor %} · vendor {% call mac::coins(v) %}{% endcall %}{% endif %}
       · <a href="{{ head.wowhead }}" target="_blank" rel="external noopener">Wowhead<span aria-hidden="true"> ↗</span></a></p>
   </div>
 </section>
@@ -51,7 +46,7 @@
 
 <dl class="stats">
   {%- for s in stats %}
-  <div class="stat-tile"><dt>{{ s.label }}</dt><dd{% if !s.class.is_empty() %} class="{{ s.class }}"{% endif %}>{% if let Some(m) = s.money %}{% call coins(m) %}{% endcall %}{% else %}{{ s.text }}{% endif %}</dd>{% if !s.about.is_empty() %}<dd class="note about">{{ s.about }}</dd>{% endif %}{% if !s.note.is_empty() %}<dd class="note">{% for part in s.note %}{% if !loop.first %} {% endif %}<span>{{ part }}</span>{% endfor %}</dd>{% endif %}</div>
+  <div class="stat-tile"><dt>{{ s.label }}</dt><dd{% if !s.class.is_empty() %} class="{{ s.class }}"{% endif %}>{% if let Some(m) = s.money %}{% call mac::coins(m) %}{% endcall %}{% else %}{{ s.text }}{% endif %}</dd>{% if !s.about.is_empty() %}<dd class="note about">{{ s.about }}</dd>{% endif %}{% if !s.note.is_empty() %}<dd class="note">{% for part in s.note %}{% if !loop.first %} {% endif %}<span>{{ part }}</span>{% endfor %}</dd>{% endif %}</div>
   {%- endfor %}
 </dl>
 
@@ -64,10 +59,10 @@
     {%- if g.cheapest.is_empty() %}
     <li>On sale now (listed {{ g.taken }}): {{ g.more }} auction{% if g.more != 1 %}s{% endif %}, bids only.</li>
     {%- else %}
-    <li>Cheapest on sale now (listed {{ g.taken }}): {% for m in g.cheapest %}{% call coins(m) %}{% endcall %}{% if !loop.last %}, {% endif %}{% endfor %}{% if g.more > 0 %}, and {{ g.more }} more{% endif %}.</li>
+    <li>Cheapest on sale now (listed {{ g.taken }}): {% for m in g.cheapest %}{% call mac::coins(m) %}{% endcall %}{% if !loop.last %}, {% endif %}{% endfor %}{% if g.more > 0 %}, and {{ g.more }} more{% endif %}.</li>
     {%- endif %}
     {%- if let Some((low, high)) = g.gone %}
-    <li>Auctions gone over the last two weeks asked mostly {% call coins(low) %}{% endcall %}{% if high != low %} to {% call coins(high) %}{% endcall %}{% endif %}. Some may have been cancelled rather than bought, so it's a rough guide.</li>
+    <li>Auctions gone over the last two weeks asked mostly {% call mac::coins(low) %}{% endcall %}{% if high != low %} to {% call mac::coins(high) %}{% endcall %}{% endif %}. Some may have been cancelled rather than bought, so it's a rough guide.</li>
     {%- endif %}
   </ul>
   {%- else if let Some(sl) = selling.priced() %}
@@ -78,7 +73,7 @@
     {%- for p in sl.picks %}
     <div class="pick">
       <p class="pace">{{ p.label }}</p>
-      <p class="price">{% call coins(p.money) %}{% endcall %}</p>
+      <p class="price">{% call mac::coins(p.money) %}{% endcall %}</p>
       <p class="why">{{ p.why }}{% if p.vendor_better %} <strong>A vendor pays as much as a sale leaves after the cut: sell it there.</strong>{% endif %}</p>
     </div>
     {%- endfor %}
@@ -96,9 +91,9 @@
       {%- for line in sl.rows %}
       {%- match line %}
       {%- when LadderLine::Step(r) %}
-      <tr{% if !r.picks.is_empty() %} class="picked"{% endif %}><td class="num">{% call coins(r.money) %}{% endcall %}</td><td class="num">{{ r.units }}</td><td class="num">{{ r.below }}</td><td>{{ r.wait }}{% if !r.picks.is_empty() %}<span class="sub col-phone picked-as">← {{ r.picks }}</span>{% endif %}</td><td class="col-wide picked-as">{% if !r.picks.is_empty() %}← {{ r.picks }}{% endif %}</td></tr>
+      <tr{% if !r.picks.is_empty() %} class="picked"{% endif %}><td class="num">{% call mac::coins(r.money) %}{% endcall %}</td><td class="num">{{ r.units }}</td><td class="num">{{ r.below }}</td><td>{{ r.wait }}{% if !r.picks.is_empty() %}<span class="sub col-phone picked-as">← {{ r.picks }}</span>{% endif %}</td><td class="col-wide picked-as">{% if !r.picks.is_empty() %}← {{ r.picks }}{% endif %}</td></tr>
       {%- when LadderLine::Gap { units, from, to } %}
-      <tr class="more gap"><td colspan="4">… {{ units }} more, {% call coins(from) %}{% endcall %} to {% call coins(to) %}{% endcall %}</td><td class="col-wide"></td></tr>
+      <tr class="more gap"><td colspan="4">… {{ units }} more, {% call mac::coins(from) %}{% endcall %} to {% call mac::coins(to) %}{% endcall %}</td><td class="col-wide"></td></tr>
       {%- endmatch %}
       {%- endfor %}
       {%- if sl.more > 0 %}
@@ -212,7 +207,7 @@
       <thead><tr><th>Candle (UTC)</th><th class="num">Open</th><th class="num">High</th><th class="num">Low</th><th class="num">Close</th><th class="num">Lowest listing</th><th class="num">On sale</th><th class="num">Sold</th></tr></thead>
       <tbody>
         {%- for f in ch.figures %}
-        <tr><th scope="row">{{ f.when }}</th><td class="num">{% call coins(f.open) %}{% endcall %}</td><td class="num">{% call coins(f.high) %}{% endcall %}</td><td class="num">{% call coins(f.low) %}{% endcall %}</td><td class="num">{% call coins(f.close) %}{% endcall %}</td><td class="num">{% call coins(f.lowest) %}{% endcall %}</td><td class="num">{{ f.on_sale }}</td><td class="num">{{ f.sold }}</td></tr>
+        <tr><th scope="row">{{ f.when }}</th><td class="num">{% call mac::coins(f.open) %}{% endcall %}</td><td class="num">{% call mac::coins(f.high) %}{% endcall %}</td><td class="num">{% call mac::coins(f.low) %}{% endcall %}</td><td class="num">{% call mac::coins(f.close) %}{% endcall %}</td><td class="num">{% call mac::coins(f.lowest) %}{% endcall %}</td><td class="num">{{ f.on_sale }}</td><td class="num">{{ f.sold }}</td></tr>
         {%- endfor %}
       </tbody>
     </table>
@@ -398,16 +393,16 @@
       <tr>
         <th scope="row"><span class="item"><img class="item-icon{% if !r.quality.is_empty() %} q-{{ r.quality }}{% endif %}" src="{{ r.icon }}" width="18" height="18" alt="" loading="lazy"><span class="item-text"><a href="{{ r.href }}"{% if !r.quality.is_empty() %} class="q-{{ r.quality }}"{% endif %}>{{ r.name }}</a><span class="sub">{{ r.from }}</span></span></span></th>
         <td class="num">{{ r.count }}</td>
-        <td class="num">{% if let Some(m) = r.each %}{% call coins(m) %}{% endcall %}{% else %}not on sale{% endif %}</td>
-        <td class="num">{% if let Some(m) = r.total %}{% call coins(m) %}{% endcall %}{% endif %}</td>
+        <td class="num">{% if let Some(m) = r.each %}{% call mac::coins(m) %}{% endcall %}{% else %}not on sale{% endif %}</td>
+        <td class="num">{% if let Some(m) = r.total %}{% call mac::coins(m) %}{% endcall %}{% endif %}</td>
       </tr>
       {%- endfor %}
     </tbody>
     <tfoot>
-      <tr><th scope="row" colspan="3">Reagents</th><td class="num">{% if let Some(m) = c.cost %}{% call coins(m) %}{% endcall %}{% else %}unknown{% endif %}</td></tr>
-      <tr><th scope="row" colspan="3">Sells for (lowest listing{% if c.makes > 1 %}, all {{ c.makes }}{% endif %})</th><td class="num">{% if let Some(m) = c.sells_for %}{% call coins(m) %}{% endcall %}{% else %}not on sale{% endif %}</td></tr>
-      <tr class="profit"><th scope="row" colspan="3">Profit buying the reagents</th><td class="num {% if let Some(f) = c.buying %}{{ f.class }}{% endif %}">{% if let Some(f) = c.buying %}{{ f.text }}{% if let Some(m) = f.money %}{% call coins(m) %}{% endcall %}{% endif %}{% else %}unknown{% endif %}</td></tr>
-      <tr class="profit"><th scope="row" colspan="3">Gain over selling your own reagents</th><td class="num {% if let Some(f) = c.own %}{{ f.class }}{% endif %}">{% if let Some(f) = c.own %}{{ f.text }}{% if let Some(m) = f.money %}{% call coins(m) %}{% endcall %}{% endif %}{% else %}unknown{% endif %}</td></tr>
+      <tr><th scope="row" colspan="3">Reagents</th><td class="num">{% if let Some(m) = c.cost %}{% call mac::coins(m) %}{% endcall %}{% else %}unknown{% endif %}</td></tr>
+      <tr><th scope="row" colspan="3">Sells for (lowest listing{% if c.makes > 1 %}, all {{ c.makes }}{% endif %})</th><td class="num">{% if let Some(m) = c.sells_for %}{% call mac::coins(m) %}{% endcall %}{% else %}not on sale{% endif %}</td></tr>
+      <tr class="profit"><th scope="row" colspan="3">Profit buying the reagents</th><td class="num {% if let Some(f) = c.buying %}{{ f.class }}{% endif %}">{% if let Some(f) = c.buying %}{{ f.text }}{% if let Some(m) = f.money %}{% call mac::coins(m) %}{% endcall %}{% endif %}{% else %}unknown{% endif %}</td></tr>
+      <tr class="profit"><th scope="row" colspan="3">Gain over selling your own reagents</th><td class="num {% if let Some(f) = c.own %}{{ f.class }}{% endif %}">{% if let Some(f) = c.own %}{{ f.text }}{% if let Some(m) = f.money %}{% call mac::coins(m) %}{% endcall %}{% endif %}{% else %}unknown{% endif %}</td></tr>
     </tfoot>
   </table>
   </div>
@@ -431,8 +426,8 @@
     <tr{% if h.on %} class="on"{% endif %}>
       <th scope="row"><a href="{{ h.href }}"{% if h.on %} aria-current="page"{% endif %}>{{ h.region }} <span class="faction-{{ h.faction }}">{{ h.label }}</span></a>{% if let Some((_, _, _, taken)) = h.now %}<span class="sub col-phone">{{ taken }}</span>{% endif %}</th>
       {%- if let Some((price, lowest, units, taken)) = h.now %}
-      <td class="num">{% call coins(price) %}{% endcall %}</td>
-      <td class="num">{% call coins(lowest) %}{% endcall %}</td>
+      <td class="num">{% call mac::coins(price) %}{% endcall %}</td>
+      <td class="num">{% call mac::coins(lowest) %}{% endcall %}</td>
       <td class="num">{{ units }}</td>
       <td class="col-wide"><span class="sub">{{ taken }}</span></td>
       {%- else %}

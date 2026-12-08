@@ -238,12 +238,19 @@ pub fn thousands(n: u64) -> String {
 /// `2s`, `400g`, `1g 3c`), `0c` for nothing.
 #[must_use]
 pub fn money(copper: u64) -> String {
-    Money::from_copper(copper)
-        .coins()
-        .iter()
-        .map(|(n, _, letter)| format!("{n}{letter}"))
-        .collect::<Vec<_>>()
-        .join(" ")
+    Money::from_copper(copper).text()
+}
+
+impl Money {
+    /// As text, with its coins' letters: `1g 2s 3c` (see [`money`]).
+    #[must_use]
+    pub fn text(self) -> String {
+        self.coins()
+            .iter()
+            .map(|(n, _, letter)| format!("{n}{letter}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
 }
 
 /// One item's prices in one snapshot of a house, in copper per unit.

@@ -300,6 +300,12 @@ Tried with our client on the EU host, 2026-11-25:
   `item_subclass {id, name}`, `inventory_type {type, name}`, `level`, `required_level`,
   `sell_price` and `purchase_price` (copper), `is_stackable`, `is_equippable`, a `media` link
   and a `preview_item` tooltip. `crates/zesquad-core/fixtures/item.json` is Light Leather (2318).
+- **Trade goods' subclasses** (`item_class` 7, "Trade Goods") are what the material pages list:
+  5 Cloth (Linen Cloth 2589, Felcloth 14256), 6 Leather (Light Leather 2318, Rugged Hide 8171,
+  Refined Deeprock Salt 15409), 7 Metal & Stone (Copper Ore 2770, Thorium Bar 12359), 9 Herb
+  (Peacebloom 2447, Black Lotus 13468), 10 Elemental (Essence of Fire 7078) and 12 Enchanting
+  (Strange Dust 10940, Illusion Dust 16204). Arcane Crystal (12363) is 11, Other. Forever's item
+  data, EU host, 2026-12-08.
 - `purchase_price` is there whether or not a vendor sells the item: Light Leather, which none
   does, has 60 (with `purchase_quantity` 1). So it's only a vendor's price for items known to be
   sold by one, such as vials.
@@ -327,6 +333,28 @@ Tried with our client on the EU host, 2026-11-25:
 - `/data/wow/search/item` answers 404 in `static-forever-eu` and `static-classic-eu`, so items
   are looked up one by one.
 - A Forever namespace of another region answers 403 on the EU host (`static-forever-us`).
+
+## Recipes
+
+Forever's static namespace has retail's profession and recipe endpoints, though Classic's docs
+list none. Tried with our client on the EU host, `static-forever-eu`
+(`static-1.60.1_70399-forever-eu`), 2026-12-08:
+
+| Path | Answer |
+|------|--------|
+| `/data/wow/profession/index` | **200**: `professions[] {id, name}` (Tailoring 197, Leatherworking 165, Alchemy 171, Mining 186, Enchanting 333, ...) |
+| `/data/wow/profession/{id}` | **200**: `skill_tiers[] {id, name}`, one each (Alchemy's is 2937) |
+| `/data/wow/profession/{id}/skill-tier/{tier}` | **200**: `categories[] {name, recipes[] {id, name}}`: Alchemy has Elixirs (62), Potions (51), Flasks (9), Lesser and Greater Transmutations, Reagents (10), ... |
+| `/data/wow/recipe/{id}` | **200**: `name`, `description`, `crafted_item {id, name}`, `crafted_quantity {value}` (a float, `2.0` for Smelt Bronze), `reagents[] {reagent {id, name}, quantity}` |
+
+- **No skill or cooldown**: a recipe says nothing of the skill it needs or how often it can be
+  made.
+- **Season of Discovery is in there**: categories named `SEASON OF DISCOVERY` (15 recipes in
+  Alchemy, 54 in Tailoring, 80 in Leatherworking) whose recipes may not be in Forever.
+- **Characters' known recipes link here**: the professions endpoint's `known_recipes[]` carry
+  `/data/wow/recipe/{id}` links in the same namespace.
+- **Item uses aren't recipes.** Turning essences into each other is the items' own use, in
+  their `preview_item.spells[].description`.
 
 ## Limits and errors
 

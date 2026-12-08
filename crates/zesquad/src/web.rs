@@ -22,6 +22,7 @@ use zesquad_core::armory::Profile;
 use zesquad_core::auctions::{self, Money};
 use zesquad_core::candles;
 use zesquad_core::card;
+use zesquad_core::crafting;
 use zesquad_core::discord::Webhook;
 use zesquad_core::guild::{self, Level as GuildLevel, Slug, Sort as GuildSort};
 use zesquad_core::items;
@@ -41,6 +42,8 @@ use zesquad_core::{CharacterName, MAX_TAG, Region, SquadName, Tag, parse_tags, s
 use crate::db;
 use crate::ranking::{self, Ranked};
 use crate::version;
+
+mod auction_pages;
 
 #[derive(Clone)]
 pub struct AppState {
@@ -83,6 +86,12 @@ pub fn router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/", get(index))
         .route("/auctions", get(auctions_page))
+        .route("/auctions/cooldowns", get(auction_pages::cooldowns_page))
+        .route("/auctions/processing", get(auction_pages::processing_page))
+        .route(
+            "/auctions/materials/{material}",
+            get(auction_pages::material_page),
+        )
         .route("/auctions/items/{item}", get(item_page))
         .route("/auctions/items/{item}/card.png", get(item_card))
         .route("/card.png", get(site_card))
@@ -3100,6 +3109,7 @@ async fn auctions_page(
                     &prices,
                     (since, now),
                     &Lead::filtered(region, scope),
+                    region_link,
                 ),
                 spark: (SPARK_WIDTH, SPARK_HEIGHT),
                 back: overview_href(region, scope),
@@ -3147,7 +3157,7 @@ async fn price_search(
     PriceSearch {
         query,
         more,
-        regions: region_prices(&found, &prices, (since, now), &lead),
+        regions: region_prices(&found, &prices, (since, now), &lead, region_link),
         spark: (SPARK_WIDTH, SPARK_HEIGHT),
         back,
         shorter: None,
@@ -3164,6 +3174,7 @@ fn region_prices(
     prices: &[HousePrices],
     window: (i64, i64),
     lead: &Lead,
+    link: impl Fn(u32, Region) -> String,
 ) -> Vec<RegionPrices> {
     let leads = |h: &auctions::House| h.region == lead.region && lead.scope.contains(*h);
     let mut ordered: Vec<&HousePrices> = prices.iter().collect();
@@ -3186,7 +3197,7 @@ fn region_prices(
                     .iter()
                     .map(|f| PriceRow {
                         name: f.name.clone(),
-                        link: format!("/auctions/items/{}?region={}", f.id, house.region.as_str()),
+                        link: link(f.id, house.region),
                         quality: items::quality_class(&f.quality),
                         icon: items::icon_url(f.icon, ICON_SIZE),
                         vendor: f.vendor().map(Money::from_copper),
@@ -3205,6 +3216,11 @@ fn region_prices(
         }
     }
     regions
+}
+
+/// An item's page on `region`, as a search links it.
+fn region_link(item: u32, region: Region) -> String {
+    format!("/auctions/items/{item}?region={}", region.as_str())
 }
 
 /// How many houses the auctions page queries at once, each with three queries side by side:
@@ -3227,6 +3243,21 @@ async fn house_prices(
     items: &[u32],
     since: i64,
 ) -> anyhow::Result<HousePrices> {
+    let (status, prices) = tokio::try_join!(
+        db::house_status(db, house.region, house.id),
+        house_series(db, house, items, since),
+    )?;
+    Ok(HousePrices { status, ..prices })
+}
+
+/// [`HousePrices`] for `house` without how collecting it is going (left at its default), for
+/// pages that don't show it.
+async fn house_series(
+    db: &SqlitePool,
+    house: auctions::House,
+    items: &[u32],
+    since: i64,
+) -> anyhow::Result<HousePrices> {
     let (region, id) = (house.region, house.id);
     let sold = async {
         if items.is_empty() {
@@ -3235,14 +3266,10 @@ async fn house_prices(
             db::sales_since(db, region, id, Some(items), since).await
         }
     };
-    let (status, series, sold) = tokio::try_join!(
-        db::house_status(db, region, id),
-        db::price_series(db, region, id, items, since),
-        sold,
-    )?;
+    let (series, sold) = tokio::try_join!(db::price_series(db, region, id, items, since), sold)?;
     Ok(HousePrices {
         house,
-        status,
+        status: db::HouseStatus::default(),
         series,
         sold,
     })
@@ -4440,13 +4467,16 @@ async fn crafting(
             lowest.insert(r.item, p.min_price);
         }
     }
-    let costing = craft::cost(
+    let costing = craft::price(
         recipe,
-        |r| match r.source {
-            Source::AuctionHouse => lowest.get(&r.item).copied(),
-            Source::Vendor => vendor.get(&r.item).copied(),
+        |item| {
+            if item == product {
+                now.map(|p| p.min_price)
+            } else {
+                lowest.get(&item).copied()
+            }
         },
-        now.map(|p| p.min_price),
+        |item| vendor.get(&item).copied(),
     );
     let rows = costing
         .reagents
@@ -4469,7 +4499,7 @@ async fn crafting(
         })
         .collect();
     Ok(Some(Crafting {
-        skill: format!("{} {}", recipe.profession, recipe.skill),
+        skill: recipe.made_by(),
         makes: recipe.makes,
         rows,
         cost: costing.cost.map(Money::from_copper),
@@ -4698,6 +4728,8 @@ impl Hint {
 
 /// What's going on in some of a region's houses, when nothing was searched.
 struct Overview {
+    /// Links to the other auction pages.
+    sections: Vec<Filter>,
     /// Region, faction and ruleset, each a row of choices.
     filters: Vec<Filter>,
     /// How fresh it is: when the latest snapshot of its houses was taken, and the days
@@ -4772,9 +4804,10 @@ impl Opens {
     }
 }
 
-/// The overview's filters, with `region` and `scope` picked.
-fn overview_filters(region: Region, scope: auctions::Scope) -> Vec<Filter> {
+/// The filters of the auction page at `path`, with `region` and `scope` picked.
+fn scope_filters(path: &str, region: Region, scope: auctions::Scope) -> Vec<Filter> {
     use auctions::{Faction, Pool, Scope};
+    let overview_href = |region, scope| format!("{path}?{}", scope_query(region, scope));
     let regions = auctions::REGIONS
         .into_iter()
         .map(|r| Choice {
@@ -4977,7 +5010,8 @@ async fn overview(
         l.fold((region, scope), more);
     }
     Ok(Overview {
-        filters: overview_filters(region, scope),
+        sections: auction_pages::sections(auction_pages::Section::Overview, region, scope),
+        filters: scope_filters("/auctions", region, scope),
         fresh: freshness(latest, ranked.last_day, now),
         moves,
         lists,
@@ -5021,7 +5055,7 @@ fn item_row(
 ) -> OverviewRow {
     let found = known.get(&item);
     OverviewRow {
-        name: found.map_or_else(|| format!("Item {item}"), |f| f.name.clone()),
+        name: item_name(known, item),
         quality: found.map_or_else(String::new, |f| items::quality_class(&f.quality)),
         icon: items::icon_url(found.and_then(|f| f.icon), ICON_SIZE),
         link: opens.href(item),
@@ -5265,11 +5299,6 @@ fn sold_list(
 
 /// The overview's list of what cooldown crafts make.
 fn crafts_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList {
-    let name = |item: u32| {
-        known
-            .get(&item)
-            .map_or_else(|| format!("Item {item}"), |f| f.name.clone())
-    };
     OverviewList {
         key: "crafts",
         title: "Cooldown crafts",
@@ -5280,7 +5309,7 @@ fn crafts_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList 
             method: format!(
                 "The reagents bought at their median price now against the result sold at its, \
                  less the auction house's {}% cut.",
-                market::CUT_PERCENT
+                crafting::CUT_PERCENT
             ),
             doc: Some((docs::CRAFTING, "how a craft's profit is worked out")),
         },
@@ -5290,15 +5319,6 @@ fn crafts_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList 
             .crafts
             .iter()
             .map(|m| {
-                let craft = market::CRAFTS[m.craft];
-                let reagents: Vec<String> = craft
-                    .from
-                    .iter()
-                    .map(|&(item, n)| match n {
-                        1 => name(item),
-                        n => format!("{n} × {}", name(item)),
-                    })
-                    .collect();
                 // Brief, so three columns of gold fit beside the name and reagents.
                 let figures = vec![
                     Figure::coins(Money::brief(m.cost), ""),
@@ -5306,10 +5326,11 @@ fn crafts_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList 
                     Figure::signed(m.profit()),
                 ];
                 OverviewRow {
-                    note: format!("from {}", reagents.join(", ")),
+                    note: crafting::recipe_for(m.craft)
+                        .map_or_else(String::new, |recipe| reagents_note(recipe, known)),
                     ..item_row(
                         known,
-                        craft.makes,
+                        m.craft,
                         Opens::House(r.houses[m.house]),
                         r.house(m.house),
                         figures,
@@ -5319,6 +5340,38 @@ fn crafts_list(r: &Ranked, known: &HashMap<u32, db::FoundItem>) -> OverviewList 
             .collect(),
         toggle: None,
     }
+}
+
+/// `from 2 × Linen Cloth, Salt (vendor)`, with `makes 2, ` first for a recipe that makes more
+/// than one.
+fn reagents_note(recipe: &crafting::Recipe, known: &HashMap<u32, db::FoundItem>) -> String {
+    let parts: Vec<String> = recipe
+        .reagents
+        .iter()
+        .map(|r| {
+            let name = item_name(known, r.item);
+            let name = match r.source {
+                crafting::Source::AuctionHouse => name,
+                crafting::Source::Vendor => format!("{name} (vendor)"),
+            };
+            match r.count {
+                1 => name,
+                n => format!("{n} × {name}"),
+            }
+        })
+        .collect();
+    let makes = match recipe.makes {
+        1 => String::new(),
+        n => format!("makes {n}, "),
+    };
+    format!("{makes}from {}", parts.join(", "))
+}
+
+/// An item's name, or `Item 1234` while its details aren't known.
+fn item_name(known: &HashMap<u32, db::FoundItem>, item: u32) -> String {
+    known
+        .get(&item)
+        .map_or_else(|| format!("Item {item}"), |f| f.name.clone())
 }
 
 // ---- link-preview cards ----

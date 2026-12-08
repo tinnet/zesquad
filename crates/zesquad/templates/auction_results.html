@@ -1,5 +1,5 @@
 {#- Items found by name and their prices in every house, under `found` (a `PriceSearch`), after
-    the page's own heading for them. Needs the page's `coins` macro, and `region_h`, the level
+    the page's own heading for them. Needs `region_h`, the level
     under that heading for each region's. -#}
 {%- if found.regions.is_empty() || found.regions[0].rows.is_empty() %}
 <p class="empty">No item seen at the auction houses has “{{ found.query }}” in its name. Names match as typed, so try part of one
@@ -10,38 +10,8 @@
 {%- endif %}
 {%- for r in found.regions %}
 {%- if !r.rows.is_empty() %}
-<{{ region_h }} class="region">{{ r.region.name() }}</{{ region_h }}>
-<div class="table-wrap">
-<table class="data prices">
-  <thead>
-    <tr><th>Item</th>{% for (house, lead) in r.houses.iter().zip(r.leads.iter()) %}<th class="num faction-{{ house.faction.name()|lower }}{% if *lead && found.led.is_some() %} lead{% endif %}">{{ house.label() }}</th>{% endfor %}</tr>
-  </thead>
-  <tbody>
-    {%- for row in r.rows %}
-    <tr>
-      <th scope="row"{% if !row.quality.is_empty() %} class="q-{{ row.quality }}"{% endif %}><span class="item"><img class="item-icon" src="{{ row.icon }}" width="18" height="18" alt="" loading="lazy"><span class="item-text"><a href="{{ row.link }}">{{ row.name }}</a>
-        {%- if let Some(v) = row.vendor %}<span class="sub">vendor {% call coins(v) %}{% endcall %}</span>{% endif %}</span></span></th>
-      {%- for cell in row.cells %}
-      {%- if let Some(c) = cell %}
-      <td class="num" title="{{ c.summary }}">
-        {% call coins(c.now) %}{% endcall %}
-        {%- if let Some(line) = c.line %}
-        <svg class="spark" width="{{ found.spark.0 }}" height="{{ found.spark.1 }}" viewBox="0 0 {{ found.spark.0 }} {{ found.spark.1 }}" role="img" aria-label="{{ c.summary }}">
-          <path d="{{ line.path }}"/>
-          <circle cx="{{ line.last_x }}" cy="{{ line.last_y }}" r="2.5"/>
-        </svg>
-        {%- endif %}
-        <span class="sub range">{% call coins(c.low) %}{% endcall %} – {% call coins(c.high) %}{% endcall %}</span>
-        {%- if let Some(n) = c.sold %}<span class="sub sold">{{ n }} sold a day</span>{% endif %}
-      </td>
-      {%- else %}
-      <td class="num"><span class="sub">no data</span></td>
-      {%- endif %}
-      {%- endfor %}
-    </tr>
-    {%- endfor %}
-  </tbody>
-</table>
-</div>
+{%- let spark = found.spark %}
+{%- let led = found.led.is_some() %}
+{% include "auction_price_table.html" %}
 {%- endif %}
 {%- endfor %}

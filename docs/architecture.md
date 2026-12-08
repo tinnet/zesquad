@@ -225,13 +225,12 @@ at Both or All is left out of the link, and an unknown value counts as all.
   (one house, over a week) shows fewer.
 
   The thresholds are `market::MIN_UNITS`, `MIN_AUCTIONS` and `MIN_SOLD`.
-- **Cooldown crafts**: the crafts made once every day or few (`market::CRAFTS`: Mooncloth,
-  Arcanite, Forever's Legionite and Refined Deeprock Salt, as in [wow.gg's cooldown
-  guide](https://wow.gg/guides/wow-forever-profession-cooldowns-goldmaking); the Legionite ids
-  from [gamemaps](https://www.gamemaps.net/game/wow_forever/spells/1317279-transmute-legionite)), each in the house where it
-  pays best: the reagents at their median now against the result's median less the 5% auction
-  cut. All of them, losses too. A margin stores its index into `CRAFTS`, so changing the list
-  means bumping `ranking::VERSION`.
+- **Cooldown crafts**: the crafts made once every day or few (the cooldown recipes in
+  `crafting::RECIPES`: Mooncloth, Arcanite, Forever's Legionite and Refined Deeprock Salt, as in
+  [wow.gg's cooldown guide](https://wow.gg/guides/wow-forever-profession-cooldowns-goldmaking);
+  the Legionite ids from [gamemaps](https://www.gamemaps.net/game/wow_forever/spells/1317279-transmute-legionite)),
+  each in the house where it pays best: the reagents at their median now against the result's
+  median less the 5% auction cut. All of them, losses too. A margin stores its product.
 
 Ranking a region reads its latest snapshots and two days of `auction_daily`, about 90k rows and
 half a second on the server, so it's stored in `auction_rankings` (`crate::ranking`) with what it
@@ -261,6 +260,27 @@ as failed.
 
 A failed fetch is logged and stored in `auction_houses.error`, and tried again on the next
 check; the house's snapshots stay.
+
+### Cooldowns, processing and materials
+
+Three more pages hang off `/auctions` (`web/auction_pages.rs`), linked from a row above the
+overview and from each other. Each shows one region's houses and has the overview's Region,
+Faction and Ruleset filters, which the links between them keep. They look up the items they need in
+each house's latest snapshot of the last week (an older one counts as no prices) and work out
+what they show on the spot: no ranking is stored.
+
+- `/auctions/cooldowns`: each cooldown craft in each house, priced as in `docs/crafting.md`:
+  the reagents and the result at their median now, the result's line over the last week, the
+  profit buying the reagents and using your own, and each a day over the cooldown.
+- `/auctions/processing`: each processing recipe (smelting, bolts, leather and hides,
+  essences, enchanting and alchemy reagents) per house: what processing gains over selling the
+  material as it is, and under it the profit buying it. Recipes not priced in any house shown
+  are left out.
+- `/auctions/materials/{cloth,leather,metal,herbs,elemental,enchanting}` (also `ore` and
+  `herb`): the item data's trade goods of that subclass (`items.class_id` 7, `subclass_id`
+  from `zesquad_core::items::Material`) on sale now in a house shown, lowest item level first,
+  in the same table as a search. No hand-picked lists, so a new Forever material shows up once its
+  details are looked up.
 
 ### An item's page
 

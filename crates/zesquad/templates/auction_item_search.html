@@ -1,14 +1,9 @@
 {% extends "base.html" %}
+{%- import "auction_macros.html" as mac %}
 {% block title %}{{ head.name }} · Auction house · zesquad{% endblock %}
 {#- The auction pages are tables and charts: they get the room. #}
 {% block body_class %} class="wide"{% endblock %}
 
-{#- Money as the game shows it, like the auction page's. -#}
-{%- macro coins(m) -%}
-<span class="money">
-{%- for (n, coin, letter) in m.coins() %}{% if !loop.first %} {% endif %}<span class="coin {{ coin }}">{{ n }}<span class="visually-hidden">{{ letter }}</span></span>{% endfor -%}
-</span>
-{%- endmacro -%}
 
 {% block content %}
 {% include "auction_item_head.html" %}

@@ -12,6 +12,7 @@ use sqlx::SqlitePool;
 use tracing::Instrument as _;
 use zesquad_core::Region;
 use zesquad_core::auctions::{self, Faction, House, ItemPrices, Scope};
+use zesquad_core::crafting;
 use zesquad_core::market;
 use zesquad_core::sales::Sales;
 
@@ -19,7 +20,7 @@ use crate::db;
 
 /// The stored format and ranking rules. Bump it when either changes, so rankings stored by an
 /// older version are ranked again instead of read.
-pub const VERSION: i64 = 6;
+pub const VERSION: i64 = 7;
 /// Rows each overview list keeps: the page shows the first few until more are asked for.
 pub const ROWS: usize = 25;
 /// The pools whose factions' prices are compared; a gap's `pool` indexes this.
@@ -59,8 +60,8 @@ impl Ranked {
             .chain(self.biggest.iter().map(|m| m.item))
             .chain(self.sold.iter().map(|s| s.item))
             .chain(self.crafts.iter().flat_map(|m| {
-                let craft = market::CRAFTS[m.craft];
-                std::iter::once(craft.makes).chain(craft.from.iter().map(|&(item, _)| item))
+                let reagents = crafting::recipe_for(m.craft).map_or(&[][..], |r| r.reagents);
+                std::iter::once(m.craft).chain(reagents.iter().map(|r| r.item))
             }))
             .collect()
     }
@@ -228,7 +229,7 @@ fn rank(data: &Data, scope: Scope) -> Ranked {
         biggest: market::biggest(&latest, ROWS),
         sold: market::most_sold(&sold, ROWS),
         // There are few enough to show them all.
-        crafts: market::top_margins(margins, market::CRAFTS.len()),
+        crafts: market::top_margins(margins, crafting::cooldowns().count()),
     }
 }
 

@@ -18,6 +18,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::crafting;
+
 use crate::auctions::{DAY, ItemPrices};
 use crate::sales::Sales;
 
@@ -277,47 +279,11 @@ pub fn biggest(houses: &[&[ItemPrices]], n: usize) -> Vec<Market> {
     markets
 }
 
-/// A craft that can only be made every day or few: one of `makes` from `from`'s reagents.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Craft {
-    pub makes: u32,
-    /// Each reagent and how many it takes.
-    pub from: &'static [(u32, u64)],
-}
-
-/// The cooldown crafts whose reagents and results are traded. A [`Margin`]'s `craft` indexes
-/// this, so rankings stored with another list must be ranked again.
-pub const CRAFTS: [Craft; 4] = [
-    // Tailoring: Mooncloth from two Felcloth.
-    Craft {
-        makes: 14342,
-        from: &[(14256, 2)],
-    },
-    // Alchemy: Transmute Arcanite, a Thorium Bar and an Arcane Crystal.
-    Craft {
-        makes: 12360,
-        from: &[(12359, 1), (12363, 1)],
-    },
-    // Alchemy, new in Forever: Transmute Legionite, a Heavy Thorium Bar and a Fel Crystal.
-    Craft {
-        makes: 251_290,
-        from: &[(251_291, 1), (248_819, 1)],
-    },
-    // Leatherworking: Refined Deeprock Salt from Deeprock Salt, with a Salt Shaker.
-    Craft {
-        makes: 15409,
-        from: &[(8150, 1)],
-    },
-];
-
-/// The auction house's cut of a sale, in percent.
-pub const CUT_PERCENT: u64 = 5;
-
 /// A cooldown craft in one house: its reagents bought and its result sold at their median.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Margin {
-    /// Indexes [`CRAFTS`].
-    pub craft: usize,
+    /// What the craft makes: its recipe is [`crafting::recipe_for`] this.
+    pub craft: u32,
     pub house: usize,
     /// The reagents' cost, copper.
     pub cost: u64,
@@ -329,7 +295,7 @@ impl Margin {
     /// What a sale brings in after the auction house's cut.
     #[must_use]
     pub fn proceeds(&self) -> u64 {
-        self.price - self.price.saturating_mul(CUT_PERCENT) / 100
+        crafting::after_cut(self.price)
     }
 
     /// Copper made by buying the reagents, crafting and selling the result; negative is a loss.
@@ -340,7 +306,8 @@ impl Margin {
     }
 }
 
-/// Each of [`CRAFTS`] whose reagents and result are all on sale in `house`.
+/// Each cooldown craft ([`crafting::cooldowns`]) whose reagents and result are all on sale
+/// in `house`. One with a vendor's reagent isn't priced: there's none yet.
 #[must_use]
 pub fn margins(house: usize, prices: &[ItemPrices]) -> Vec<Margin> {
     let median: BTreeMap<u32, u64> = prices
@@ -348,19 +315,14 @@ pub fn margins(house: usize, prices: &[ItemPrices]) -> Vec<Margin> {
         .filter(|p| p.median_price > 0)
         .map(|p| (p.item, p.median_price))
         .collect();
-    CRAFTS
-        .iter()
-        .enumerate()
-        .filter_map(|(craft, c)| {
-            let price = *median.get(&c.makes)?;
-            let cost = c.from.iter().try_fold(0u64, |sum, &(item, n)| {
-                Some(sum.saturating_add(median.get(&item)?.saturating_mul(n)))
-            })?;
+    crafting::cooldowns()
+        .filter_map(|(recipe, _)| {
+            let c = crafting::price(recipe, |item| median.get(&item).copied(), |_| None);
             Some(Margin {
-                craft,
+                craft: recipe.product,
                 house,
-                cost,
-                price,
+                cost: c.cost?,
+                price: c.sells_for?,
             })
         })
         .collect()
@@ -370,8 +332,7 @@ pub fn margins(house: usize, prices: &[ItemPrices]) -> Vec<Margin> {
 /// profit first; losses too, as knowing a cooldown isn't worth it is worth knowing.
 #[must_use]
 pub fn top_margins(all: Vec<Margin>, n: usize) -> Vec<Margin> {
-    let key = |m: &Margin| u32::try_from(m.craft).unwrap_or(u32::MAX);
-    let mut top = best_per_item(all, key, Margin::profit);
+    let mut top = best_per_item(all, |m: &Margin| m.craft, Margin::profit);
     top.truncate(n);
     top
 }
@@ -848,8 +809,7 @@ mod tests {
 
     #[test]
     fn crafts_cost_their_reagents_and_sell_after_the_cut() {
-        let mooncloth = CRAFTS.iter().position(|c| c.makes == 14342).unwrap();
-        let arcanite = CRAFTS.iter().position(|c| c.makes == 12360).unwrap();
+        let (mooncloth, arcanite) = (14342, 12360);
         // Two Felcloth at 1g against a Mooncloth at 3g: 2g 85s after the cut, 85s profit.
         // Arcanite has no Arcane Crystal on sale, so it isn't priced.
         let prices = [
@@ -888,25 +848,17 @@ mod tests {
         };
         let top = top_margins(
             vec![
-                m(0, 0, 100, 200),
-                m(0, 1, 100, 1_000),
-                m(1, 0, 500, 100),
-                m(2, 1, 100, 300),
+                m(10, 0, 100, 200),
+                m(10, 1, 100, 1_000),
+                m(11, 0, 500, 100),
+                m(12, 1, 100, 300),
             ],
             5,
         );
         assert_eq!(
             top,
-            [m(0, 1, 100, 1_000), m(2, 1, 100, 300), m(1, 0, 500, 100)]
+            [m(10, 1, 100, 1_000), m(12, 1, 100, 300), m(11, 0, 500, 100)]
         );
-    }
-
-    #[test]
-    fn every_craft_has_reagents_unlike_its_result() {
-        for c in CRAFTS {
-            assert_ne!(c.from.len(), 0);
-            assert!(c.from.iter().all(|&(item, n)| item != c.makes && n > 0));
-        }
     }
 
     #[test]

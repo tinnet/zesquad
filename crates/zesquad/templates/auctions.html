@@ -1,39 +1,16 @@
 {% extends "base.html" %}
+{%- import "auction_macros.html" as mac %}
 {% block title %}Auction house · zesquad{% endblock %}
 {#- The auction pages are tables and charts: they get the room. #}
 {% block body_class %} class="wide"{% endblock %}
 
-{#- Money as the game shows it: coins after each number, empty coins left out (and copper
-    next to gold in brief), so 2s rather than 2s 0c. The letters are for screen readers and
-    copying. -#}
-{%- macro coins(m) -%}
-<span class="money">
-{%- for (n, coin, letter) in m.coins() %}{% if !loop.first %} {% endif %}<span class="coin {{ coin }}">{{ n }}<span class="visually-hidden">{{ letter }}</span></span>{% endfor -%}
-</span>
-{%- endmacro -%}
 
-{#- A list's hint: how to read it, then how it's worked out folded under it (native, no
-    script), with the doc that explains it in full. -#}
-{%- macro hint(h, class) %}
-  {%- if !h.read.is_empty() %}
-  <p class="hint{{ class }}">{{ h.read }}</p>
-  {%- endif %}
-  {%- if !h.method.is_empty() %}
-  <details class="method{{ class }}">
-    <summary>How it's worked out</summary>
-    <p class="hint">{{ h.method }}</p>
-    {%- if let Some((href, what)) = h.doc %}
-    <p class="hint doc">In full: <a href="{{ href }}">{{ what }}</a>, on GitHub.</p>
-    {%- endif %}
-  </details>
-  {%- endif %}
-{%- endmacro -%}
 
 {#- One of the overview's lists: its title, its hint when it has its own, its rows. -#}
 {%- macro list(l) %}
 <section class="overview-list" id="list-{{ l.key }}">
   <h3>{{ l.title }}</h3>
-  {%- call hint(l.hint, "") %}{% endcall %}
+  {%- call mac::hint(l.hint, "") %}{% endcall %}
   {%- if l.rows.is_empty() %}
   <p class="empty">{{ l.empty }}</p>
   {%- else %}
@@ -50,9 +27,9 @@
           {%- if !row.note.is_empty() %}<span class="sub note">{{ row.note }}</span>{% endif %}
           {%- if !row.place.is_empty() %}<span class="sub {{ row.place_class }}">{{ row.place }}</span>{% endif %}</span></span></th>
         {%- for f in row.figures %}
-        <td class="num {{ f.class }}">{{ f.text }}{% if let Some(m) = f.money %}{% call coins(m) %}{% endcall %}{% endif %}
+        <td class="num {{ f.class }}">{{ f.text }}{% if let Some(m) = f.money %}{% call mac::coins(m) %}{% endcall %}{% endif %}
           {%- if !f.sub.is_empty() %} <span class="sub">{{ f.sub }}</span>{% endif %}
-          {%- if let Some(w) = f.was %} <span class="sub was">from {% call coins(w) %}{% endcall %}</span>{% endif %}</td>
+          {%- if let Some(w) = f.was %} <span class="sub was">from {% call mac::coins(w) %}{% endcall %}</span>{% endif %}</td>
         {%- endfor %}
       </tr>
       {%- endfor %}
@@ -98,6 +75,8 @@
 {%- let region_h = "h3" %}
 {% include "auction_results.html" %}
 {%- else if let Some(o) = overview %}
+{#- The other auction pages, for the region and houses picked. -#}
+{%- call mac::links(o.sections.as_slice(), " auction-pages") %}{% endcall %}
 <h2>Market overview</h2>
 {%- if !o.fresh.is_empty() %}
 <p class="hint fresh">{{ o.fresh }}</p>
@@ -116,7 +95,7 @@
 </div>
 <div class="overview-grid">
 <div class="overview-pair">
-  {%- call hint(o.moves.hint, " shared") %}{% endcall %}
+  {%- call mac::hint(o.moves.hint, " shared") %}{% endcall %}
   {%- for l in o.moves.lists %}{% call list(l) %}{% endcall %}{% endfor %}
 </div>
 {%- for l in o.lists %}{% call list(l) %}{% endcall %}{% endfor %}

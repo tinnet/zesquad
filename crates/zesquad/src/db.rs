@@ -3054,6 +3054,66 @@ pub async fn item_now(
     }))
 }
 
+/// `items`' prices in a house's latest snapshot taken at or after `since`, and when it was
+/// taken; `None` without one that recent, so an old snapshot never passes for now. Looks each
+/// item up by key, like [`item_now`].
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all, fields(%region, house))]
+pub async fn items_now(
+    db: &SqlitePool,
+    region: Region,
+    house: u32,
+    items: &[u32],
+    since: i64,
+) -> anyhow::Result<Option<(i64, Vec<auctions::ItemPrices>)>> {
+    let Some(at) = latest_snapshot_at(db, region, house)
+        .await?
+        .filter(|&at| at >= since)
+    else {
+        return Ok(None);
+    };
+    let rows: Vec<(u32, i64, i64, i64, i64)> = sqlx::query_as(
+        "SELECT item, min_price, median_price, quantity, auctions FROM auction_snapshots
+         WHERE region = ? AND house = ? AND at = ?
+           AND item IN (SELECT value FROM json_each(?))",
+    )
+    .bind(region.as_str())
+    .bind(house)
+    .bind(at)
+    .bind(serde_json::to_string(items)?)
+    .fetch_all(db)
+    .await?;
+    let prices = rows
+        .into_iter()
+        .map(|(item, min, median, quantity, n)| auctions::ItemPrices {
+            item,
+            min_price: uint(min),
+            median_price: uint(median),
+            quantity: uint(quantity),
+            auctions: uint(n),
+        })
+        .collect();
+    Ok(Some((at, prices)))
+}
+
+/// Adds `ids` to the items whose details are looked up, as seeing them at a house does: for
+/// items priced without being sold there, such as a vendor's reagents.
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all)]
+pub async fn want_items(db: &SqlitePool, ids: &[u32]) -> anyhow::Result<()> {
+    sqlx::query("INSERT OR IGNORE INTO items (id) SELECT value FROM json_each(?)")
+        .bind(serde_json::to_string(ids)?)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// Whether `item` was ever seen at an auction house (every item seen gets a row).
 ///
 /// # Errors
@@ -3697,6 +3757,25 @@ pub async fn search_items(
     let more = found.len() > limit as usize;
     found.truncate(limit as usize);
     Ok((found, more))
+}
+
+/// The trade goods of `subclass` (see `zesquad_core::items::Material`) ever seen at a house,
+/// by item level, then name: cloth from Linen to Felcloth.
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all)]
+pub async fn trade_goods(db: &SqlitePool, subclass: u32) -> anyhow::Result<Vec<FoundItem>> {
+    Ok(sqlx::query_as(
+        "SELECT id, name, COALESCE(quality, '') AS quality, icon, sell_price FROM items
+         WHERE class_id = ? AND subclass_id = ? AND name IS NOT NULL
+         ORDER BY COALESCE(json_extract(json, '$.level'), 0), name, id",
+    )
+    .bind(zesquad_core::items::TRADE_GOODS)
+    .bind(subclass)
+    .fetch_all(db)
+    .await?)
 }
 
 /// The known items among `ids`, in no particular order.

@@ -250,9 +250,94 @@ pub fn quality_class(quality: &str) -> String {
     quality.to_ascii_lowercase()
 }
 
+/// Battle.net's item class for trade goods.
+pub const TRADE_GOODS: u32 = 7;
+
+/// A kind of crafting material with its own page: a subclass of trade goods in the item data
+/// (Linen Cloth is class 7, subclass 5, "Cloth").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Material {
+    Cloth,
+    Leather,
+    Metal,
+    Herbs,
+    Elemental,
+    Enchanting,
+}
+
+impl Material {
+    pub const ALL: [Self; 6] = [
+        Self::Cloth,
+        Self::Leather,
+        Self::Metal,
+        Self::Herbs,
+        Self::Elemental,
+        Self::Enchanting,
+    ];
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cloth => "Cloth",
+            Self::Leather => "Leather",
+            Self::Metal => "Metal & stone",
+            Self::Herbs => "Herbs",
+            Self::Elemental => "Elemental",
+            Self::Enchanting => "Enchanting",
+        }
+    }
+
+    /// Its page's path segment: `/auctions/materials/cloth`.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Cloth => "cloth",
+            Self::Leather => "leather",
+            Self::Metal => "metal",
+            Self::Herbs => "herbs",
+            Self::Elemental => "elemental",
+            Self::Enchanting => "enchanting",
+        }
+    }
+
+    /// The trade goods subclass in the item data.
+    #[must_use]
+    pub fn subclass(self) -> u32 {
+        match self {
+            Self::Cloth => 5,
+            Self::Leather => 6,
+            Self::Metal => 7,
+            Self::Herbs => 9,
+            Self::Elemental => 10,
+            Self::Enchanting => 12,
+        }
+    }
+
+    /// The material a slug names, also as `ore` and `herb`.
+    #[must_use]
+    pub fn parse(slug: &str) -> Option<Self> {
+        match slug {
+            "ore" => Some(Self::Metal),
+            "herb" => Some(Self::Herbs),
+            _ => Self::ALL.into_iter().find(|m| m.slug() == slug),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn materials_are_found_by_their_slugs() {
+        for m in Material::ALL {
+            assert_eq!(Material::parse(m.slug()), Some(m));
+        }
+        assert_eq!(Material::parse("ore"), Some(Material::Metal));
+        assert_eq!(Material::parse("herb"), Some(Material::Herbs));
+        assert_eq!(Material::parse("Cloth"), None);
+        assert_eq!(Material::parse(""), None);
+    }
 
     #[test]
     fn a_shorter_search_is_a_word_or_the_start_of_one() {
