@@ -1,8 +1,8 @@
 # Where materials come from
 
 The material pages (`/auctions/materials/...`) split each kind into sections by where its items
-mostly come from: what its gathering gives (skinned, mined, picked, disenchanted, or cloth from
-humanoids), what recipes make from it, what creatures drop, and what vendors sell. Battle.net's
+mostly come from: what its gathering gives (skinned, mined, picked, disenchanted or cloth from
+humanoids), what recipes make from it, what creatures drop and what vendors sell. Battle.net's
 item data says what kind of trade good an item is (its subclass, see Items in
 `battlenet-api.md`) but not where it comes from, so `zesquad_core::items::origin` goes by lists.
 
@@ -20,9 +20,9 @@ item data says what kind of trade good an item is (its subclass, see Items in
 
 From Classic as it was, not checked item by item on Forever. On 2026-12-08 Wowhead's Classic
 item pages showed vendors for Coal (3857), Weak and Strong Flux (2880, 3466), Strange Dust
-(10940) and Essence of Earth (7076); their other source tabs are drawn by script, so they
-couldn't be read. Strange Dust and Essence of Earth stay under disenchanted and dropped, how
-most of them come.
+(10940) and Essence of Earth (7076); a script draws their other source tabs, so we
+couldn't read them. Strange Dust and Essence of Earth stay under Disenchanted and Dropped, as
+most of them come that way.
 
 - **Skinned**: the leathers and hides from Ruined Leather Scraps to Rugged, scorpid, turtle and
   worn dragon scales, the dragonscales, Devilsaur, Warbear, Frostsaber, Chimera, Core and the

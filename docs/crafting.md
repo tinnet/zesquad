@@ -4,10 +4,10 @@ Crafts are priced in three places, all from `zesquad_core::crafting::RECIPES`:
 
 - An item's page made by one of them has a **Crafting it** panel: the reagents at the house's
   lowest listings now, what the product sells for, and the profit (laid out in `web.rs`).
-- `/auctions/cooldowns` prices each cooldown craft in each house of a region, at the median
-  now, with what it comes to a day over its cooldown (`web/auction_pages.rs`).
-- `/auctions/processing` asks of each processing recipe whether it pays to process a material
-  or sell it as it is, at the median now, per house.
+- `/auctions/cooldowns` prices each cooldown craft in the house picked, at the median now,
+  with what it comes to a day over its cooldown (`web/auction_pages.rs`).
+- `/auctions/processing` asks of each processing recipe whether processing a material pays
+  better than selling it as it is, at the median now, in the house picked.
 
 The overview's Cooldown crafts list ranks the same cooldown recipes (`market::margins`), each
 stored by its product.
@@ -19,17 +19,17 @@ from until something asks: the cooldowns and processing pages queue the ones the
 ## The recipes
 
 Reagents, amounts and how many a craft makes are Battle.net's: Forever's static namespace has
-the retail recipe endpoints (see Recipes in `battlenet-api.md`). `/data/wow/recipe/{id}` was read
-on 2026-12-08 for every recipe in Mining's Smelted Bars, Tailoring's, Leatherworking's,
+the retail recipe endpoints (see Recipes in `battlenet-api.md`). On 2026-12-08 we read
+`/data/wow/recipe/{id}` for every recipe in Mining's Smelted Bars, Tailoring's, Leatherworking's,
 Enchanting's and Alchemy's Reagents categories, and for Transmute: Arcanite (9840) and
 Transmute: Legionite (59405). Left out: Refined Scale of Onyxia (bound). Mooncloth, in Tailoring's
 Reagents, is priced as a cooldown craft.
 
 - **Essences**: three lesser to a greater and back aren't recipes but the items' use, as their
   item data's tooltips say ("Turn three lesser magic essences into a greater one"). Anyone can.
-- **Vendors' reagents** are marked by hand, as the item data has a `purchase_price` for items no
-  vendor sells: Salt (4289), Empty, Leaded and Crystal Vials (3371, 3372, 8925), Purple Dye
-  (4342), Volatile Rum (9260) and Elemental Flux (18567). The Cerulean Dye's vial was told
+- **Vendors' reagents**: we mark them by hand, as the item data has a `purchase_price` for
+  items no vendor sells: Salt (4289), Empty, Leaded and Crystal Vials (3371, 3372, 8925), Purple Dye
+  (4342), Volatile Rum (9260) and Elemental Flux (18567). We told the Cerulean Dye's vial
   apart from the others by its icon (134864) in Wowhead's Forever recipe list.
 - **Skills** aren't in the recipe data. The cooldown crafts' are wow.gg's (below), Cerulean Dye's
   Wowhead's; the rest show their profession only. wow.gg gives Mooncloth Tailoring 230 where
@@ -43,11 +43,11 @@ From [wow.gg's guide to Forever's profession cooldowns][wowgg] (2026-11-27), not
 |-------|-------|----------|
 | Transmute: Arcanite | Arcanite Bar (12360) from a Thorium Bar and an Arcane Crystal | 47 hours, shared with Legionite |
 | Transmute: Legionite | Legionite Bar (251290) from a Heavy Thorium Bar and a Fel Crystal | 47 hours, shared with Arcanite |
-| Mooncloth | Mooncloth (14342) from 2 Felcloth | 95 hours |
+| Mooncloth | Mooncloth (14342) from two Felcloth | 95 hours |
 | Salt Shaker (Leatherworking 250) | Refined Deeprock Salt (15409) from Deeprock Salt | 71 hours, per character |
 
-The page divides a craft's profit by its cooldown to compare them a day: 24 / 47 of a
-transmute's. Shared cooldowns don't add up: an alchemist makes one transmute or the other.
+The page divides a craft's profit by its cooldown so crafts compare by the day: a transmute
+earns 24/47 of its profit a day. Shared cooldowns don't add up: an alchemist makes one transmute or the other.
 
 [wowgg]: https://wow.gg/guides/wow-forever-profession-cooldowns-goldmaking
 

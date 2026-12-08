@@ -266,9 +266,9 @@ check; the house's snapshots stay.
 Three more pages hang off `/auctions` (`web/auction_pages.rs`), linked from a row above the
 overview and from each other. Each shows one house: a character trades in one house and can't
 move its materials to another, so the pages answer for that house rather than compare houses.
-Visitors switch house with the Region and House links (`?region=&faction=&ruleset=`); the one
-picked in a link is remembered in the `zesquad_house` cookie (`eu-113`), and a visitor who has
-never picked one sees the region's first house and is asked to pick theirs. The links between
+Visitors switch house with the Region and House links (`?region=&faction=&ruleset=`); the
+`zesquad_house` cookie (`eu-113`) remembers the one picked in a link, and a visitor who has
+never picked one sees the region's first house and a line asking them to pick theirs. The links between
 the pages, and from the overview when it's narrowed to one house, keep it.
 
 They look up the items they need in the house's latest snapshot of the last week (an older one
@@ -288,8 +288,9 @@ what they show on the spot: no ranking is stored. Each has the overview's search
   `herb`): the item data's trade goods of that subclass (`items.class_id` 7, `subclass_id`
   from `zesquad_core::items::Material`) on sale now in the house, in sections by where they
   come from (`docs/materials.md`), each by item level or price (`?sort=price`), in the same
-  table as a search. No hand-picked lists, so a new Forever material shows up once its
-  details are looked up; until every item seen has been, the page says some may be missing.
+  table as a search. The item data decides which items a page lists, so a new Forever
+  material shows up once its details are looked up (only the sections use written lists);
+  until every item seen has been looked up, the page says some may be missing.
 
 On a phone the cooldowns and processing tables drop the columns the profits are worked out
 from, so the profits fit beside the names. A price cell draws its line and its range only once

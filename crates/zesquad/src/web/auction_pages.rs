@@ -480,9 +480,9 @@ pub(super) async fn cooldowns_page(
     // What pays most a day first; what can't be priced last.
     rows.sort_by_key(|&(daily, _)| std::cmp::Reverse(daily));
     let hint = Hint {
-        read: "What each cooldown craft makes in this house, best a day first: using reagents \
-               of your own instead of selling them, or buying them, and what that comes to a \
-               day over the cooldown."
+        read: "What each cooldown craft earns in this house, most a day first: using your own \
+               reagents instead of selling them, or buying them, and what that comes to a day \
+               over the cooldown."
             .to_owned(),
         method: format!(
             "Reagents and results at their typical price now (the median of what's on sale), \
@@ -582,9 +582,9 @@ pub(super) async fn processing_page(
         })
         .collect();
     let hint = Hint {
-        read: "Whether turning a material into another pays in this house, best first: \
-               against selling the materials as they are, and buying them. What loses both \
-               ways is folded under each group."
+        read: "Whether processing a material pays in this house, most profitable first: \
+               against selling the materials as they are, and when you buy them. What loses \
+               both ways is folded under each group."
             .to_owned(),
         method: format!(
             "Materials and results at their typical price now (the median of what's on sale), \
@@ -664,8 +664,8 @@ pub(super) async fn material_page(
              {PRICE_DAYS} days, its lowest and highest, and about how many sell a day."
         ),
         method: "Items are the item data's trade goods of this kind. Where each comes from is \
-                 a list written down from Classic, as Battle.net doesn't say; one not on it \
-                 yet is under Not sorted yet. Level is the item's, which follows the skill \
+                 a list written down from Classic, as Battle.net doesn't say; items not yet on \
+                 it go under Not sorted yet. Level is the item's, which follows the skill \
                  needed to gather it. Sold means gone between hourly dumps while it still had \
                  hours left, so bought or cancelled."
             .to_owned(),

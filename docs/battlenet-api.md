@@ -349,7 +349,7 @@ list none. Tried with our client on the EU host, `static-forever-eu`
 
 - **No skill or cooldown**: a recipe says nothing of the skill it needs or how often it can be
   made.
-- **Season of Discovery is in there**: categories named `SEASON OF DISCOVERY` (15 recipes in
+- **Season of Discovery's recipes are included**: categories named `SEASON OF DISCOVERY` (15 recipes in
   Alchemy, 54 in Tailoring, 80 in Leatherworking) whose recipes may not be in Forever.
 - **Characters' known recipes link here**: the professions endpoint's `known_recipes[]` carry
   `/data/wow/recipe/{id}` links in the same namespace.
