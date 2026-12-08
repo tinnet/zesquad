@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.08.1
+
+### Fixes
+
+- **web**: Price crafts the same everywhere, from what's on sale ([ea01da7](https://github.com/tinnet/zesquad/commit/ea01da73f94d35e5213ed10523ee1cc279816247))
+
 ## 2026.12.08
 
 ### Features
