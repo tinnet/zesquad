@@ -2,6 +2,13 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.08
+
+### Features
+
+- **web**: Give the auction pages their own link previews ([a335184](https://github.com/tinnet/zesquad/commit/a33518482863a029c1c8ba8de8f14a5f5b938c83))
+- **web**: Show the overview's cooldown crafts in your own house ([da7fd24](https://github.com/tinnet/zesquad/commit/da7fd249012c6d39ed847a8688c3702fcfce2383))
+
 ## 2026.12.08.1
 
 ### Fixes
