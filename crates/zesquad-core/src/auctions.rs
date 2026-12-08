@@ -298,7 +298,7 @@ impl Auction {
     }
 }
 
-/// Reads a house's dumps into one snapshot. Item variants (random suffixes, in `modifiers`)
+/// Reads a house's dumps into one snapshot. Item variants (random suffixes, in `bonus_lists`)
 /// count as the plain item.
 ///
 /// # Errors

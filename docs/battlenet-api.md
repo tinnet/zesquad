@@ -251,6 +251,13 @@ Forever has no realms (see Verified), so auctions hang off **rulesets** instead,
   | 112, 115, 118 | 0 | 0 |
 - **Items and commodities are separate**: no auction id or item id is in both dumps of a house.
   Item auctions all had `quantity` 1; 5 of 148,941 had no `buyout` (bid only).
+- **Random suffixes are in `item.bonus_lists`**, not `modifiers`. In EU house 110's item dump of
+  2026-12-08 (178,068 auctions), 52,875 had `bonus_lists`, always one id, 89 different ids in
+  all: the 16 listings of one random-enchant green (7476) had 16 different ones. Which id is
+  which suffix ("of the Monkey") isn't in the API. 41,210 had `modifiers`, all of `type`
+  28 (unknown), and 54,809 a `context`. zesquad counts every variant as the plain item; the
+  archived dumps (see `docs/architecture.md`) keep the ids. Per item and suffix, a snapshot
+  would be about 24,400 rows instead of 5,900.
 - **Auction ids and `time_left`** are what zesquad estimates sales from (`zesquad_core::sales`):
   an auction gone by the next dump, with more time left than passed, was bought or cancelled.
   `time_left` is `SHORT`, `MEDIUM`, `LONG` or `VERY_LONG`, the bands the game shows: under 30
