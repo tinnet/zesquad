@@ -2,6 +2,23 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.08
+
+### Features
+
+- **web**: Add cooldown, processing and material auction pages ([2bd5903](https://github.com/tinnet/zesquad/commit/2bd590365625d2783dce7d82492724cfd0fde0d8))
+- **web**: Show the auction subpages one house at a time ([14b3ba0](https://github.com/tinnet/zesquad/commit/14b3ba00c7f7feb81ce6dbbfd9f85b939a202d2b))
+- **web**: Sort material pages by where things come from, and by price ([0cb3422](https://github.com/tinnet/zesquad/commit/0cb342235232f801b6051dc181bf1c8c6e389d3b))
+
+### Fixes
+
+- **web**: Stop showing backslashes before dashes in discord posts (#5) ([e71aaaa](https://github.com/tinnet/zesquad/commit/e71aaaac2b1a02c75865a17ac581f4af1d70ed86))
+
+### Documentation
+
+- Say where random suffixes are in auction dumps ([87723a0](https://github.com/tinnet/zesquad/commit/87723a055eab666cb5cbbec28d4a3983c5ec5090))
+- Tighten the auction pages' wording ([e7cefde](https://github.com/tinnet/zesquad/commit/e7cefde638dc6d31ae4d3aab9a771cd44e704e45))
+
 ## 2026.12.04.3
 
 ### Features
