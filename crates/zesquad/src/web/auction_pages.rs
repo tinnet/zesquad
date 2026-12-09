@@ -253,7 +253,8 @@ pub(super) enum Body {
     Cooldowns(Vec<CooldownRow>),
     Processing(Vec<GroupView>),
     Material(Vec<MaterialSection>),
-    Waylaid(Vec<CrateRow>),
+    /// The crates and the table's headers, which sort it.
+    Waylaid(Vec<CrateRow>, Vec<SortHead>),
 }
 
 /// Some of a material page's items, by where they come from.
@@ -330,7 +331,7 @@ impl SectionPage {
                 .iter()
                 .flat_map(|s| &s.regions)
                 .all(|r| r.rows.is_empty()),
-            Body::Waylaid(rows) => rows.iter().all(|r| r.bundle.is_none() && r.empty.is_none()),
+            Body::Waylaid(rows, _) => rows.iter().all(|r| r.bundle.is_none() && r.empty.is_none()),
         }
     }
 
@@ -740,6 +741,52 @@ pub(super) async fn material_page(
 
 // ---- Waylaid crates ----
 
+/// What the Waylaid table is sorted by: a price cheapest first (what isn't on sale last), or
+/// the crate, Apprentice to Artisan and by name within each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CrateSort {
+    Crate,
+    Empty,
+    Bundle,
+    Found,
+    /// A Favor buying the crate too: the default.
+    Bought,
+}
+
+impl CrateSort {
+    fn parse(sort: Option<&str>) -> Self {
+        match sort {
+            Some("crate") => Self::Crate,
+            Some("empty") => Self::Empty,
+            Some("bundle") => Self::Bundle,
+            Some("found") => Self::Found,
+            _ => Self::Bought,
+        }
+    }
+
+    /// Its links' query, after the house's: empty for the default.
+    fn query(self) -> &'static str {
+        match self {
+            Self::Crate => "&sort=crate",
+            Self::Empty => "&sort=empty",
+            Self::Bundle => "&sort=bundle",
+            Self::Found => "&sort=found",
+            Self::Bought => "",
+        }
+    }
+}
+
+/// A table header: its text wide and on a phone, and the link that sorts by it, if it does.
+pub(super) struct SortHead {
+    wide: &'static str,
+    phone: &'static str,
+    /// A figure's column, right-aligned.
+    num: bool,
+    href: Option<String>,
+    /// The table is sorted by it.
+    on: bool,
+}
+
 pub(super) struct CrateRow {
     /// The crate, with its level and bundles under it.
     item: OverviewRow,
@@ -798,6 +845,34 @@ fn crate_row(
     }
 }
 
+/// The Waylaid table's headers, sorted by `sort`, each linking to the table in `house` sorted
+/// by it.
+fn crate_heads(sort: CrateSort, house: House) -> Vec<SortHead> {
+    let href = |by: CrateSort| {
+        format!(
+            "{}?{}{}",
+            Section::Waylaid.path(),
+            scope_query(house.region, only(house)),
+            by.query()
+        )
+    };
+    let head = |wide, phone, by: Option<CrateSort>| SortHead {
+        wide,
+        phone,
+        num: wide != "Crate",
+        href: by.map(href),
+        on: by == Some(sort),
+    };
+    vec![
+        head("Crate", "Crate", Some(CrateSort::Crate)),
+        head("Favor", "Favor", None),
+        head("Empty crate", "Empty crate", Some(CrateSort::Empty)),
+        head("Cheapest bundle", "Bundle", Some(CrateSort::Bundle)),
+        head("Per Favor, crate found", "Found", Some(CrateSort::Found)),
+        head("Per Favor, crate bought", "Bought", Some(CrateSort::Bought)),
+    ]
+}
+
 pub(super) async fn waylaid_page(
     State(state): State<AppState>,
     nav: Nav,
@@ -815,25 +890,36 @@ pub(super) async fn waylaid_page(
     )?;
     let (at, on_sale) = on_sale.unzip();
     let on_sale = on_sale.unwrap_or_default();
-    let mut rows: Vec<(Option<u64>, Option<u64>, CrateRow)> = waylaid::CRATES
+    let sort = CrateSort::parse(query.sort.as_deref());
+    let mut rows: Vec<_> = waylaid::CRATES
         .iter()
         .map(|c| {
             let f = waylaid::fill(c, &on_sale);
             let row = crate_row(c, &f, &known, house);
-            (f.per_favor(c, true), f.per_favor(c, false), row)
+            let (found, bought) = (f.per_favor(c, false), f.per_favor(c, true));
+            let bundle = f.bundle.map(|(_, cost)| cost);
+            // The price sorted by first, then the others to settle ties.
+            let prices = match sort {
+                CrateSort::Crate => Vec::new(),
+                CrateSort::Empty => vec![f.empty, bought],
+                CrateSort::Bundle => vec![bundle, found],
+                CrateSort::Found => vec![found, bought],
+                CrateSort::Bought => vec![bought, found],
+            };
+            (prices, (c.tier, row.item.name.clone()), row)
         })
         .collect();
-    // The cheapest Favor first, buying the crate too; then those whose crate isn't on sale,
-    // by the bundle alone; what can't be filled last.
-    rows.sort_by_key(|&(bought, found, ref r)| {
-        (
-            bought.is_none(),
-            bought,
-            found.is_none(),
-            found,
-            r.item.name.clone(),
-        )
+    // What isn't on sale after what is, by each price in turn.
+    rows.sort_by(|(a, an, _), (b, bn, _)| {
+        let by_price = a
+            .iter()
+            .zip(b)
+            .fold(std::cmp::Ordering::Equal, |o, (x, y)| {
+                o.then(x.is_none().cmp(&y.is_none())).then(x.cmp(y))
+            });
+        by_price.then_with(|| an.cmp(bn))
     });
+    let heads = crate_heads(sort, house);
     let hint = Hint {
         read: "What a Merchant's Favor costs in this house, cheapest first: filling a crate \
                you found with its cheapest bundle, or buying the empty crate too. A filled \
@@ -849,14 +935,15 @@ pub(super) async fn waylaid_page(
         ),
         doc: Some((docs::WAYLAID, "how crates are priced")),
     };
-    let page = SectionPage::new(
+    let mut page = SectionPage::new(
         nav,
         (Section::Waylaid, house, picked),
         (freshness(at, None, now), hint),
-        Body::Waylaid(rows.into_iter().map(|(_, _, r)| r).collect()),
+        Body::Waylaid(rows.into_iter().map(|(_, _, r)| r).collect(), heads),
     )
     .explain(at.is_some(), |house| {
         format!("No Waylaid crates or their materials are on sale in the {house} house.")
     });
+    page.filters = house_choices(page.on, house, sort.query());
     Ok(respond(page, picked, &headers))
 }

@@ -5304,6 +5304,50 @@ async fn the_waylaid_page_prices_a_favor_from_each_crate() {
     assert!(
         page.contains(r#"<meta property="og:title" content="Waylaid crates: Horde PvP, Europe">"#)
     );
+    // Sorted by a header: the bundle alone puts Herbs (20s) before Ingots (30s); a Favor in a
+    // crate found puts Ingots (2s 50c) before Herbs (3s 50c); the crate, Apprentice first and
+    // by name. The house links keep the sort.
+    let names = |page: &str| -> Vec<String> {
+        page.split("<tbody>")
+            .nth(1)
+            .unwrap()
+            .split("<tr>")
+            .skip(1)
+            .map(|r| {
+                let r = &r[r.find("Waylaid Crate: ").unwrap() + 15..];
+                r[..r.find('<').unwrap()].to_owned()
+            })
+            .collect()
+    };
+    let sorted = |by: &'static str| {
+        let app = &app;
+        async move {
+            let (_, page) = app
+                .get(&format!(
+                    "/auctions/waylaid?region=eu&faction=horde&ruleset=pvp&sort={by}"
+                ))
+                .await;
+            page
+        }
+    };
+    let page = sorted("bundle").await;
+    assert_eq!(names(&page)[..2], ["Apprentice Herbs", "Apprentice Ingots"]);
+    assert!(page.contains(r#"<th class="num" aria-sort="ascending"><a href="/auctions/waylaid?region=eu&#38;faction=horde&#38;ruleset=pvp&#38;sort=bundle">"#));
+    assert!(page.contains(
+        r#"href="/auctions/waylaid?region=eu&#38;faction=alliance&#38;ruleset=pvp&#38;sort=bundle""#
+    ));
+    let page = sorted("found").await;
+    assert_eq!(names(&page)[..2], ["Apprentice Ingots", "Apprentice Herbs"]);
+    let page = sorted("crate").await;
+    assert_eq!(
+        names(&page)[..3],
+        [
+            "Apprentice Curiosities",
+            "Apprentice Fabrics",
+            "Apprentice Herbs"
+        ]
+    );
+    assert_eq!(names(&page)[29], "Flowering Artisan Herbs");
 }
 
 #[tokio::test]

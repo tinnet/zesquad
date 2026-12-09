@@ -110,11 +110,20 @@
   {%- endif %}
 </section>
 {%- endfor %}
-{%- when Body::Waylaid(rows) %}
+{%- when Body::Waylaid(rows, heads) %}
 <div class="table-wrap">
 <table class="data market decide waylaid">
   <thead>
-    <tr><th>Crate</th><th class="num">Favor</th><th class="num">Empty crate</th><th class="num">Cheapest bundle</th><th class="num"><span class="col-wide">Per Favor, crate found</span><span class="col-phone">Found</span></th><th class="num"><span class="col-wide">Per Favor, crate bought</span><span class="col-phone">Bought</span></th></tr>
+    <tr>
+      {%- for h in heads %}
+      <th{% if h.num %} class="num"{% endif %}{% if h.on %} aria-sort="ascending"{% endif %}>
+        {%- if let Some(href) = h.href %}<a href="{{ href }}">{% endif -%}
+        {%- if h.wide == h.phone %}{{ h.wide }}{% else %}<span class="col-wide">{{ h.wide }}</span><span class="col-phone">{{ h.phone }}</span>{% endif -%}
+        {%- if h.on %} <span class="sorted" aria-hidden="true">↑</span>{% endif -%}
+        {%- if h.href.is_some() %}</a>{% endif -%}
+      </th>
+      {%- endfor %}
+    </tr>
   </thead>
   <tbody>
     {%- for r in rows %}

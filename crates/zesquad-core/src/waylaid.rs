@@ -5,8 +5,8 @@
 
 use crate::pricing::OnSale;
 
-/// How far along a crate's goods are; it sets the Favor paid.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// How far along a crate's goods are; it sets the Favor paid. Ordered by level.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tier {
     Apprentice,
     Journeyman,

@@ -20,7 +20,9 @@ materials trade.
   free though it could have been sold: compare the empty crate's price.
 
 Rows are cheapest first by the last column, then those whose crate isn't on sale by the
-bundle alone, then those that can't be filled from what's on sale.
+bundle alone, then those that can't be filled from what's on sale. The headers sort it
+instead (`?sort=crate`, `empty`, `bundle` or `found`): a price cheapest first with what isn't
+on sale last, or the crate, Apprentice to Artisan and by name within each.
 
 ## Where the figures come from
 
