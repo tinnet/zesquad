@@ -2,6 +2,17 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.08.4
+
+### Fixes
+
+- **web**: Drop the Waylaid page's instead-of-selling column ([1322d7c](https://github.com/tinnet/zesquad/commit/1322d7c089805f9fdec1cdac9c6cc671091461f5))
+- **web**: Treat the Artisan crates' Favor as known on the Waylaid page ([279365a](https://github.com/tinnet/zesquad/commit/279365ac125c459051f8cf8b776242be1bc94e56))
+
+### Documentation
+
+- Cite Wowhead's sealed crate Favor for the Waylaid page ([bee3385](https://github.com/tinnet/zesquad/commit/bee338583bf68d90923d681da94a65d85bf4e744))
+
 ## 2026.12.08.3
 
 ### Features
