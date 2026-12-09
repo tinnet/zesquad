@@ -2,6 +2,12 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.08.5
+
+### Features
+
+- **web**: Sort the Waylaid table by any price or by crate ([a7b6771](https://github.com/tinnet/zesquad/commit/a7b6771283d82b7d50829d772c98100ae86b22da))
+
 ## 2026.12.08.4
 
 ### Fixes
