@@ -16,6 +16,7 @@ use zesquad_core::auctions::{self, House, ItemPrices, Money, Scope};
 use zesquad_core::crafting::{self as craft, Cooldown, Group, Recipe};
 use zesquad_core::items::{self, Material, Origin};
 use zesquad_core::theme::Theme;
+use zesquad_core::waylaid;
 
 use super::{
     AppError, AppState, Choice, Figure, Filter, Hint, Lead, Nav, Opens, OverviewRow, PRICE_DAYS,
@@ -30,6 +31,7 @@ pub(super) enum Section {
     Overview,
     Cooldowns,
     Processing,
+    Waylaid,
     Material(Material),
 }
 
@@ -39,6 +41,7 @@ impl Section {
             Self::Overview => "Overview",
             Self::Cooldowns => "Cooldowns",
             Self::Processing => "Processing",
+            Self::Waylaid => "Waylaid crates",
             Self::Material(m) => m.name(),
         }
     }
@@ -48,6 +51,7 @@ impl Section {
             Self::Overview => "/auctions".to_owned(),
             Self::Cooldowns => "/auctions/cooldowns".to_owned(),
             Self::Processing => "/auctions/processing".to_owned(),
+            Self::Waylaid => "/auctions/waylaid".to_owned(),
             Self::Material(m) => format!("/auctions/materials/{}", m.slug()),
         }
     }
@@ -63,10 +67,15 @@ pub(super) fn sections(on: Section, region: Region, scope: Scope) -> Vec<Filter>
     vec![
         Filter {
             label: "Pages",
-            choices: [Section::Overview, Section::Cooldowns, Section::Processing]
-                .into_iter()
-                .map(choice)
-                .collect(),
+            choices: [
+                Section::Overview,
+                Section::Cooldowns,
+                Section::Processing,
+                Section::Waylaid,
+            ]
+            .into_iter()
+            .map(choice)
+            .collect(),
         },
         Filter {
             label: "Materials",
@@ -244,6 +253,7 @@ pub(super) enum Body {
     Cooldowns(Vec<CooldownRow>),
     Processing(Vec<GroupView>),
     Material(Vec<MaterialSection>),
+    Waylaid(Vec<CrateRow>),
 }
 
 /// Some of a material page's items, by where they come from.
@@ -275,6 +285,10 @@ impl SectionPage {
             Section::Processing => format!(
                 "Whether processing materials pays better than selling them as they are, in \
                  {house}."
+            ),
+            Section::Waylaid => format!(
+                "What a Merchant's Favor costs in {house}: each Waylaid crate, its cheapest \
+                 bundle to fill it, and the price per Favor."
             ),
             Section::Material(m) => format!(
                 "{}: what's on sale in {house}, its prices now and over the week, by where \
@@ -316,6 +330,7 @@ impl SectionPage {
                 .iter()
                 .flat_map(|s| &s.regions)
                 .all(|r| r.rows.is_empty()),
+            Body::Waylaid(rows) => rows.iter().all(|r| r.bundle.is_none() && r.empty.is_none()),
         }
     }
 
@@ -720,5 +735,150 @@ pub(super) async fn material_page(
             counts.seen
         ));
     }
+    Ok(respond(page, picked, &headers))
+}
+
+// ---- Waylaid crates ----
+
+pub(super) struct CrateRow {
+    /// The crate, with its level and bundles under it.
+    item: OverviewRow,
+    favor: Figure,
+    /// The empty crate's cheapest listing.
+    empty: Option<Money>,
+    /// The cheapest bundle's cost, with what it is under it.
+    bundle: Option<Figure>,
+    /// A Favor's cost handing in a crate and bundle you have instead of selling them, with the
+    /// bundle under it.
+    own: Option<Figure>,
+    /// A Favor's cost filling a crate you have, and buying the crate too.
+    found: Option<Figure>,
+    bought: Option<Figure>,
+}
+
+/// `20 Peacebloom`, or `Item 2447` while neither is known.
+fn bundle_name(known: &HashMap<u32, db::FoundItem>, b: &waylaid::Bundle) -> String {
+    let name = known.get(&b.item).map_or(b.name, |f| f.name.as_str());
+    format!("{} {name}", b.count)
+}
+
+/// `c`'s row, `f` its pricing in `house`.
+fn crate_row(
+    c: &waylaid::Crate,
+    f: &waylaid::Filling,
+    known: &HashMap<u32, db::FoundItem>,
+    house: House,
+) -> CrateRow {
+    let options: Vec<String> = c.bundles.iter().map(|b| bundle_name(known, b)).collect();
+    let note = format!("Level {} · fill with {}", c.level, options.join(" or "));
+    let head = item_row(
+        known,
+        c.item,
+        Opens::House(house),
+        (String::new(), ""),
+        Vec::new(),
+    );
+    let per_favor = |copper: u64| Figure::coins(Money::from_copper(copper), "");
+    let (found, bought) = (f.per_favor(c, false), f.per_favor(c, true));
+    CrateRow {
+        item: OverviewRow {
+            name: if known.contains_key(&c.item) {
+                head.name.clone()
+            } else {
+                format!("Waylaid Crate: {}", c.name)
+            },
+            note,
+            ..head
+        },
+        favor: if c.confirmed() {
+            Figure::text(c.favor().to_string(), "")
+        } else {
+            Figure {
+                sub: "reported".to_owned(),
+                ..Figure::text(c.favor().to_string(), "")
+            }
+        },
+        empty: f.empty.map(Money::from_copper),
+        bundle: f.bundle.map(|(b, cost)| Figure {
+            sub: bundle_name(known, &b),
+            ..Figure::money(cost)
+        }),
+        own: f
+            .instead_of_selling(c)
+            .zip(f.own)
+            .map(|(copper, (b, _))| Figure {
+                sub: bundle_name(known, &b),
+                ..per_favor(copper)
+            }),
+        found: found.map(per_favor),
+        bought: bought.map(per_favor),
+    }
+}
+
+pub(super) async fn waylaid_page(
+    State(state): State<AppState>,
+    nav: Nav,
+    headers: HeaderMap,
+    Query(query): Query<ScopeQuery>,
+) -> Result<Response> {
+    let now = db::now();
+    let since = now - PRICE_DAYS * auctions::DAY;
+    let (house, picked) = pick_house(&query, &headers, state.default_region);
+    let ids = waylaid::items();
+    let db = &state.db;
+    let (on_sale, known) = tokio::try_join!(
+        db::on_sale(db, house.region, house.id, &ids, since),
+        known(db, &ids),
+    )?;
+    let (at, on_sale) = on_sale.unzip();
+    let on_sale = on_sale.unwrap_or_default();
+    let mut rows: Vec<(Option<u64>, Option<u64>, CrateRow)> = waylaid::CRATES
+        .iter()
+        .map(|c| {
+            let f = waylaid::fill(c, &on_sale);
+            let row = crate_row(c, &f, &known, house);
+            (f.per_favor(c, true), f.per_favor(c, false), row)
+        })
+        .collect();
+    // The cheapest Favor first, buying the crate too; then those whose crate isn't on sale,
+    // by the bundle alone; what can't be filled last.
+    rows.sort_by_key(|&(bought, found, ref r)| {
+        (
+            bought.is_none(),
+            bought,
+            found.is_none(),
+            found,
+            r.item.name.clone(),
+        )
+    });
+    let hint = Hint {
+        read: "What a Merchant's Favor costs in this house, cheapest first, three ways. Yours \
+               instead of selling: handing in a crate and materials you already have costs \
+               what selling them would have brought. Crate found: buying the cheapest bundle \
+               for a crate that dropped. Crate bought: buying the empty crate too. A filled \
+               crate binds to you, so only empty crates and materials trade."
+            .to_owned(),
+        method: format!(
+            "A bundle costs what buying it takes from the cheapest listing up; the crate costs \
+             its cheapest listing. Yours are worth what selling them at their cheapest listing \
+             would leave after the auction house's {}% cut, the bundle worth least to sell. \
+             Divided by the crate's Favor, less the {}c each Favor pays \
+             back. Favor is 5, 10, 15 and 20 for Apprentice, Journeyman, Expert and Artisan \
+             crates, twice that for crafted goods, as players report it; the Artisan crates' \
+             isn't confirmed. The bundles are Battle.net's.",
+            craft::CUT_PERCENT,
+            waylaid::COPPER_PER_FAVOR
+        ),
+        doc: Some((docs::WAYLAID, "how crates are priced")),
+    };
+    let page = SectionPage::new(
+        nav,
+        (Section::Waylaid, house, picked),
+        (freshness(at, None, now), hint),
+        Body::Waylaid(rows.into_iter().map(|(_, _, r)| r).collect()),
+    )
+    .explain(at.is_some(), |house| {
+        format!("No Waylaid crates or their materials are on sale in the {house} house.")
+    });
     Ok(respond(page, picked, &headers))
 }

@@ -87,6 +87,7 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(index))
         .route("/auctions", get(auctions_page))
         .route("/auctions/cooldowns", get(auction_pages::cooldowns_page))
+        .route("/auctions/waylaid", get(auction_pages::waylaid_page))
         .route("/auctions/processing", get(auction_pages::processing_page))
         .route(
             "/auctions/materials/{material}",
@@ -4701,6 +4702,7 @@ mod docs {
     pub const ITEM_PAGE: &str =
         "https://github.com/tinnet/zesquad/blob/main/docs/architecture.md#an-items-page";
     pub const MATERIALS: &str = "https://github.com/tinnet/zesquad/blob/main/docs/materials.md";
+    pub const WAYLAID: &str = "https://github.com/tinnet/zesquad/blob/main/docs/waylaid.md";
     pub const SALES: &str =
         "https://github.com/tinnet/zesquad/blob/main/docs/architecture.md#sales";
     pub const BATTLENET: &str =

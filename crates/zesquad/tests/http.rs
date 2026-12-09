@@ -5256,6 +5256,59 @@ fn section_text(page: &str, start: &str) -> String {
 }
 
 #[tokio::test]
+async fn the_waylaid_page_prices_a_favor_from_each_crate() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // Horde PvP: an empty Apprentice Herbs crate at 10s, and 10 Earthroot at 2s each fill it
+    // (Peacebloom is cheaper, but 10 aren't the 20 it takes). 10 Bronze Bars at 3s fill an
+    // Apprentice Ingots crate, which isn't on sale.
+    seed_house(
+        &db,
+        113,
+        &[(248_682, 1_000), (2449, 200), (2447, 100), (2841, 300)],
+    )
+    .await;
+
+    let (status, page) = app
+        .get("/auctions/waylaid?region=eu&faction=horde&ruleset=pvp")
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(picked_pages(&page), ["Waylaid crates"]);
+    let rows: Vec<String> = page
+        .split("<tbody>")
+        .nth(1)
+        .unwrap()
+        .split("<tr>")
+        .skip(1)
+        .map(|r| text_of(r).split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect();
+    assert_eq!(rows.len(), 30);
+    // Buying the crate too: 30s for 5 Favor is 6s each, less the 50c each pays back. Yours
+    // instead of selling: 20 Peacebloom (19s after the cut, as much as 10 Earthroot and the
+    // lower id) and the crate (9s 50c) are 5s 70c a Favor, less 50c.
+    assert_eq!(
+        rows[0],
+        "Waylaid Crate: Apprentice Herbs Level 10 · fill with 20 Peacebloom or 20 Silverleaf \
+         or 10 Earthroot or 10 Mageroyal or 10 Briarthorn 5 10 s 20 s 10 Earthroot 5 s 20 c \
+         20 Peacebloom 3 s 50 c 5 s 50 c"
+    );
+    // No crate on sale: after those that have one.
+    assert!(
+        rows[1].ends_with("10 not on sale 30 s 10 Bronze Bar 2 s 35 c 10 Bronze Bar 2 s 50 c —"),
+        "{}",
+        rows[1]
+    );
+    assert!(
+        rows[29].contains("not on sale not on sale — — —"),
+        "{}",
+        rows[29]
+    );
+    assert!(
+        page.contains(r#"<meta property="og:title" content="Waylaid crates: Horde PvP, Europe">"#)
+    );
+}
+
+#[tokio::test]
 async fn the_cooldowns_page_prices_each_craft_in_the_house_picked() {
     let app = app_with_auctions(false, None, false).await;
     let db = app.db().await;

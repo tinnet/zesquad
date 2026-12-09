@@ -33,6 +33,7 @@ pub mod tags;
 pub mod text;
 pub mod theme;
 pub mod time_of_day;
+pub mod waylaid;
 
 pub use name::{CharacterName, NameError};
 pub use region::{Region, RegionError};

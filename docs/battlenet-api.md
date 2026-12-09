@@ -356,6 +356,21 @@ list none. Tried with our client on the EU host, `static-forever-eu`
 - **Item uses aren't recipes.** Turning essences into each other is the items' own use, in
   their `preview_item.spells[].description`.
 
+## Waylaid crates
+
+Forever's Waylaid crates are items 248682 to 248699 (gathered goods) and 248702 to 248713
+(crafted goods); 248700 and 248701 answer 404. Read with our client in `static-forever-eu`
+(`static-1.60.1_70399-forever-eu`), 2026-12-08:
+
+- **The bundles are in the item data**: each crate's `preview_item.spells[]` has a "Stock
+  Crate" spell whose `description` lists them, by name and count: "Use: Fill the crate with any
+  bundle from the following list:\r\n- 20 Wool Cloth\r\n- 40 Silk Cloth\r\n- 20 Medium
+  Leather". Names only; we matched them to item ids and checked each id's name in the same
+  namespace (all 96 match).
+- **The Favor isn't**: nothing in a crate's data says what it pays, and the filled crates, which
+  bind, aren't among the ids around them. Item search answers 404 (see Items), so we couldn't
+  look for them by name. `level` in `requirements` is the crate's level: 10, 20 or 35.
+
 ## Limits and errors
 
 - 36,000 requests per hour per client, 100 per second. Going over the per-second limit gives 429
