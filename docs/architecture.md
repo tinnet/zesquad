@@ -290,8 +290,7 @@ what they show on the spot: no ranking is stored. Each has the overview's search
   in the house are left out.
 - `/auctions/waylaid`: each Waylaid crate (`zesquad_core::waylaid::CRATES`), its empty
   crate's cheapest listing, its cheapest bundle bought from the cheapest listings up, and what
-  a Merchant's Favor costs handing in your own instead of selling them, filling one you found,
-  or buying the crate too, cheapest first
+  a Merchant's Favor costs filling one you found or buying the crate too, cheapest first
   (`docs/waylaid.md`).
 - `/auctions/materials/{cloth,leather,metal,herbs,elemental,enchanting}` (also `ore` and
   `herb`): the item data's trade goods of that subclass (`items.class_id` 7, `subclass_id`

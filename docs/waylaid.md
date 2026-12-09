@@ -15,15 +15,9 @@ materials trade.
   reagents are (`docs/crafting.md`): what buying that many takes from the cheapest listing up.
   A bundle not on sale in full doesn't count.
 - **The crate**: its cheapest listing.
-- **Per Favor**, three ways, each divided by the crate's Favor less the 50c each Favor pays
-  back:
-  - **Yours instead of selling**: a crate and a bundle you already have aren't free. Handing
-    them in costs what selling them would have brought: each at its cheapest listing, less the
-    auction house's 5% cut, the bundle worth least to sell (a crate not listed counts as
-    nothing). It's the figure for a gatherer deciding between the auction house and the camp.
-  - **Crate found**: buying the cheapest bundle for a crate that dropped, the crate counted as
-    free though it could have been sold: compare the empty crate's price.
-  - **Crate bought**: buying the empty crate too.
+- **Per Favor**: the bundle, and the crate too in the last column, divided by the crate's Favor,
+  less the 50c each Favor pays back. Found means a crate that dropped for you, counted as
+  free though it could have been sold: compare the empty crate's price.
 
 Rows are cheapest first by the last column, then those whose crate isn't on sale by the
 bundle alone, then those that can't be filled from what's on sale.

@@ -5283,23 +5283,21 @@ async fn the_waylaid_page_prices_a_favor_from_each_crate() {
         .map(|r| text_of(r).split_whitespace().collect::<Vec<_>>().join(" "))
         .collect();
     assert_eq!(rows.len(), 30);
-    // Buying the crate too: 30s for 5 Favor is 6s each, less the 50c each pays back. Yours
-    // instead of selling: 20 Peacebloom (19s after the cut, as much as 10 Earthroot and the
-    // lower id) and the crate (9s 50c) are 5s 70c a Favor, less 50c.
+    // Buying the crate too: 30s for 5 Favor is 6s each, less the 50c each pays back.
     assert_eq!(
         rows[0],
         "Waylaid Crate: Apprentice Herbs Level 10 · fill with 20 Peacebloom or 20 Silverleaf \
-         or 10 Earthroot or 10 Mageroyal or 10 Briarthorn 5 10 s 20 s 10 Earthroot 5 s 20 c \
-         20 Peacebloom 3 s 50 c 5 s 50 c"
+         or 10 Earthroot or 10 Mageroyal or 10 Briarthorn 5 10 s 20 s 10 Earthroot 3 s 50 c \
+         5 s 50 c"
     );
     // No crate on sale: after those that have one.
     assert!(
-        rows[1].ends_with("10 not on sale 30 s 10 Bronze Bar 2 s 35 c 10 Bronze Bar 2 s 50 c —"),
+        rows[1].ends_with("10 not on sale 30 s 10 Bronze Bar 2 s 50 c —"),
         "{}",
         rows[1]
     );
     assert!(
-        rows[29].contains("not on sale not on sale — — —"),
+        rows[29].contains("not on sale not on sale — —"),
         "{}",
         rows[29]
     );

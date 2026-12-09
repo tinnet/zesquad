@@ -748,9 +748,6 @@ pub(super) struct CrateRow {
     empty: Option<Money>,
     /// The cheapest bundle's cost, with what it is under it.
     bundle: Option<Figure>,
-    /// A Favor's cost handing in a crate and bundle you have instead of selling them, with the
-    /// bundle under it.
-    own: Option<Figure>,
     /// A Favor's cost filling a crate you have, and buying the crate too.
     found: Option<Figure>,
     bought: Option<Figure>,
@@ -803,13 +800,6 @@ fn crate_row(
             sub: bundle_name(known, &b),
             ..Figure::money(cost)
         }),
-        own: f
-            .instead_of_selling(c)
-            .zip(f.own)
-            .map(|(copper, (b, _))| Figure {
-                sub: bundle_name(known, &b),
-                ..per_favor(copper)
-            }),
         found: found.map(per_favor),
         bought: bought.map(per_favor),
     }
@@ -852,21 +842,16 @@ pub(super) async fn waylaid_page(
         )
     });
     let hint = Hint {
-        read: "What a Merchant's Favor costs in this house, cheapest first, three ways. Yours \
-               instead of selling: handing in a crate and materials you already have costs \
-               what selling them would have brought. Crate found: buying the cheapest bundle \
-               for a crate that dropped. Crate bought: buying the empty crate too. A filled \
+        read: "What a Merchant's Favor costs in this house, cheapest first: filling a crate \
+               you found with its cheapest bundle, or buying the empty crate too. A filled \
                crate binds to you, so only empty crates and materials trade."
             .to_owned(),
         method: format!(
             "A bundle costs what buying it takes from the cheapest listing up; the crate costs \
-             its cheapest listing. Yours are worth what selling them at their cheapest listing \
-             would leave after the auction house's {}% cut, the bundle worth least to sell. \
-             Divided by the crate's Favor, less the {}c each Favor pays \
+             its cheapest listing. Divided by the crate's Favor, less the {}c each Favor pays \
              back. Favor is 5, 10, 15 and 20 for Apprentice, Journeyman, Expert and Artisan \
              crates, twice that for crafted goods, as players report it; the Artisan crates' \
              isn't confirmed. The bundles are Battle.net's.",
-            craft::CUT_PERCENT,
             waylaid::COPPER_PER_FAVOR
         ),
         doc: Some((docs::WAYLAID, "how crates are priced")),

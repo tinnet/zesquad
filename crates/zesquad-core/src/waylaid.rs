@@ -83,9 +83,6 @@ pub struct Filling {
     pub bundle: Option<(Bundle, u64)>,
     /// The empty crate's cheapest listing.
     pub empty: Option<u64>,
-    /// Handing in your own: the bundle whose selling would bring least, and what selling it
-    /// at its cheapest listing would leave after the cut. `None` when none is listed.
-    pub own: Option<(Bundle, u64)>,
 }
 
 impl Filling {
@@ -96,24 +93,12 @@ impl Filling {
     pub fn per_favor(&self, c: &Crate, buying_crate: bool) -> Option<u64> {
         let (_, bundle) = self.bundle?;
         let empty = if buying_crate { self.empty? } else { 0 };
-        Some(each_favor(c, bundle + empty))
+        Some(
+            (bundle + empty)
+                .div_ceil(c.favor())
+                .saturating_sub(COPPER_PER_FAVOR),
+        )
     }
-
-    /// What a Favor costs handing in `c` and a bundle you have instead of selling them: what
-    /// selling both at their cheapest listings would leave after the cut (nothing for a crate
-    /// not listed), divided and paid back as [`Self::per_favor`]. `None` when no bundle is
-    /// listed to put a price on.
-    #[must_use]
-    pub fn instead_of_selling(&self, c: &Crate) -> Option<u64> {
-        let (_, bundle) = self.own?;
-        let empty = self.empty.map_or(0, crate::crafting::after_cut);
-        Some(each_favor(c, bundle + empty))
-    }
-}
-
-/// `copper` spread over `c`'s Favor, less what each pays back.
-fn each_favor(c: &Crate, copper: u64) -> u64 {
-    copper.div_ceil(c.favor()).saturating_sub(COPPER_PER_FAVOR)
 }
 
 /// Prices filling `c` from what's `on_sale`.
@@ -124,18 +109,9 @@ pub fn fill(c: &Crate, on_sale: &OnSale) -> Filling {
         .iter()
         .filter_map(|b| on_sale.buy(b.item, b.count).map(|cost| (*b, cost)))
         .min_by_key(|&(b, cost)| (cost, b.item));
-    let own = c
-        .bundles
-        .iter()
-        .filter_map(|b| {
-            let each = crate::crafting::after_cut(on_sale.lowest(b.item)?);
-            Some((*b, each * b.count))
-        })
-        .min_by_key(|&(b, value)| (value, b.item));
     Filling {
         bundle,
         empty: on_sale.lowest(c.item),
-        own,
     }
 }
 
@@ -567,14 +543,6 @@ mod tests {
         // 20s for 5 Favor is 4s each, less the 50c paid back; 30s with the crate.
         assert_eq!(f.per_favor(c, false), Some(350));
         assert_eq!(f.per_favor(c, true), Some(550));
-        // Your own: 20 Silverleaf would sell for 20c (the cut on 1c rounds to nothing), the
-        // least to give up, and the crate for 9s 50c: 9s 70c for 5 Favor is 1s 94c each,
-        // less 50c.
-        assert_eq!(
-            f.own.map(|(b, value)| (b.name, value)),
-            Some(("Silverleaf", 20))
-        );
-        assert_eq!(f.instead_of_selling(c), Some(144));
     }
 
     #[test]

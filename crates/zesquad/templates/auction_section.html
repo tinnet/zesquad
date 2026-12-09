@@ -114,7 +114,7 @@
 <div class="table-wrap">
 <table class="data market decide waylaid">
   <thead>
-    <tr><th>Crate</th><th class="num">Favor</th><th class="num">Empty crate</th><th class="num">Cheapest bundle</th><th class="num"><span class="col-wide">Per Favor, yours instead of selling</span><span class="col-phone">Vs selling</span></th><th class="num"><span class="col-wide">Per Favor, crate found</span><span class="col-phone">Found</span></th><th class="num"><span class="col-wide">Per Favor, crate bought</span><span class="col-phone">Bought</span></th></tr>
+    <tr><th>Crate</th><th class="num">Favor</th><th class="num">Empty crate</th><th class="num">Cheapest bundle</th><th class="num"><span class="col-wide">Per Favor, crate found</span><span class="col-phone">Found</span></th><th class="num"><span class="col-wide">Per Favor, crate bought</span><span class="col-phone">Bought</span></th></tr>
   </thead>
   <tbody>
     {%- for r in rows %}
@@ -123,7 +123,6 @@
       {% call mac::figure(r.favor) %}{% endcall %}
       <td class="num">{% if let Some(money) = r.empty %}{% call mac::coins(money) %}{% endcall %}{% else %}<span class="sub">not on sale</span>{% endif %}</td>
       {%- if let Some(f) = r.bundle %}{% call mac::figure(f) %}{% endcall %}{% else %}<td class="num"><span class="sub">not on sale</span></td>{% endif %}
-      {%- if let Some(f) = r.own %}{% call mac::figure(f) %}{% endcall %}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
       {%- if let Some(f) = r.found %}{% call mac::figure(f) %}{% endcall %}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
       {%- if let Some(f) = r.bought %}{% call mac::figure(f) %}{% endcall %}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
     </tr>
