@@ -2,6 +2,16 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.08.3
+
+### Features
+
+- **web**: Add a Waylaid crates page with what a Merchant's Favor costs ([a6d6cc9](https://github.com/tinnet/zesquad/commit/a6d6cc99423e35d624706ffcea46616c21403ed9))
+
+### Fixes
+
+- **web**: Say what "your own" means on the cooldowns and processing pages ([4f6c8fa](https://github.com/tinnet/zesquad/commit/4f6c8faca722929bf990c2fb229a918262638200))
+
 ## 2026.12.08.2
 
 ### Features
