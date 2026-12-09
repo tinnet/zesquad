@@ -787,14 +787,7 @@ fn crate_row(
             note,
             ..head
         },
-        favor: if c.confirmed() {
-            Figure::text(c.favor().to_string(), "")
-        } else {
-            Figure {
-                sub: "reported".to_owned(),
-                ..Figure::text(c.favor().to_string(), "")
-            }
-        },
+        favor: Figure::text(c.favor().to_string(), ""),
         empty: f.empty.map(Money::from_copper),
         bundle: f.bundle.map(|(b, cost)| Figure {
             sub: bundle_name(known, &b),
@@ -850,8 +843,8 @@ pub(super) async fn waylaid_page(
             "A bundle costs what buying it takes from the cheapest listing up; the crate costs \
              its cheapest listing. Divided by the crate's Favor, less the {}c each Favor pays \
              back. Favor is 5, 10, 15 and 20 for Apprentice, Journeyman, Expert and Artisan \
-             crates, twice that for crafted goods, as players report it; the Artisan crates' \
-             isn't confirmed. The bundles are Battle.net's.",
+             crates, twice that for crafted goods: Wowhead's quest data has the eight \
+             hand-ins. The bundles are Battle.net's.",
             waylaid::COPPER_PER_FAVOR
         ),
         doc: Some((docs::WAYLAID, "how crates are priced")),

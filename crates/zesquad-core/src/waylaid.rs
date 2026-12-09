@@ -54,6 +54,7 @@ pub const COPPER_PER_FAVOR: u64 = 50;
 
 impl Crate {
     /// The Favor a filled crate pays: 5, 10, 15 or 20 by tier, twice that for crafted goods.
+    /// Wowhead's Merchant's Favor page lists the eight "A Sealed Crate" quests paying these.
     #[must_use]
     pub fn favor(&self) -> u64 {
         let base = match self.tier {
@@ -66,12 +67,6 @@ impl Crate {
             Goods::Gathered => base,
             Goods::Crafted => base * 2,
         }
-    }
-
-    /// Whether its Favor is confirmed: the guides only report the Artisan crates'.
-    #[must_use]
-    pub fn confirmed(&self) -> bool {
-        self.tier != Tier::Artisan
     }
 }
 

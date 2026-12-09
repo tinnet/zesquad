@@ -27,11 +27,18 @@ bundle alone, then those that can't be filled from what's on sale.
 - **Crates and bundles** are Battle.net's item data (Waylaid crates in `battlenet-api.md`),
   `zesquad_core::waylaid::CRATES`. One guide said Journeyman Textiles takes 40 Wool Cloth; the
   item data says 20.
-- **Favor** isn't in Battle.net's data. Players' guides agree on 5, 10 and 15 for Apprentice,
-  Journeyman and Expert crates of gathered goods and twice that for crafted goods (Fabrics,
-  Ingots, Parts), with 50c a Favor in silver. The Artisan crates' 20 and 40 are reported but
-  not confirmed, and the page says so. Read on 2026-12-08 from [Timesaver][timesaver] and
-  [Metammo][metammo] (facts checked 2026-11-26).
+- **Favor** isn't in Battle.net's data. Players' guides agree on 5, 10, 15 and 20 for
+  Apprentice, Journeyman, Expert and Artisan crates of gathered goods and twice that for
+  crafted goods (Fabrics, Ingots, Parts), with 50c a Favor in silver; they called Artisan's
+  unconfirmed. Read on 2026-12-08 from [Timesaver][timesaver] and [Metammo][metammo] (facts
+  checked 2026-11-26).
+- **Wowhead's quest data** confirms all eight. [Merchant's Favor][favor]'s "Reward from" tab
+  lists eight "A Sealed Crate" quests paying 5, 10, 10, 15, 20, 20, 30 and 40 Favor (and the
+  two one-off Shipping Label quests, 50 each). It doesn't say which crate each quest takes,
+  but those are exactly the eight payouts above, and no other split fits four tiers of two
+  kinds. Read on 2026-12-08. A quest in Wowhead's data is in the game's files; whether every
+  one can be handed in today, the cheapest Expert and Artisan crates (a few copper for the
+  herb and ore ones) leave in doubt.
 - **Wowhead** agrees for Apprentice and Journeyman crates. Its table of sealed crates, the
   filled crates as they're handed in, gives a Sealed Apprentice Crate 5 Favor as a common
   (white) one, from gathered goods, and 10 as an uncommon (green) one, from crafted goods; a
@@ -43,3 +50,4 @@ bundle alone, then those that can't be filled from what's on sale.
 [timesaver]: https://timesaver.gg/tools/wow-forever/merchants-favor/waylaid-crates
 [metammo]: https://metammo.com/wow-forever/waylaid-crates
 [wowhead]: https://www.wowhead.com/forever/guide/azeroth-commerce-authority-reputation-professions
+[favor]: https://www.wowhead.com/forever/currency=3402/merchants-favor
