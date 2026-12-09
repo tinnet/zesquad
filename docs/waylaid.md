@@ -32,6 +32,14 @@ bundle alone, then those that can't be filled from what's on sale.
   Ingots, Parts), with 50c a Favor in silver. The Artisan crates' 20 and 40 are reported but
   not confirmed, and the page says so. Read on 2026-12-08 from [Timesaver][timesaver] and
   [Metammo][metammo] (facts checked 2026-11-26).
+- **Wowhead** agrees for Apprentice and Journeyman crates. Its table of sealed crates, the
+  filled crates as they're handed in, gives a Sealed Apprentice Crate 5 Favor as a common
+  (white) one, from gathered goods, and 10 as an uncommon (green) one, from crafted goods; a
+  Sealed Journeyman Crate 10 and 20. It also lists a rare (blue) Sealed Apprentice Crate
+  without a Favor figure, which the guides don't explain; the page leaves it out. Read on
+  2026-12-08 from [Wowhead's Azeroth Commerce Authority guide][wowhead] (updated
+  2026-11-26).
 
 [timesaver]: https://timesaver.gg/tools/wow-forever/merchants-favor/waylaid-crates
 [metammo]: https://metammo.com/wow-forever/waylaid-crates
+[wowhead]: https://www.wowhead.com/forever/guide/azeroth-commerce-authority-reputation-professions
