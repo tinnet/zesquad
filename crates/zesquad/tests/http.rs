@@ -5332,7 +5332,7 @@ async fn the_cooldowns_page_prices_each_craft_in_the_house_picked() {
     // Arcanite's bar isn't on sale, so it can't be priced and goes last.
     assert!(
         table.starts_with(
-            "Craft Reagents Sells for Profit, your own reagents Your own Profit, buying them Bought \
+            "Craft Reagents Sells for Profit over selling your reagents Vs selling Profit, buying them Bought \
              Mooncloth Tailoring 250 · from 2 × Felcloth, every 95 hours 2 g 3 g \
              95 s 24 s a day 85 s 21 s 47 c a day"
         ),
