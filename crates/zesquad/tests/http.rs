@@ -5386,6 +5386,89 @@ async fn a_favor_paying_back_more_than_it_costs_shows_the_silver_left_over() {
 }
 
 #[tokio::test]
+async fn the_potions_page_prices_each_brew_in_its_section() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    seed_items(
+        &db,
+        &[
+            (13463, "Dreamfoil", None, serde_json::json!({})),
+            (13467, "Icecap", None, serde_json::json!({})),
+            (
+                8925,
+                "Crystal Vial",
+                None,
+                serde_json::json!({"purchase_price": 400}),
+            ),
+            (
+                3371,
+                "Empty Vial",
+                None,
+                serde_json::json!({"purchase_price": 4}),
+            ),
+        ],
+    )
+    .await;
+    // Horde PvP: a Major Mana Potion from 3 Dreamfoil at 20s, 2 Icecap at 30s and a vendor's
+    // 4s Crystal Vial sells at 2g. A Minor Mana Potion's Mageroyal and Peacebloom are on sale
+    // but not the potion. A Flask of the Titans is, but not 30 Gromsblood or a Black Lotus.
+    seed_house(
+        &db,
+        113,
+        &[
+            (13463, 2_000),
+            (13467, 3_000),
+            (13444, 20_000),
+            (785, 100),
+            (2447, 50),
+            (13510, 500_000),
+            (8846, 100),
+        ],
+    )
+    .await;
+
+    let (status, page) = app
+        .get("/auctions/potions?region=eu&faction=horde&ruleset=pvp")
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(picked_pages(&page), ["Potions"]);
+    assert!(page.contains(r#"<meta property="og:title" content="Potions: Horde PvP, Europe">"#));
+    // The Major Mana Potion costs 1g 24s and sells for 1g 90s after the cut: 66s buying the
+    // herbs, 72s over selling them (each would have left 95% of its price). The Minor Mana
+    // Potion and Minor Rejuvenation Potion can be made but not sold here: after, cheapest
+    // first.
+    let recovery = section_text(&page, r#"<section class="overview-list" id="recovery">"#);
+    assert!(
+        recovery.contains(
+            "Bought Major Mana Potion from 3 × Dreamfoil, 2 × Icecap, Crystal Vial (vendor) · \
+             Alchemy 1 g 24 s 2 g 72 s 66 s Minor Mana Potion"
+        ),
+        "{recovery}"
+    );
+    assert!(
+        recovery.contains(
+            "Minor Mana Potion from Item 785, Item 2447, Empty Vial (vendor) · \
+             Alchemy 1 s 54 c not on sale — — Minor Rejuvenation Potion"
+        ),
+        "{recovery}"
+    );
+    assert!(
+        recovery.ends_with("8 more have neither their reagents nor their result on sale here."),
+        "{recovery}"
+    );
+    // A flask on sale whose reagents aren't: its price, but no cost.
+    let flasks = section_text(&page, r#"<section class="overview-list" id="flasks">"#);
+    assert!(
+        flasks.contains(
+            "Flask of the Titans from 30 × Item 8846, 10 × Item 13423, Item 13468, \
+             Crystal Vial (vendor) · Alchemy not on sale 50 g — —"
+        ),
+        "{flasks}"
+    );
+    assert!(page.contains(r##"<a class="segment" href="#flasks">Flasks</a>"##));
+}
+
+#[tokio::test]
 async fn the_cooldowns_page_prices_each_craft_in_the_house_picked() {
     let app = app_with_auctions(false, None, false).await;
     let db = app.db().await;

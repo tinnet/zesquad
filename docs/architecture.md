@@ -264,9 +264,9 @@ as failed.
 A failed fetch is logged and stored in `auction_houses.error`, and tried again on the next
 check; the house's snapshots stay.
 
-### Cooldowns, processing and materials
+### Cooldowns, processing, potions, Waylaid crates and materials
 
-Three more pages hang off `/auctions` (`web/auction_pages.rs`), linked from a row above the
+More pages hang off `/auctions` (`web/auction_pages.rs`), linked from a row above the
 overview and from each other. Each shows one house: a character trades in one house and can't
 move its materials to another, so the pages answer for that house rather than compare houses.
 Visitors switch house with the Region and House links (`?region=&faction=&ruleset=`); the
@@ -274,7 +274,7 @@ Visitors switch house with the Region and House links (`?region=&faction=&rulese
 never picked one sees the region's first house and a line asking them to pick theirs. The links between
 the pages, and from the overview when it's narrowed to one house, keep it.
 
-Cooldowns and processing price from the house's listings in its last dumps, materials from its
+Cooldowns, processing and potions price from the house's listings in its last dumps, materials from its
 latest snapshot, either only from the last week (older counts as no prices, and the page says
 the house hasn't been collected lately), and work out
 what they show on the spot: no ranking is stored. Each has the overview's search box.
@@ -288,6 +288,11 @@ what they show on the spot: no ranking is stored. Each has the overview's search
   processing gains over selling the materials as they are, and the profit buying them. Best
   first in each group; what loses both ways is folded under the group, and recipes not priced
   in the house are left out.
+- `/auctions/potions`: each flask, potion, elixir and draught (`zesquad_core::crafting::Brew`),
+  in Battle.net's categories of Alchemy and First Aid's healing potions, priced and laid out as on the cooldowns page without the days:
+  most profitable to buy for first, then what can be made but isn't on sale, cheapest first.
+  Recipes with neither reagents nor result on sale are left out and counted under their
+  section.
 - `/auctions/waylaid`: each Waylaid crate (`zesquad_core::waylaid::CRATES`), its empty
   crate's cheapest listing, its cheapest bundle bought from the cheapest listings up, and what
   a Merchant's Favor costs filling one you found or buying the crate too, cheapest first

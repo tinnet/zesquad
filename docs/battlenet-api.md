@@ -344,7 +344,7 @@ list none. Tried with our client on the EU host, `static-forever-eu`
 |------|--------|
 | `/data/wow/profession/index` | **200**: `professions[] {id, name}` (Tailoring 197, Leatherworking 165, Alchemy 171, Mining 186, Enchanting 333, ...) |
 | `/data/wow/profession/{id}` | **200**: `skill_tiers[] {id, name}`, one each (Alchemy's is 2937) |
-| `/data/wow/profession/{id}/skill-tier/{tier}` | **200**: `categories[] {name, recipes[] {id, name}}`: Alchemy has Elixirs (62), Potions (51), Flasks (9), Lesser and Greater Transmutations, Reagents (10), ... |
+| `/data/wow/profession/{id}/skill-tier/{tier}` | **200**: `categories[] {name, recipes[] {id, name}}`: Alchemy has Elixirs (62), Recovery Potions (17), Potions (51), Draughts (11), Weapon Oils (2), Reagents (10), Miscellaneous (3), Lesser (11) and Greater (2) Transmutations, Flasks (9), Season of Discovery (15) and Camping (3), read again 2026-12-11 |
 | `/data/wow/recipe/{id}` | **200**: `name`, `description`, `crafted_item {id, name}`, `crafted_quantity {value}` (a float, `2.0` for Smelt Bronze), `reagents[] {reagent {id, name}, quantity}` |
 
 - **No skill or cooldown**: a recipe says nothing of the skill it needs or how often it can be
@@ -353,6 +353,10 @@ list none. Tried with our client on the EU host, `static-forever-eu`
   Alchemy, 54 in Tailoring, 80 in Leatherworking) whose recipes may not be in Forever.
 - **Characters' known recipes link here**: the professions endpoint's `known_recipes[]` carry
   `/data/wow/recipe/{id}` links in the same namespace.
+- **First Aid makes Forever's healing potions**: its skill tier (2942) has Bandages,
+  Curatives, Camping and Healing Potions (Minor to Major, recipes 54191 to 54196), read
+  2026-12-11. Alchemy's Recovery Potions have six Discolored Healing Potions too, which
+  carry a debuff.
 - **Item uses aren't recipes.** Turning essences into each other is the items' own use, in
   their `preview_item.spells[].description`.
 

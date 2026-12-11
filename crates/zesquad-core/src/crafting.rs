@@ -25,6 +25,8 @@ pub enum Kind {
     Cooldown(Cooldown),
     /// Turns a material into another: worth it, or sell the material as it is?
     Processing(Group),
+    /// A flask, potion, elixir or draught: what it costs to make, against what it sells for.
+    Brew(Brew),
 }
 
 /// How often a cooldown craft can be made.
@@ -105,6 +107,54 @@ impl Group {
     }
 }
 
+/// The Potions page's sections, in its order: Battle.net's categories of Alchemy recipes, and
+/// First Aid's healing potions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Brew {
+    Flask,
+    Healing,
+    Recovery,
+    Potion,
+    Elixir,
+    Draught,
+}
+
+impl Brew {
+    pub const ALL: [Self; 6] = [
+        Self::Flask,
+        Self::Healing,
+        Self::Recovery,
+        Self::Potion,
+        Self::Elixir,
+        Self::Draught,
+    ];
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Flask => "Flasks",
+            Self::Healing => "Healing potions",
+            Self::Recovery => "Mana and recovery potions",
+            Self::Potion => "Other potions",
+            Self::Elixir => "Elixirs",
+            Self::Draught => "Draughts",
+        }
+    }
+
+    /// Its section's id.
+    #[must_use]
+    pub fn slug(self) -> &'static str {
+        match self {
+            Self::Flask => "flasks",
+            Self::Healing => "healing",
+            Self::Recovery => "recovery",
+            Self::Potion => "potions",
+            Self::Elixir => "elixirs",
+            Self::Draught => "draughts",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Recipe {
     /// The recipe's name in the game (`Smelt Tin`).
@@ -136,7 +186,7 @@ impl Recipe {
     pub fn cooldown(&self) -> Option<Cooldown> {
         match self.kind {
             Kind::Cooldown(c) => Some(c),
-            Kind::Processing(_) => None,
+            Kind::Processing(_) | Kind::Brew(_) => None,
         }
     }
 }
@@ -195,6 +245,32 @@ const fn cooldown(
     }
 }
 
+/// A First Aid healing potion making one `product`.
+const fn first_aid(name: &'static str, product: u32, reagents: &'static [Reagent]) -> Recipe {
+    Recipe {
+        profession: Some("First Aid"),
+        ..brew(Brew::Healing, name, product, reagents)
+    }
+}
+
+/// An Alchemy recipe in `brew`'s category, making one `product`.
+const fn brew(
+    brew: Brew,
+    name: &'static str,
+    product: u32,
+    reagents: &'static [Reagent],
+) -> Recipe {
+    Recipe {
+        name,
+        product,
+        makes: 1,
+        profession: Some("Alchemy"),
+        skill: None,
+        reagents,
+        kind: Kind::Brew(brew),
+    }
+}
+
 const TRANSMUTE: Option<&str> = Some("Transmute");
 
 // Vendors' reagents.
@@ -202,6 +278,10 @@ const SALT: u32 = 4289;
 const EMPTY_VIAL: u32 = 3371;
 const LEADED_VIAL: u32 = 3372;
 const CRYSTAL_VIAL: u32 = 8925;
+const IMBUED_VIAL: u32 = 18256;
+const MILD_SPICES: u32 = 2678;
+const HOT_SPICES: u32 = 2692;
+const SOOTHING_SPICES: u32 = 3713;
 
 /// The recipes priced, at most one per product. Reagents and amounts are Battle.net's
 /// (`/data/wow/recipe/{id}`, 2026-12-08), cooldowns wow.gg's; see `docs/crafting.md`.
@@ -490,6 +570,1006 @@ pub const RECIPES: &[Recipe] = &[
         (9210, 2),
         &[ah(8845, 2), vendor(4342, 1), vendor(CRYSTAL_VIAL, 1)],
     ),
+    // Alchemy: Flasks.
+    brew(
+        Brew::Flask,
+        "Flask of Petrification",
+        13506,
+        &[
+            ah(13423, 30),
+            ah(13465, 10),
+            ah(13468, 1),
+            vendor(CRYSTAL_VIAL, 1),
+        ],
+    ),
+    brew(
+        Brew::Flask,
+        "Flask of the Titans",
+        13510,
+        &[
+            ah(8846, 30),
+            ah(13423, 10),
+            ah(13468, 1),
+            vendor(CRYSTAL_VIAL, 1),
+        ],
+    ),
+    brew(
+        Brew::Flask,
+        "Flask of Distilled Wisdom",
+        13511,
+        &[
+            ah(13463, 30),
+            ah(13467, 10),
+            ah(13468, 1),
+            vendor(CRYSTAL_VIAL, 1),
+        ],
+    ),
+    brew(
+        Brew::Flask,
+        "Flask of Supreme Power",
+        13512,
+        &[
+            ah(13463, 30),
+            ah(13465, 10),
+            ah(13468, 1),
+            vendor(CRYSTAL_VIAL, 1),
+        ],
+    ),
+    brew(
+        Brew::Flask,
+        "Flask of Chromatic Resistance",
+        13513,
+        &[
+            ah(13467, 30),
+            ah(13465, 10),
+            ah(13468, 1),
+            vendor(CRYSTAL_VIAL, 1),
+        ],
+    ),
+    brew(
+        Brew::Flask,
+        "Flask of Natural Accuracy",
+        274_273,
+        &[
+            ah(248_822, 1),
+            ah(248_821, 12),
+            ah(13464, 9),
+            vendor(IMBUED_VIAL, 1),
+        ],
+    ),
+    brew(
+        Brew::Flask,
+        "Flask of Natural Aggression",
+        274_274,
+        &[
+            ah(248_822, 1),
+            ah(248_821, 18),
+            ah(13465, 6),
+            vendor(IMBUED_VIAL, 1),
+        ],
+    ),
+    brew(
+        Brew::Flask,
+        "Flask of Natural Precision",
+        274_275,
+        &[
+            ah(248_822, 1),
+            ah(248_823, 12),
+            ah(13463, 9),
+            vendor(IMBUED_VIAL, 1),
+        ],
+    ),
+    brew(
+        Brew::Flask,
+        "Flask of Natural Swiftness",
+        274_276,
+        &[
+            ah(248_822, 1),
+            ah(248_823, 18),
+            ah(13467, 6),
+            vendor(IMBUED_VIAL, 1),
+        ],
+    ),
+    // First Aid: Healing Potions.
+    first_aid(
+        "Minor Healing Potion",
+        118,
+        &[ah(2447, 1), vendor(MILD_SPICES, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    first_aid(
+        "Lesser Healing Potion",
+        858,
+        &[ah(2450, 1), vendor(MILD_SPICES, 2), vendor(EMPTY_VIAL, 1)],
+    ),
+    first_aid(
+        "Healing Potion",
+        929,
+        &[ah(2453, 1), vendor(HOT_SPICES, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    first_aid(
+        "Greater Healing Potion",
+        1710,
+        &[ah(3357, 1), vendor(HOT_SPICES, 3), vendor(LEADED_VIAL, 1)],
+    ),
+    first_aid(
+        "Superior Healing Potion",
+        3928,
+        &[
+            ah(8838, 1),
+            vendor(SOOTHING_SPICES, 1),
+            vendor(CRYSTAL_VIAL, 1),
+        ],
+    ),
+    first_aid(
+        "Major Healing Potion",
+        13446,
+        &[
+            ah(13464, 1),
+            vendor(SOOTHING_SPICES, 3),
+            vendor(CRYSTAL_VIAL, 1),
+        ],
+    ),
+    // Alchemy: Recovery Potions' healing potions, which carry a debuff.
+    brew(
+        Brew::Healing,
+        "Minor Discolored Healing Potion",
+        4596,
+        &[ah(2447, 1), ah(730, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Healing,
+        "Lesser Discolored Healing Potion",
+        247_239,
+        &[ah(2450, 1), ah(730, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Healing,
+        "Discolored Healing Potion",
+        247_240,
+        &[ah(2453, 1), ah(730, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Healing,
+        "Greater Discolored Healing Potion",
+        247_241,
+        &[ah(3356, 1), ah(730, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Healing,
+        "Superior Discolored Healing Potion",
+        247_242,
+        &[ah(8838, 1), ah(730, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Healing,
+        "Major Discolored Healing Potion",
+        241_650,
+        &[ah(13466, 1), ah(730, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    // Alchemy: Recovery Potions.
+    brew(
+        Brew::Recovery,
+        "Minor Mana Potion",
+        2455,
+        &[ah(785, 1), ah(2447, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Recovery,
+        "Minor Rejuvenation Potion",
+        2456,
+        &[ah(785, 2), ah(2447, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Recovery,
+        "Lesser Mana Potion",
+        3385,
+        &[ah(785, 1), ah(3820, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Recovery,
+        "Mana Potion",
+        3827,
+        &[ah(3820, 1), ah(3356, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Recovery,
+        "Greater Mana Potion",
+        6149,
+        &[ah(3358, 1), ah(3821, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Recovery,
+        "Wildvine Potion",
+        9144,
+        &[ah(8153, 1), ah(8831, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Recovery,
+        "Dreamless Sleep Potion",
+        12190,
+        &[ah(8831, 3), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Recovery,
+        "Superior Mana Potion",
+        13443,
+        &[ah(8838, 2), ah(8839, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Recovery,
+        "Major Mana Potion",
+        13444,
+        &[ah(13463, 3), ah(13467, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Recovery,
+        "Major Rejuvenation Potion",
+        18253,
+        &[
+            ah(10286, 1),
+            ah(13464, 4),
+            ah(13463, 4),
+            vendor(IMBUED_VIAL, 1),
+        ],
+    ),
+    brew(
+        Brew::Recovery,
+        "Greater Dreamless Sleep Potion",
+        20002,
+        &[ah(13463, 2), ah(13464, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    // Alchemy: Potions.
+    brew(
+        Brew::Potion,
+        "Swiftness Potion",
+        2459,
+        &[ah(2452, 1), ah(2450, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Minor Magic Resistance Potion",
+        3384,
+        &[ah(785, 3), ah(3355, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Lesser Invisibility Potion",
+        3823,
+        &[ah(3818, 1), ah(3355, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Lesser Stoneshield Potion",
+        4623,
+        &[ah(3858, 1), ah(3821, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Free Action Potion",
+        5634,
+        &[ah(6370, 2), ah(3820, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Great Rage Potion",
+        5633,
+        &[ah(5637, 1), ah(3356, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Rage Potion",
+        5631,
+        &[ah(5635, 1), ah(2450, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Fire Protection Potion",
+        6049,
+        &[ah(4402, 1), ah(6371, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Frost Protection Potion",
+        6050,
+        &[ah(3819, 1), ah(3821, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Holy Protection Potion",
+        6051,
+        &[ah(2453, 1), ah(2452, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Nature Protection Potion",
+        6052,
+        &[ah(3357, 1), ah(3820, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Shadow Protection Potion",
+        6048,
+        &[ah(3369, 1), ah(3356, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Swim Speed Potion",
+        6372,
+        &[ah(2452, 1), ah(6370, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Oil of Immolation",
+        8956,
+        &[ah(4625, 1), ah(3821, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Restorative Potion",
+        9030,
+        &[ah(7067, 1), ah(3821, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Magic Resistance Potion",
+        9036,
+        &[ah(3358, 1), ah(8831, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Invisibility Potion",
+        9172,
+        &[ah(8845, 1), ah(8838, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Mighty Rage Potion",
+        13442,
+        &[ah(8846, 3), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Greater Stoneshield Potion",
+        13455,
+        &[ah(13423, 3), ah(10620, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Purification Potion",
+        13462,
+        &[ah(13467, 2), ah(13466, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Greater Fire Protection Potion",
+        13457,
+        &[ah(7068, 1), ah(13463, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Greater Frost Protection Potion",
+        13456,
+        &[ah(7070, 1), ah(13463, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Greater Nature Protection Potion",
+        13458,
+        &[ah(7067, 1), ah(13463, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Greater Arcane Protection Potion",
+        13461,
+        &[ah(11176, 1), ah(13463, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Greater Shadow Protection Potion",
+        13459,
+        &[ah(3824, 1), ah(13463, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Greater Holy Protection Potion",
+        13460,
+        &[ah(7069, 1), ah(13463, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Limited Invulnerability Potion",
+        3387,
+        &[ah(8839, 2), ah(8845, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Living Action Potion",
+        20008,
+        &[
+            ah(13467, 2),
+            ah(13465, 2),
+            ah(10286, 2),
+            vendor(CRYSTAL_VIAL, 1),
+        ],
+    ),
+    brew(
+        Brew::Potion,
+        "Minor Spellblasting Potion",
+        250_932,
+        &[ah(765, 1), ah(2447, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Lesser Spellblasting Potion",
+        250_933,
+        &[ah(785, 1), ah(765, 2), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Spellblasting Potion",
+        250_934,
+        &[ah(3355, 1), ah(3369, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Greater Spellblasting Potion",
+        250_935,
+        &[ah(3356, 2), ah(3818, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Superior Spellblasting Potion",
+        250_936,
+        &[ah(3819, 2), ah(3358, 2), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Major Spellblasting Potion",
+        250_937,
+        &[ah(13463, 2), ah(13465, 1), vendor(IMBUED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Minor Frenzy Potion",
+        250_938,
+        &[ah(2449, 1), ah(765, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Lesser Frenzy Potion",
+        250_939,
+        &[ah(2450, 1), ah(2449, 2), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Frenzy Potion",
+        250_940,
+        &[ah(3818, 2), ah(2450, 2), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Greater Frenzy Potion",
+        250_941,
+        &[ah(4625, 3), ah(3818, 2), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Superior Frenzy Potion",
+        250_942,
+        &[ah(8839, 3), ah(4625, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Major Frenzy Potion",
+        250_943,
+        &[ah(13466, 3), ah(8839, 2), vendor(IMBUED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Minor Mender's Potion",
+        250_944,
+        &[ah(785, 2), ah(2453, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Lesser Mender's Potion",
+        250_945,
+        &[ah(3356, 2), ah(3357, 2), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Mender's Potion",
+        250_946,
+        &[ah(3819, 2), ah(4625, 2), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Greater Mender's Potion",
+        250_947,
+        &[ah(8836, 2), ah(8831, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Superior Mender's Potion",
+        250_948,
+        &[ah(8838, 2), ah(8836, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Major Mender's Potion",
+        250_949,
+        &[ah(13463, 3), ah(8838, 1), vendor(IMBUED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Potion of Venomous Blood",
+        250_950,
+        &[ah(8846, 3), ah(13466, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Caustic Smog Potion",
+        250_951,
+        &[ah(8845, 2), ah(3369, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Dragonfire Potion",
+        250_953,
+        &[ah(13465, 2), ah(4625, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Potion of Elemental Purging",
+        250_954,
+        &[ah(4625, 2), ah(3819, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Potion,
+        "Potion of Beast Slaying",
+        250_955,
+        &[ah(8846, 2), ah(13466, 2), vendor(IMBUED_VIAL, 1)],
+    ),
+    // Alchemy: Elixirs.
+    brew(
+        Brew::Elixir,
+        "Elixir of Minor Strength",
+        2454,
+        &[ah(2449, 1), ah(765, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Minor Fortitude",
+        2458,
+        &[ah(2449, 2), ah(2447, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Wisdom",
+        3383,
+        &[ah(785, 1), ah(2450, 2), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Potion of Poison Cleansing",
+        3386,
+        &[ah(1288, 1), ah(2453, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Lesser Troll's Blood Elixir",
+        3388,
+        &[ah(2453, 2), ah(2450, 2), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Lesser Defense",
+        3389,
+        &[ah(3355, 1), ah(3820, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Lesser Agility",
+        3390,
+        &[ah(3355, 1), ah(2452, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Ogre Strength",
+        3391,
+        &[ah(2449, 1), ah(3356, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Minor Troll's Blood Elixir",
+        3382,
+        &[ah(2447, 1), ah(2449, 2), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Minor Agility",
+        2457,
+        &[ah(2452, 1), ah(765, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Lesser Fortitude",
+        3825,
+        &[ah(3355, 1), ah(3821, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Troll's Blood Elixir",
+        3826,
+        &[ah(3357, 1), ah(2453, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Minor Defense",
+        5997,
+        &[ah(765, 1), ah(2447, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Fire Power",
+        6373,
+        &[ah(6371, 2), ah(3356, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Giant Growth",
+        6662,
+        &[ah(6522, 1), ah(2449, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Agility",
+        8949,
+        &[ah(3820, 1), ah(3821, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Defense",
+        8951,
+        &[ah(3355, 1), ah(3821, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Arcane Elixir",
+        9155,
+        &[ah(8839, 1), ah(3821, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Greater Intellect",
+        9179,
+        &[ah(8839, 1), ah(3358, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Gift of Arthas",
+        9088,
+        &[ah(8836, 1), ah(8839, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Greater Agility",
+        9187,
+        &[ah(8838, 1), ah(3821, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Greater Strength",
+        9206,
+        &[ah(8838, 1), ah(8846, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Shadow Power",
+        9264,
+        &[ah(8845, 3), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Potion of Demon Slaying",
+        9224,
+        &[ah(8846, 1), ah(8845, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Greater Defense",
+        13445,
+        &[ah(13423, 2), ah(8838, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of the Sages",
+        13447,
+        &[ah(13463, 1), ah(13466, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Brute Force",
+        13453,
+        &[ah(8846, 2), ah(13466, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of the Mongoose",
+        13452,
+        &[ah(13465, 2), ah(13466, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Greater Arcane Elixir",
+        13454,
+        &[ah(13463, 3), ah(13465, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Frost Power",
+        17708,
+        &[ah(3819, 2), ah(3358, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Mageblood Elixir",
+        20007,
+        &[ah(13463, 1), ah(13466, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Major Troll's Blood Elixir",
+        20004,
+        &[ah(8846, 1), ah(13466, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Holy Power",
+        21546,
+        &[ah(6371, 3), ah(4625, 3), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Distilled Firewater",
+        246_948,
+        &[ah(3819, 4), ah(8846, 2), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Minor Arcane Elixir",
+        247_754,
+        &[ah(2447, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Minor Force",
+        247_755,
+        &[ah(765, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Cunning",
+        250_328,
+        &[ah(13463, 3), ah(8846, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of the Phalanx",
+        250_329,
+        &[ah(13464, 2), ah(8838, 4), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Minor Cleric's Elixir",
+        250_330,
+        &[ah(785, 2), ah(2453, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Lesser Cleric's Elixir",
+        250_331,
+        &[ah(3356, 2), ah(3357, 2), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Cleric's Elixir",
+        250_332,
+        &[ah(3819, 2), ah(4625, 2), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Greater Cleric's Elixir",
+        250_333,
+        &[ah(8836, 3), ah(8831, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Fortitude",
+        250_334,
+        &[ah(3821, 4), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Greater Fortitude",
+        250_335,
+        &[ah(8838, 4), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Wicked Regeneration",
+        250_336,
+        &[ah(13464, 3), ah(13463, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of the Owl",
+        250_337,
+        &[ah(13463, 4), ah(13465, 2), vendor(IMBUED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Sages",
+        250_338,
+        &[ah(13463, 4), ah(13464, 2), vendor(IMBUED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Minor Mageblood Elixir",
+        250_339,
+        &[ah(785, 2), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Lesser Mageblood Elixir",
+        250_340,
+        &[ah(3356, 3), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Greater Mageblood Elixir",
+        250_341,
+        &[ah(8839, 3), ah(8836, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Lesser Arcane Elixir",
+        250_342,
+        &[ah(3356, 4), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Nature Power",
+        250_343,
+        &[ah(13464, 4), ah(8838, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Minor Spirit",
+        250_344,
+        &[ah(2449, 2), ah(2447, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Lesser Spirit",
+        250_345,
+        &[ah(3355, 2), ah(785, 1), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Spirit",
+        250_346,
+        &[ah(3358, 3), ah(3356, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Greater Spirit",
+        250_347,
+        &[ah(8836, 3), ah(8831, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of the Whale",
+        250_348,
+        &[ah(13463, 3), ah(8846, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Strength",
+        250_349,
+        &[ah(3355, 3), ah(3821, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Ferocity",
+        250_350,
+        &[ah(8846, 3), ah(8845, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of the Grizzly",
+        250_351,
+        &[ah(8846, 3), ah(8839, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Lesser Intellect",
+        250_353,
+        &[ah(3356, 3), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Elixir,
+        "Elixir of Intellect",
+        250_354,
+        &[ah(3358, 3), vendor(LEADED_VIAL, 1)],
+    ),
+    // Alchemy: Draughts.
+    brew(
+        Brew::Draught,
+        "Draught of Tongues",
+        2460,
+        &[ah(2449, 2), ah(785, 2), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Draught,
+        "Draught of Detect Lesser Invisibility",
+        3828,
+        &[ah(3358, 1), ah(3818, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Draught,
+        "Draught of Water Breathing",
+        5996,
+        &[ah(3820, 1), ah(6370, 2), vendor(EMPTY_VIAL, 1)],
+    ),
+    brew(
+        Brew::Draught,
+        "Draught of Water Walking",
+        8827,
+        &[ah(6370, 1), ah(3357, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Draught,
+        "Draught of Detect Undead",
+        9154,
+        &[ah(8836, 1), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Draught,
+        "Draught of Dream Vision",
+        9197,
+        &[ah(8831, 3), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Draught,
+        "Draught of Detect Demon",
+        9233,
+        &[ah(8846, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Draught,
+        "Catseye Draught",
+        10592,
+        &[ah(3821, 1), ah(3818, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Draught,
+        "Draught of Greater Water Breathing",
+        18294,
+        &[ah(7972, 1), ah(8831, 2), vendor(CRYSTAL_VIAL, 1)],
+    ),
+    brew(
+        Brew::Draught,
+        "Revealing Draught",
+        250_326,
+        &[ah(3818, 3), ah(3358, 1), vendor(LEADED_VIAL, 1)],
+    ),
+    brew(
+        Brew::Draught,
+        "Potion of Predatory Senses",
+        250_327,
+        &[ah(3818, 2), ah(3821, 2), vendor(LEADED_VIAL, 1)],
+    ),
 ];
 
 /// The sum of `amounts`, when every one is known.
@@ -534,6 +1614,11 @@ pub fn recipe_for(product: u32) -> Option<&'static Recipe> {
 /// The cooldown crafts, in [`RECIPES`]' order.
 pub fn cooldowns() -> impl Iterator<Item = (&'static Recipe, Cooldown)> {
     RECIPES.iter().filter_map(|r| Some((r, r.cooldown()?)))
+}
+
+/// `brew`'s recipes, in [`RECIPES`]' order.
+pub fn brews(brew: Brew) -> impl Iterator<Item = &'static Recipe> {
+    RECIPES.iter().filter(move |r| r.kind == Kind::Brew(brew))
 }
 
 /// `group`'s processing recipes, in [`RECIPES`]' order.
@@ -644,6 +1729,12 @@ mod tests {
         for g in Group::ALL {
             assert!(processing(g).next().is_some(), "{g:?}");
         }
+        for b in Brew::ALL {
+            assert!(brews(b).next().is_some(), "{b:?}");
+            assert!(brews(b).all(|r| r.makes == 1));
+        }
+        assert_eq!(recipe_for(13446).unwrap().made_by(), "First Aid");
+        assert_eq!(recipe_for(247_240).unwrap().made_by(), "Alchemy");
         assert_eq!(recipe_for(12360).unwrap().made_by(), "Alchemy 275");
         assert_eq!(recipe_for(3576).unwrap().made_by(), "Mining");
         assert_eq!(

@@ -13,7 +13,7 @@ use serde::Deserialize;
 use sqlx::SqlitePool;
 use zesquad_core::Region;
 use zesquad_core::auctions::{self, House, ItemPrices, Money, Scope};
-use zesquad_core::crafting::{self as craft, Cooldown, Group, Recipe};
+use zesquad_core::crafting::{self as craft, Brew, Cooldown, Group, Recipe};
 use zesquad_core::items::{self, Material, Origin};
 use zesquad_core::theme::Theme;
 use zesquad_core::waylaid;
@@ -31,6 +31,7 @@ pub(super) enum Section {
     Overview,
     Cooldowns,
     Processing,
+    Potions,
     Waylaid,
     Material(Material),
 }
@@ -41,6 +42,7 @@ impl Section {
             Self::Overview => "Overview",
             Self::Cooldowns => "Cooldowns",
             Self::Processing => "Processing",
+            Self::Potions => "Potions",
             Self::Waylaid => "Waylaid crates",
             Self::Material(m) => m.name(),
         }
@@ -51,6 +53,7 @@ impl Section {
             Self::Overview => "/auctions".to_owned(),
             Self::Cooldowns => "/auctions/cooldowns".to_owned(),
             Self::Processing => "/auctions/processing".to_owned(),
+            Self::Potions => "/auctions/potions".to_owned(),
             Self::Waylaid => "/auctions/waylaid".to_owned(),
             Self::Material(m) => format!("/auctions/materials/{}", m.slug()),
         }
@@ -71,6 +74,7 @@ pub(super) fn sections(on: Section, region: Region, scope: Scope) -> Vec<Filter>
                 Section::Overview,
                 Section::Cooldowns,
                 Section::Processing,
+                Section::Potions,
                 Section::Waylaid,
             ]
             .into_iter()
@@ -250,8 +254,9 @@ pub(super) struct SectionPage {
 }
 
 pub(super) enum Body {
-    Cooldowns(Vec<CooldownRow>),
+    Cooldowns(Vec<CraftRow>),
     Processing(Vec<GroupView>),
+    Potions(Vec<BrewView>),
     Material(Vec<MaterialSection>),
     /// The crates and the table's headers, which sort it.
     Waylaid(Vec<CrateRow>, Vec<SortHead>),
@@ -286,6 +291,10 @@ impl SectionPage {
             Section::Processing => format!(
                 "Whether processing materials pays better than selling them as they are, in \
                  {house}."
+            ),
+            Section::Potions => format!(
+                "What flasks, potions and elixirs cost to make in {house}, against what they \
+                 sell for."
             ),
             Section::Waylaid => format!(
                 "What a Merchant's Favor costs in {house}: each Waylaid crate, its cheapest \
@@ -327,6 +336,7 @@ impl SectionPage {
         match &self.body {
             Body::Cooldowns(rows) => rows.iter().all(|r| r.cost.is_none() && r.sells.is_none()),
             Body::Processing(g) => g.is_empty(),
+            Body::Potions(b) => b.is_empty(),
             Body::Material(sections) => sections
                 .iter()
                 .flat_map(|s| &s.regions)
@@ -437,8 +447,9 @@ fn with_per_day(amount: i64, cooldown: Cooldown) -> Figure {
 
 // ---- cooldowns ----
 
-pub(super) struct CooldownRow {
-    /// The product, with its recipe and cooldown under it.
+/// A craft's row on the Cooldowns and Alchemy pages.
+pub(super) struct CraftRow {
+    /// The product, with its recipe (and cooldown) under it.
     item: OverviewRow,
     cost: Option<Money>,
     /// The product's price now and over the last days.
@@ -484,7 +495,7 @@ pub(super) async fn cooldowns_page(
     )?;
     let (at, on_sale) = on_sale.unzip();
     let on_sale = on_sale.unwrap_or_default();
-    let mut rows: Vec<(Option<i64>, CooldownRow)> = recipes
+    let mut rows: Vec<(Option<i64>, CraftRow)> = recipes
         .iter()
         .map(|&(recipe, cooldown)| {
             let c = craft::price_on(recipe, &on_sale, |item| vendor.get(&item).copied());
@@ -494,7 +505,7 @@ pub(super) async fn cooldowns_page(
                 reagents_note(recipe, &known),
                 every(recipe, cooldown)
             );
-            let row = CooldownRow {
+            let row = CraftRow {
                 item: recipe_head(&known, recipe, house, note),
                 cost: c.cost.map(Money::from_copper),
                 sells: price_cell(recipe.product, &series.series, &series.sold, (since, now)),
@@ -630,6 +641,110 @@ pub(super) async fn processing_page(
     )
     .explain(at.is_some(), |house| {
         format!("No recipe here has its materials and results on sale in the {house} house.")
+    });
+    Ok(respond(page, picked, &headers))
+}
+
+// ---- potions ----
+
+/// One of the Potions page's sections.
+pub(super) struct BrewView {
+    slug: &'static str,
+    name: &'static str,
+    /// Most profitable to buy for first, then what can be made but not sold here, cheapest
+    /// first.
+    rows: Vec<CraftRow>,
+    /// How many of its recipes have neither their reagents nor their result on sale.
+    unpriced: usize,
+}
+
+pub(super) async fn potions_page(
+    State(state): State<AppState>,
+    nav: Nav,
+    headers: HeaderMap,
+    Query(query): Query<ScopeQuery>,
+) -> Result<Response> {
+    let now = db::now();
+    let since = now - PRICE_DAYS * auctions::DAY;
+    let (house, picked) = pick_house(&query, &headers, state.default_region);
+    let recipes = || Brew::ALL.into_iter().flat_map(craft::brews);
+    let ids = craft::items(recipes());
+    let products: Vec<u32> = recipes().map(|r| r.product).collect();
+    let db = &state.db;
+    let (on_sale, series, known, vendor) = tokio::try_join!(
+        db::on_sale(db, house.region, house.id, &ids, since),
+        house_series(db, house, &products, since),
+        known(db, &ids),
+        vendor_prices(db, recipes()),
+    )?;
+    let (at, on_sale) = on_sale.unzip();
+    let on_sale = on_sale.unwrap_or_default();
+    let brews = Brew::ALL
+        .into_iter()
+        .filter_map(|brew| {
+            let all: Vec<&Recipe> = craft::brews(brew).collect();
+            let mut rows: Vec<_> = all
+                .iter()
+                .filter_map(|&recipe| {
+                    let c = craft::price_on(recipe, &on_sale, |item| vendor.get(&item).copied());
+                    let sells =
+                        price_cell(recipe.product, &series.series, &series.sold, (since, now));
+                    if c.cost.is_none() && sells.is_none() {
+                        return None;
+                    }
+                    let note = format!("{} · {}", reagents_note(recipe, &known), recipe.made_by());
+                    let key = (
+                        c.buying.is_none(),
+                        std::cmp::Reverse(c.buying),
+                        c.cost.is_none(),
+                        c.cost,
+                    );
+                    let row = CraftRow {
+                        item: recipe_head(&known, recipe, house, note),
+                        cost: c.cost.map(Money::from_copper),
+                        sells,
+                        own: c.own.map(Figure::signed),
+                        buying: c.buying.map(Figure::signed),
+                    };
+                    Some((key, row))
+                })
+                .collect();
+            if rows.is_empty() {
+                return None;
+            }
+            rows.sort_by_key(|(key, _)| *key);
+            Some(BrewView {
+                slug: brew.slug(),
+                name: brew.name(),
+                unpriced: all.len() - rows.len(),
+                rows: rows.into_iter().map(|(_, r)| r).collect(),
+            })
+        })
+        .collect();
+    let hint = Hint {
+        read: "What each flask, potion, elixir and draught costs to make in this house, and \
+               what it earns: using your own herbs instead of selling them, or buying them. \
+               Most profitable to buy for first; then what's made but not on sale here, \
+               cheapest first."
+            .to_owned(),
+        method: format!(
+            "Reagents cost what buying them takes from the cheapest listing up, or a vendor's \
+             price for the vials and spices; the result sells at its cheapest listing, less \
+             the auction house's {}% cut. Recipes are Battle.net's, which don't say the skill \
+             each needs. Forever's healing potions are First Aid's, and the Discolored ones, which \
+             carry a debuff, Alchemy's.",
+            craft::CUT_PERCENT
+        ),
+        doc: Some((docs::CRAFTING, "how a craft's profit is worked out")),
+    };
+    let page = SectionPage::new(
+        nav,
+        (Section::Potions, house, picked),
+        (freshness(at, None, now), hint),
+        Body::Potions(brews),
+    )
+    .explain(at.is_some(), |house| {
+        format!("No potion's reagents or results are on sale in the {house} house.")
     });
     Ok(respond(page, picked, &headers))
 }

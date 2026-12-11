@@ -89,6 +89,7 @@ pub fn router(state: AppState) -> Router {
         .route("/auctions/cooldowns", get(auction_pages::cooldowns_page))
         .route("/auctions/waylaid", get(auction_pages::waylaid_page))
         .route("/auctions/processing", get(auction_pages::processing_page))
+        .route("/auctions/potions", get(auction_pages::potions_page))
         .route(
             "/auctions/materials/{material}",
             get(auction_pages::material_page),

@@ -9,6 +9,8 @@ way (`crafting::price`, below), so they agree:
   a day over its cooldown (`web/auction_pages.rs`).
 - `/auctions/processing` asks of each processing recipe whether processing a material pays
   better than selling it as it is, in the house picked.
+- `/auctions/potions` prices each flask, potion, elixir and draught in the house picked: what
+  it costs to make and what it earns, using your own herbs or buying them.
 - The overview's Cooldown crafts list ranks the cooldown recipes (`market::margins`) in the
   house picked last, each stored by its product and house.
 
@@ -25,11 +27,24 @@ Enchanting's and Alchemy's Reagents categories, and for Transmute: Arcanite (984
 Transmute: Legionite (59405). Left out: Refined Scale of Onyxia (bound). Mooncloth, in Tailoring's
 Reagents, is priced as a cooldown craft.
 
+On 2026-12-11 we read every recipe in Alchemy's Flasks (9), Recovery Potions (17), Potions
+(51), Elixirs (62) and Draughts (11), each making one. Forever adds many to Classic's
+(Spellblasting, Frenzy and Mender's potions, the Natural flasks, Cleric's elixirs). Recovery
+Potions' six Discolored Healing Potions (with a Murloc Eye) carry a debuff; Forever's other
+healing potions are First Aid's, whose Healing Potions (Minor to Major, from a herb, spices and
+a vial) are priced too: the page shows both under Healing potions. Left out: Weapon Oils,
+Miscellaneous (the stones and Gurubashi Mojo Madness), Camping and Season of Discovery. That
+leaves 150 Alchemy recipes and First Aid's 6. Battle.net doesn't say whether a recipe can be
+learned in Forever today, so some may never be on sale.
+
 - **Essences**: three lesser to a greater and back aren't recipes but the items' use, as their
   item data's tooltips say ("Turn three lesser magic essences into a greater one"). Anyone can.
 - **Vendors' reagents**: we mark them by hand, as the item data has a `purchase_price` for
   items no vendor sells: Salt (4289), Empty, Leaded and Crystal Vials (3371, 3372, 8925), Purple Dye
-  (4342), Volatile Rum (9260) and Elemental Flux (18567). We told the Cerulean Dye's vial
+  (4342), Volatile Rum (9260), Elemental Flux (18567), Mild, Hot and Soothing Spices (2678,
+  2692, 3713) and the Imbued Vial (18256), 60s each (its
+  item data's 3g for 5; its 15s `sell_price` is what a vendor pays). Vendors don't run out,
+  though Imbued Vials sold at about 50s to 1g on every house on 2026-12-11. We told the Cerulean Dye's vial
   apart from the others by its icon (134864) in Wowhead's Forever recipe list.
 - **Skills** aren't in the recipe data. The cooldown crafts' are wow.gg's (below), Cerulean Dye's
   Wowhead's; the rest show their profession only. wow.gg gives Mooncloth Tailoring 230 where

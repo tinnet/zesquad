@@ -30,6 +30,31 @@
 </table>
 {%- endmacro -%}
 
+{#- A table of crafts, `rows` (`CraftRow`s): reagents, the result's price, and the profit
+    each way. -#}
+{%- macro craft_rows(rows, spark) %}
+<table class="data market decide">
+  <thead>
+    <tr><th>Craft</th><th class="num">Reagents</th><th class="num">Sells for</th><th class="num"><span class="col-wide">Profit over selling your reagents</span><span class="col-phone">Vs selling</span></th><th class="num"><span class="col-wide">Profit, buying them</span><span class="col-phone">Bought</span></th></tr>
+  </thead>
+  <tbody>
+    {%- for r in rows %}
+    <tr>
+      <th scope="row"{% if !r.item.quality.is_empty() %} class="q-{{ r.item.quality }}"{% endif %}>{% call mac::item(r.item) %}{% endcall %}</th>
+      <td class="num">{% if let Some(money) = r.cost %}{% call mac::coins(money) %}{% endcall %}{% else %}<span class="sub">not on sale</span>{% endif %}</td>
+      {%- if let Some(c) = r.sells %}
+      {% include "auction_price_cell.html" %}
+      {%- else %}
+      <td class="num"><span class="sub">not on sale</span></td>
+      {%- endif %}
+      {%- if let Some(f) = r.own %}{% call mac::figure(f) %}{% endcall %}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
+      {%- if let Some(f) = r.buying %}{% call mac::figure(f) %}{% endcall %}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+{%- endmacro -%}
+
 {% block content %}
 {%- let spark = (super::SPARK_WIDTH, super::SPARK_HEIGHT) %}
 <h1>Auction house</h1>
@@ -65,28 +90,23 @@
 {%- else %}
 {%- match body %}
 {%- when Body::Cooldowns(rows) %}
-<div class="table-wrap">
-<table class="data market decide">
-  <thead>
-    <tr><th>Craft</th><th class="num">Reagents</th><th class="num">Sells for</th><th class="num"><span class="col-wide">Profit over selling your reagents</span><span class="col-phone">Vs selling</span></th><th class="num"><span class="col-wide">Profit, buying them</span><span class="col-phone">Bought</span></th></tr>
-  </thead>
-  <tbody>
-    {%- for r in rows %}
-    <tr>
-      <th scope="row"{% if !r.item.quality.is_empty() %} class="q-{{ r.item.quality }}"{% endif %}>{% call mac::item(r.item) %}{% endcall %}</th>
-      <td class="num">{% if let Some(money) = r.cost %}{% call mac::coins(money) %}{% endcall %}{% else %}<span class="sub">not on sale</span>{% endif %}</td>
-      {%- if let Some(c) = r.sells %}
-      {% include "auction_price_cell.html" %}
-      {%- else %}
-      <td class="num"><span class="sub">not on sale</span></td>
-      {%- endif %}
-      {%- if let Some(f) = r.own %}{% call mac::figure(f) %}{% endcall %}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
-      {%- if let Some(f) = r.buying %}{% call mac::figure(f) %}{% endcall %}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
-    </tr>
-    {%- endfor %}
-  </tbody>
-</table>
-</div>
+<div class="table-wrap">{% call craft_rows(rows.as_slice(), spark) %}{% endcall %}</div>
+{%- when Body::Potions(brews) %}
+<nav class="segmented jump" aria-label="Sections">
+  <span class="segmented-label">Jump to</span>
+  {%- for b in brews %}
+  <a class="segment" href="#{{ b.slug }}">{{ b.name }}</a>
+  {%- endfor %}
+</nav>
+{%- for b in brews %}
+<section class="overview-list" id="{{ b.slug }}">
+  <h3>{{ b.name }}</h3>
+  <div class="table-wrap">{% call craft_rows(b.rows.as_slice(), spark) %}{% endcall %}</div>
+  {%- if b.unpriced > 0 %}
+  <p class="hint">{{ b.unpriced }} more {% if b.unpriced == 1 %}has{% else %}have{% endif %} neither {% if b.unpriced == 1 %}its{% else %}their{% endif %} reagents nor {% if b.unpriced == 1 %}its{% else %}their{% endif %} result on sale here.</p>
+  {%- endif %}
+</section>
+{%- endfor %}
 {%- when Body::Processing(groups) %}
 <nav class="segmented jump" aria-label="Groups">
   <span class="segmented-label">Jump to</span>
