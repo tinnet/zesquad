@@ -822,7 +822,19 @@ fn crate_row(
         (String::new(), ""),
         Vec::new(),
     );
-    let per_favor = |copper: u64| Figure::coins(Money::from_copper(copper), "");
+    // A cost per Favor, or the silver left over once the filling is paid for.
+    let per_favor = |copper: i64| {
+        let coins = Money::from_copper(copper.unsigned_abs());
+        if copper < 0 {
+            Figure {
+                text: "+".to_owned(),
+                sub: "back".to_owned(),
+                ..Figure::coins(coins, "up")
+            }
+        } else {
+            Figure::coins(coins, "")
+        }
+    };
     let (found, bought) = (f.per_favor(c, false), f.per_favor(c, true));
     CrateRow {
         item: OverviewRow {
@@ -897,11 +909,13 @@ pub(super) async fn waylaid_page(
             let f = waylaid::fill(c, &on_sale);
             let row = crate_row(c, &f, &known, house);
             let (found, bought) = (f.per_favor(c, false), f.per_favor(c, true));
-            let bundle = f.bundle.map(|(_, cost)| cost);
-            // The price sorted by first, then the others to settle ties.
+            let copper = |c: u64| i64::try_from(c).unwrap_or(i64::MAX);
+            let bundle = f.bundle.map(|(_, cost)| copper(cost));
+            // The price sorted by first, then the others to settle ties; a Favor that pays
+            // back more than it costs is below zero, so it comes first.
             let prices = match sort {
                 CrateSort::Crate => Vec::new(),
-                CrateSort::Empty => vec![f.empty, bought],
+                CrateSort::Empty => vec![f.empty.map(copper), bought],
                 CrateSort::Bundle => vec![bundle, found],
                 CrateSort::Found => vec![found, bought],
                 CrateSort::Bought => vec![bought, found],
@@ -928,7 +942,7 @@ pub(super) async fn waylaid_page(
         method: format!(
             "A bundle costs what buying it takes from the cheapest listing up; the crate costs \
              its cheapest listing. Divided by the crate's Favor, less the {}c each Favor pays \
-             back. Favor is 5, 10, 15 and 20 for Apprentice, Journeyman, Expert and Artisan \
+             back: where that silver is more, what's left over shows in green as \"back\". Favor is 5, 10, 15 and 20 for Apprentice, Journeyman, Expert and Artisan \
              crates, twice that for crafted goods: Wowhead's quest data has the eight \
              hand-ins. The bundles are Battle.net's.",
             waylaid::COPPER_PER_FAVOR

@@ -16,10 +16,11 @@ materials trade.
   A bundle not on sale in full doesn't count.
 - **The crate**: its cheapest listing.
 - **Per Favor**: the bundle, and the crate too in the last column, divided by the crate's Favor,
-  less the 50c each Favor pays back. Found means a crate that dropped for you, counted as
+  less the 50c each Favor pays back. Where the silver is more than the filling costs, what's
+  left over shows in green as "back": a Favor that pays you to earn it. Found means a crate that dropped for you, counted as
   free though it could have been sold: compare the empty crate's price.
 
-Rows are cheapest first by the last column, then those whose crate isn't on sale by the
+Rows are cheapest first by the last column, those paying back more than they cost first, then those whose crate isn't on sale by the
 bundle alone, then those that can't be filled from what's on sale. The headers sort it
 instead (`?sort=crate`, `empty`, `bundle` or `found`): a price cheapest first with what isn't
 on sale last, or the crate, Apprentice to Artisan and by name within each.

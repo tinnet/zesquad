@@ -5351,6 +5351,41 @@ async fn the_waylaid_page_prices_a_favor_from_each_crate() {
 }
 
 #[tokio::test]
+async fn a_favor_paying_back_more_than_it_costs_shows_the_silver_left_over() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // Horde PvP: 2 Large Glimmering Shards at 1c fill an Apprentice Curiosities crate for 1c a
+    // Favor, 49c less than each pays back; 10 Earthroot at 2s fill an Apprentice Herbs crate
+    // for 3s 50c a Favor.
+    seed_house(&db, 113, &[(11084, 1), (2449, 200)]).await;
+
+    for sort in ["", "&sort=found", "&sort=bundle"] {
+        let (status, page) = app
+            .get(&format!(
+                "/auctions/waylaid?region=eu&faction=horde&ruleset=pvp{sort}"
+            ))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        let rows: Vec<String> = page
+            .split("<tbody>")
+            .nth(1)
+            .unwrap()
+            .split("<tr>")
+            .skip(1)
+            .map(|r| text_of(r).split_whitespace().collect::<Vec<_>>().join(" "))
+            .collect();
+        // The gain sorts before any cost.
+        assert!(
+            rows[0].ends_with("5 not on sale 2 c 2 Large Glimmering Shard + 49 c back —"),
+            "{sort}: {}",
+            rows[0]
+        );
+        assert!(rows[1].contains("Apprentice Herbs"), "{sort}: {}", rows[1]);
+        assert!(page.contains(r#"<td class="num up">+<span class="money">"#));
+    }
+}
+
+#[tokio::test]
 async fn the_cooldowns_page_prices_each_craft_in_the_house_picked() {
     let app = app_with_auctions(false, None, false).await;
     let db = app.db().await;

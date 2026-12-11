@@ -50,7 +50,7 @@ pub struct Crate {
 }
 
 /// Copper paid with each Favor: 2s 50c with 5, 5s with 10 and so on, as the guides report.
-pub const COPPER_PER_FAVOR: u64 = 50;
+pub const COPPER_PER_FAVOR: i64 = 50;
 
 impl Crate {
     /// The Favor a filled crate pays: 5, 10, 15 or 20 by tier, twice that for crafted goods.
@@ -82,17 +82,15 @@ pub struct Filling {
 
 impl Filling {
     /// What a Favor costs filling `c`: the bundle, and the crate too when `buying_crate`,
-    /// divided by its Favor, less the silver it pays back. `None` when something isn't on
-    /// sale.
+    /// divided by its Favor, less the silver it pays back. Below zero when the silver pays
+    /// more than the filling cost, so each Favor comes with a gain. `None` when something
+    /// isn't on sale.
     #[must_use]
-    pub fn per_favor(&self, c: &Crate, buying_crate: bool) -> Option<u64> {
+    pub fn per_favor(&self, c: &Crate, buying_crate: bool) -> Option<i64> {
         let (_, bundle) = self.bundle?;
         let empty = if buying_crate { self.empty? } else { 0 };
-        Some(
-            (bundle + empty)
-                .div_ceil(c.favor())
-                .saturating_sub(COPPER_PER_FAVOR),
-        )
+        let cost = bundle.saturating_add(empty).div_ceil(c.favor());
+        Some(i64::try_from(cost).unwrap_or(i64::MAX) - COPPER_PER_FAVOR)
     }
 }
 
@@ -538,6 +536,19 @@ mod tests {
         // 20s for 5 Favor is 4s each, less the 50c paid back; 30s with the crate.
         assert_eq!(f.per_favor(c, false), Some(350));
         assert_eq!(f.per_favor(c, true), Some(550));
+    }
+
+    #[test]
+    fn cheap_bundles_pay_back_more_than_they_cost() {
+        let on_sale = OnSale::of(
+            &[listing(2449, 10, 10), listing(248_682, 1, 1_000)],
+            &items(),
+        );
+        let c = apprentice_herbs();
+        let f = fill(c, &on_sale);
+        // 1s for 5 Favor is 20c each, 30c less than the 50c paid back; 2s 20c with the crate.
+        assert_eq!(f.per_favor(c, false), Some(-30));
+        assert_eq!(f.per_favor(c, true), Some(170));
     }
 
     #[test]
