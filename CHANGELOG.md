@@ -2,6 +2,16 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.11
+
+### Features
+
+- **web**: Price flasks, potions and elixirs on a Potions page ([18230f9](https://github.com/tinnet/zesquad/commit/18230f98811b6aefc68808ad49b8065a5a9a9dad))
+
+### Fixes
+
+- **web**: Show the silver left over when a Favor pays back more than it costs ([df78880](https://github.com/tinnet/zesquad/commit/df78880a11226aaacc6ca89a4b4a9e899c078c66))
+
 ## 2026.12.08.5
 
 ### Features
