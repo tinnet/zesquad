@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@v5.2.7 # rust, just from mise.toml
+      - uses: jdx/mise-action@v5.5.0 # rust, just from mise.toml
       # Dependencies built before, keyed by the toolchain and Cargo.lock (see docs/development.md).
       - uses: actions/cache/restore@v6.1.0
         id: cache
@@ -71,7 +71,7 @@ jobs:
           fetch-depth: 0 # shadow-rs reads the tags for the version
           persist-credentials: false
       - run: sudo apt-get install -y --no-install-recommends musl-tools
-      - uses: jdx/mise-action@v5.2.7
+      - uses: jdx/mise-action@v5.5.0
         with:
           install_args: rust
       # The same key as release.yml's build, which restores what this saves.
