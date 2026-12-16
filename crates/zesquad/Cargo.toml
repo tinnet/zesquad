@@ -30,7 +30,7 @@ opentelemetry-otlp = { version = "0.33.1", default-features = false, features = 
 opentelemetry_sdk = { version = "0.33.1", default-features = false, features = ["trace"] }
 # Draws link-preview cards (SVG to PNG): text with the fonts in fonts/ (no system fonts, so the
 # server needs none), and the JPEG item icons Blizzard serves.
-resvg = { version = "0.50.0", default-features = false, features = ["text", "raster-images"] }
+resvg = { version = "0.51.0", default-features = false, features = ["text", "raster-images"] }
 # rustls, not OpenSSL, so the musl build stays static.
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "form", "gzip", "multipart"] }
 rust-embed = "8.14.0"
