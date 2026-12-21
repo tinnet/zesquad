@@ -1594,6 +1594,30 @@ pub async fn levels_since(
         .collect())
 }
 
+/// One of a character's stored Armory documents, parsed; nothing if there's none or it
+/// doesn't parse.
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all, fields(%region))]
+pub async fn armory_document(
+    db: &SqlitePool,
+    region: Region,
+    key: &str,
+    endpoint: Endpoint,
+) -> anyhow::Result<Option<Value>> {
+    let body: Option<String> = sqlx::query_scalar(
+        "SELECT body FROM armory_documents WHERE region = ? AND char_key = ? AND endpoint = ?",
+    )
+    .bind(region.as_str())
+    .bind(key)
+    .bind(endpoint.as_str())
+    .fetch_optional(db)
+    .await?;
+    Ok(body.and_then(|b| serde_json::from_str(&b).ok()))
+}
+
 /// Reads and parses one character's stored Armory documents.
 async fn load_armory(db: &SqlitePool, region: &str, key: &str) -> anyhow::Result<Armory> {
     let rows: Vec<(String, String)> = sqlx::query_as(

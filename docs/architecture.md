@@ -523,7 +523,13 @@ The page leads with that story, since it's what the Armory can't show: the heade
 fresh the data is (when the Armory last answered, and the row's status lines). The history
 sits beside the sheet, or above it on narrow screens. Gear first worn in the last week is
 marked new. Talent bars run to 51, the points a level 60 has, so trees compare across
-characters. Worn items get a row in `items` when an equipment document is stored, so the
+characters. Hovering or focusing a worn item (tapping it on a phone) shows its tooltip as the
+game words it, from the stored equipment document (`armory::item_tips`): binding, slot and kind,
+weapon damage, armor, stats, enchants and equip effects in green, the set and which of its
+bonuses hold, the level needed and the flavour text; not durability, price or transmog. The
+tips are in the page as hidden popovers; `static/tooltip.js` shows the one an element's
+`data-tip` names beside it, in the top layer (the talent tooltips use the same `.tip` markup).
+Without script they stay hidden. Worn items get a row in `items` when an equipment document is stored, so the
 item sync finds their icons as it does for auctioned ones (only while auctions are followed);
 until then a slot is an empty frame in the item's quality. A squad row's Details links here
 instead of repeating gear and professions; the front page's example, which has no pages,

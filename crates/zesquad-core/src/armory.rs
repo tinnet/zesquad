@@ -286,6 +286,157 @@ fn gear(doc: &Value) -> Vec<Item> {
         .collect()
 }
 
+/// What a worn item's in-game tooltip says, in Blizzard's own words (the equipment document's
+/// `display_string`s), in the order the game shows it. Durability, sell price and transmog
+/// are left out: they say nothing about the character.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ItemTip {
+    /// `Binds when picked up`, `Binds when equipped`.
+    pub binding: Option<String>,
+    /// `Unique-Equipped`.
+    pub unique: Option<String>,
+    /// Where it's worn, `Two-Hand` or `Chest`, left on the slot line.
+    pub worn: Option<String>,
+    /// What it is, `Mace` or `Mail`, right on the slot line; not for items whose kind the
+    /// game hides (rings, necks, cloaks).
+    pub kind: Option<String>,
+    /// `82 - 124 Damage`, left, and `Speed 3.30`, right.
+    pub damage: Option<String>,
+    pub speed: Option<String>,
+    /// `(31.2 damage per second)`.
+    pub dps: Option<String>,
+    /// `126 Armor`.
+    pub armor: Option<String>,
+    /// A shield's `1,940 Block`.
+    pub block: Option<String>,
+    /// The item's own stats, `+5 Agility`, in white.
+    pub stats: Vec<String>,
+    /// Enchantments on it, `Enchanted: Stamina +2 and Armor +16`, in green.
+    pub enchants: Vec<String>,
+    /// `Requires Level 18`.
+    pub requires: Option<String>,
+    /// Equip bonuses (`+12 Attack Power`) and the item's spells (`Use: …`, `Equip: …`), in
+    /// green.
+    pub effects: Vec<String>,
+    pub set: Option<ItemSet>,
+    /// The flavour text, shown in quotes.
+    pub description: Option<String>,
+}
+
+/// The set an item belongs to, as its tooltip lists it.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct ItemSet {
+    /// `Lanternkeeper's Garb (2/3)`.
+    pub name: String,
+    /// The set's items, and whether the character wears each.
+    pub pieces: Vec<(String, bool)>,
+    /// `(2) Set: +10 Armor.`, and whether enough pieces are worn for it.
+    pub bonuses: Vec<(String, bool)>,
+}
+
+/// The tooltips of the items in an equipment document, by slot name (as [`Item::slot`]).
+#[must_use]
+pub fn item_tips(doc: &Value) -> Vec<(String, ItemTip)> {
+    doc["equipped_items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|i| {
+            i["name"].as_str()?;
+            Some((str_at(i, &["slot", "name"])?, item_tip(i)))
+        })
+        .collect()
+}
+
+/// A display string, when it says something.
+fn text(v: &Value) -> Option<String> {
+    v.as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
+fn texts<'a>(v: &'a Value, path: &'a [&'a str]) -> impl Iterator<Item = &'a Value> + 'a {
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .map(move |e| path.iter().fold(e, |e, k| &e[*k]))
+}
+
+fn item_tip(i: &Value) -> ItemTip {
+    // Equip bonuses come green: flagged, or coloured pure green.
+    let (green, white): (Vec<&Value>, Vec<&Value>) =
+        i["stats"].as_array().into_iter().flatten().partition(|s| {
+            let c = &s["display"]["color"];
+            s["is_equip_bonus"].as_bool() == Some(true)
+                || (c["r"].as_u64() == Some(0)
+                    && c["g"].as_u64() == Some(255)
+                    && c["b"].as_u64() == Some(0))
+        });
+    let stat = |s: &&Value| text(&s["display"]["display_string"]);
+    let hidden = i["is_subclass_hidden"].as_bool() == Some(true);
+    ItemTip {
+        binding: text(&i["binding"]["name"]),
+        unique: text(&i["unique_equipped"]),
+        worn: text(&i["inventory_type"]["name"]),
+        kind: if hidden {
+            None
+        } else {
+            text(&i["item_subclass"]["name"])
+        },
+        damage: text(&i["weapon"]["damage"]["display_string"]),
+        speed: text(&i["weapon"]["attack_speed"]["display_string"]),
+        dps: text(&i["weapon"]["dps"]["display_string"]),
+        armor: text(&i["armor"]["display"]["display_string"]),
+        block: text(&i["shield_block"]["display"]["display_string"]),
+        stats: white.iter().filter_map(stat).collect(),
+        enchants: texts(&i["enchantments"], &["display_string"])
+            .filter_map(text)
+            .collect(),
+        requires: text(&i["requirements"]["level"]["display_string"]),
+        effects: green
+            .iter()
+            .filter_map(stat)
+            .chain(texts(&i["spells"], &["description"]).filter_map(text))
+            .collect(),
+        set: item_set(&i["set"]),
+        description: text(&i["description"]),
+    }
+}
+
+fn item_set(set: &Value) -> Option<ItemSet> {
+    let name = text(&set["display_string"]).or_else(|| text(&set["item_set"]["name"]))?;
+    let pieces: Vec<(String, bool)> = texts(&set["items"], &[])
+        .filter_map(|p| {
+            Some((
+                text(&p["item"]["name"])?,
+                p["is_equipped"].as_bool() == Some(true),
+            ))
+        })
+        .collect();
+    let worn = pieces.iter().filter(|(_, on)| *on).count();
+    let bonuses = texts(&set["effects"], &[])
+        .filter_map(|e| {
+            let active = e["is_active"].as_bool().unwrap_or_else(|| {
+                e["required_count"]
+                    .as_u64()
+                    .is_some_and(|n| bonus_active(worn, n))
+            });
+            Some((text(&e["display_string"])?, active))
+        })
+        .collect();
+    Some(ItemSet {
+        name,
+        pieces,
+        bonuses,
+    })
+}
+
+/// Whether a set bonus needing `required` pieces holds with `worn` of them on.
+fn bonus_active(worn: usize, required: u64) -> bool {
+    u64::try_from(worn).is_ok_and(|w| w >= required)
+}
+
 /// Ranks item qualities from poor (0) to legendary and beyond; unknown ones rank with poor.
 #[must_use]
 pub fn quality_rank(quality: &str) -> u8 {
@@ -582,7 +733,7 @@ mod tests {
             p.render_url.as_deref(),
             Some("https://render.worldofwarcraft.com/forever-eu/character/1-main-raw.png")
         );
-        assert_eq!(p.gear.len(), 2);
+        assert_eq!(p.gear.len(), 3);
         assert_eq!(p.gear[1].id, Some(2));
         assert_eq!(p.gear[0].quality, "poor");
         assert_eq!(p.gear[1].level, Some(18));
@@ -686,6 +837,149 @@ mod tests {
                 .all(|w| quality_rank(w[0]) < quality_rank(w[1]))
         );
         assert_eq!(quality_rank("shiny"), 0);
+    }
+
+    #[test]
+    fn reads_item_tooltips() {
+        let tips = item_tips(&fixture("equipment"));
+        let slots: Vec<&str> = tips.iter().map(|(s, _)| s.as_str()).collect();
+        // The empty shirt slot has no item, so no tooltip.
+        assert_eq!(slots, ["Head", "Chest", "Main Hand"]);
+        let mask = &tips[0].1;
+        assert_eq!(mask.binding.as_deref(), Some("Binds when equipped"));
+        assert_eq!(
+            (mask.worn.as_deref(), mask.kind.as_deref()),
+            (Some("Head"), Some("Leather"))
+        );
+        assert_eq!(mask.armor.as_deref(), Some("41 Armor"));
+        assert_eq!(mask.stats, ["+2 Agility", "-1 Spirit"]);
+        assert_eq!(mask.requires.as_deref(), Some("Requires Level 10"));
+        assert_eq!((mask.enchants.len(), mask.effects.len()), (0, 0));
+        assert_eq!(mask.set, None);
+
+        let jerkin = &tips[1].1;
+        assert_eq!(jerkin.unique.as_deref(), Some("Unique-Equipped"));
+        assert_eq!(jerkin.stats, ["+3 Stamina"]);
+        assert_eq!(jerkin.enchants, ["Enchanted: Stamina +2 and Armor +16"]);
+        assert_eq!(
+            jerkin.effects,
+            [
+                "+6 Attack Power",
+                "Use: Light a small lantern, revealing nearby footprints. (10 Min Cooldown)"
+            ]
+        );
+        assert_eq!(
+            jerkin.set,
+            Some(ItemSet {
+                name: "Lanternkeeper's Garb (2/3)".into(),
+                pieces: vec![
+                    ("Tanned Leather Jerkin".into(), true),
+                    ("Lanternkeeper's Gloves".into(), true),
+                    ("Lanternkeeper's Boots".into(), false),
+                ],
+                bonuses: vec![
+                    ("(2) Set: +10 Armor.".into(), true),
+                    ("(3) Set: +5 Stamina.".into(), false),
+                ],
+            })
+        );
+        assert_eq!(
+            jerkin.description.as_deref(),
+            Some("Smells faintly of lamp oil.")
+        );
+
+        let cudgel = &tips[2].1;
+        assert_eq!(
+            (cudgel.worn.as_deref(), cudgel.kind.as_deref()),
+            (Some("Two-Hand"), Some("Mace"))
+        );
+        assert_eq!(cudgel.damage.as_deref(), Some("21 - 33 Damage"));
+        assert_eq!(cudgel.speed.as_deref(), Some("Speed 3.00"));
+        assert_eq!(cudgel.dps.as_deref(), Some("(9.0 damage per second)"));
+    }
+
+    #[test]
+    fn tooltips_hide_what_the_game_hides() {
+        let doc = json!({"equipped_items": [{
+            "slot": {"name": "Finger 1"},
+            "name": "Plain Band",
+            "inventory_type": {"name": "Finger"},
+            "item_subclass": {"name": "Miscellaneous"},
+            "is_subclass_hidden": true,
+            "stats": [{"display": {"display_string": "+1 Defense", "color": {"r": 0, "g": 255, "b": 0}}}],
+            "set": {"display_string": "Odd Pair (1/2)", "is_active": "yes", "effects": [
+                {"display_string": "(2) Set: Shiny.", "required_count": 2, "is_active": true},
+                {"display_string": "  "}
+            ]},
+            "spells": [{"description": ""}],
+            "enchantments": "none",
+            "durability": {"display_string": "Durability 20 / 20"}
+        }]});
+        let tips = item_tips(&doc);
+        let ring = &tips[0].1;
+        assert_eq!(ring.kind, None);
+        // Pure green is an equip bonus even unflagged.
+        assert_eq!(ring.stats, Vec::<String>::new());
+        assert_eq!(ring.effects, ["+1 Defense"]);
+        // Blizzard's word on a bonus wins; blank lines are dropped.
+        let set = ring.set.as_ref().unwrap();
+        assert_eq!(set.bonuses, [("(2) Set: Shiny.".to_owned(), true)]);
+        assert_eq!(set.pieces, []);
+        assert_eq!(
+            *ring,
+            ItemTip {
+                worn: Some("Finger".into()),
+                effects: vec!["+1 Defense".into()],
+                set: ring.set.clone(),
+                ..ItemTip::default()
+            }
+        );
+        assert_eq!(item_tips(&json!({"equipped_items": {}})), []);
+        assert_eq!(item_tips(&json!([])), []);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn set_bonuses_hold_with_enough_pieces(
+            worn in proptest::collection::vec(proptest::bool::ANY, 0..8),
+            required in 0u64..10,
+        ) {
+            let items: Vec<Value> = worn
+                .iter()
+                .enumerate()
+                .map(|(n, on)| json!({"item": {"name": format!("Piece {n}")}, "is_equipped": on}))
+                .collect();
+            let set = item_set(&json!({
+                "display_string": "Some Set",
+                "items": items,
+                "effects": [{"display_string": "(n) Set: Something.", "required_count": required}],
+            }))
+            .unwrap();
+            let on = worn.iter().filter(|w| **w).count();
+            proptest::prop_assert_eq!(set.pieces.len(), worn.len());
+            proptest::prop_assert_eq!(set.bonuses[0].1, u64::try_from(on).unwrap() >= required);
+        }
+
+        #[test]
+        fn tooltips_never_have_blank_lines(lines in proptest::collection::vec("[ a-z+0-9]{0,6}", 0..6)) {
+            let stats: Vec<Value> = lines
+                .iter()
+                .map(|l| json!({"display": {"display_string": l}}))
+                .collect();
+            let spells: Vec<Value> = lines.iter().map(|l| json!({"description": l})).collect();
+            let doc = json!({"equipped_items": [{
+                "slot": {"name": "Head"},
+                "name": "Thing",
+                "stats": stats,
+                "spells": spells,
+                "binding": {"name": lines.first()},
+            }]});
+            let tip = &item_tips(&doc)[0].1;
+            let kept = lines.iter().filter(|l| !l.trim().is_empty()).count();
+            proptest::prop_assert_eq!(tip.stats.len(), kept);
+            proptest::prop_assert_eq!(tip.effects.len(), kept);
+            proptest::prop_assert!(tip.stats.iter().chain(&tip.effects).chain(&tip.binding).all(|s| !s.trim().is_empty()));
+        }
     }
 
     #[test]

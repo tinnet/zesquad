@@ -2471,6 +2471,26 @@ struct SlotView {
     icon: Option<String>,
     /// First worn in the last [`CHANGES_DAYS`] days.
     new: bool,
+    /// What the item's in-game tooltip says.
+    tip: Option<zesquad_core::armory::ItemTip>,
+}
+
+impl SlotView {
+    /// The id of the slot's tooltip: `tip-gear-main-hand`.
+    fn tip_id(&self) -> String {
+        let slug: String = self
+            .slot
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        format!("tip-gear-{slug}")
+    }
 }
 
 /// Since the squad added a character: when, and what changed.
@@ -2600,14 +2620,7 @@ async fn character_page(
         character.added_at,
     );
     let new = zesquad_core::history::new_since(&entries, week_ago);
-    let worn: Vec<u64> = m.profile.gear.iter().filter_map(|i| i.id).collect();
-    let icons = db::item_icons(&state.db, &worn).await?;
-    for slot in doll.iter_mut().flatten() {
-        if let Some(id) = slot.item.as_ref().and_then(|i| i.id) {
-            slot.icon = icons.get(&id).map(|icon| items::icon_url(Some(*icon), 36));
-            slot.new = new.contains(&id);
-        }
-    }
+    dress(&state, &character, &m.profile, &mut doll, &new).await?;
     let summary = zesquad_core::history::summarise(&entries);
     let since = SinceView {
         added: day(character.added_at, now),
@@ -2674,6 +2687,39 @@ async fn character_page(
     })
 }
 
+/// Fills in the sheet's icons, tooltips and new-item marks (`new`: ids first worn lately).
+async fn dress(
+    state: &AppState,
+    character: &db::CharacterRef,
+    profile: &Profile,
+    doll: &mut [Vec<SlotView>; 3],
+    new: &std::collections::HashSet<u64>,
+) -> Result<()> {
+    let worn: Vec<u64> = profile.gear.iter().filter_map(|i| i.id).collect();
+    let icons = db::item_icons(&state.db, &worn).await?;
+    let mut tips = db::armory_document(
+        &state.db,
+        character.region,
+        &character.key,
+        zesquad_core::armory::Endpoint::Equipment,
+    )
+    .await?
+    .map_or_else(Vec::new, |doc| zesquad_core::armory::item_tips(&doc));
+    for slot in doll.iter_mut().flatten() {
+        if slot.item.is_some() {
+            slot.tip = tips
+                .iter()
+                .position(|(s, _)| s == slot.slot)
+                .map(|i| tips.swap_remove(i).1);
+        }
+        if let Some(id) = slot.item.as_ref().and_then(|i| i.id) {
+            slot.icon = icons.get(&id).map(|icon| items::icon_url(Some(*icon), 36));
+            slot.new = new.contains(&id);
+        }
+    }
+    Ok(())
+}
+
 /// Squad `squad`'s character on page `page`, as its page shows it.
 async fn character_of(
     state: &AppState,
@@ -2724,6 +2770,7 @@ fn sheet(profile: &Profile) -> ([Vec<SlotView>; 3], Vec<ProfessionView>, Vec<Tal
                 item: item.cloned(),
                 icon: None,
                 new: false,
+                tip: None,
             })
             .collect()
     });

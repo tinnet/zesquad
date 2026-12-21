@@ -1817,6 +1817,79 @@ async fn every_version_of_a_characters_documents_is_kept() {
 }
 
 #[tokio::test]
+async fn gear_has_tooltips_like_the_game() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let (status, page) = app.get(&character_page(&page, 0)).await;
+    assert_eq!(status, StatusCode::OK);
+    let tip = |id: &str| {
+        let start = page
+            .find(&format!(
+                "<div class=\"tip tip-gear\" id=\"{id}\" popover=\"manual\" role=\"tooltip\">"
+            ))
+            .unwrap_or_else(|| panic!("no tooltip {id} in {page}"));
+        // The tip's own closing tag starts a line; the set's is indented.
+        let len = page[start..].find("\n</div>").unwrap();
+        page[start..start + len].to_owned()
+    };
+    // The slot is the trigger, and the script that shows it comes once.
+    assert!(
+        page.contains("<li class=\"slot q-uncommon\" data-tip=\"tip-gear-chest\">"),
+        "{page}"
+    );
+    assert_eq!(page.matches("/tooltip.js\" defer></script>").count(), 1);
+
+    let chest = tip("tip-gear-chest");
+    for shown in [
+        "<p class=\"tip-title q-uncommon\">Tanned Leather Jerkin</p>",
+        "<p>Binds when picked up</p>",
+        "<p>Unique-Equipped</p>",
+        "<p class=\"tip-gear-pair\"><span>Chest</span><span>Leather</span></p>",
+        "<p>70 Armor</p>",
+        "<p>+3 Stamina</p>",
+        // The enchant, green as in the game.
+        "<p class=\"tip-green tip-gear-enchant\">Enchanted: Stamina +2 and Armor +16</p>",
+        "<p>Requires Level 15</p>",
+        "<p class=\"tip-green\">+6 Attack Power</p>",
+        "<p class=\"tip-green\">Use: Light a small lantern, revealing nearby footprints. (10 Min Cooldown)</p>",
+        "<p class=\"tip-gear-set-name\">Lanternkeeper&#39;s Garb (2/3)</p>",
+        "<li class=\"tip-muted\">Lanternkeeper&#39;s Boots</li>",
+        "<p class=\"tip-green\">(2) Set: +10 Armor.</p>",
+        "<p class=\"tip-muted\">(3) Set: +5 Stamina.</p>",
+        "Smells faintly of lamp oil.",
+    ] {
+        assert!(chest.contains(shown), "missing {shown:?} in {chest}");
+    }
+    // Not durability, sell price or transmog.
+    for hidden in ["Durability", "Sell Price", "Borrowed Finery"] {
+        assert!(!page.contains(hidden), "{hidden:?} in {page}");
+    }
+
+    let cudgel = tip("tip-gear-main-hand");
+    for shown in [
+        "<p class=\"tip-title q-common\">Driftwood Cudgel</p>",
+        "<p class=\"tip-gear-pair\"><span>Two-Hand</span><span>Mace</span></p>",
+        "<p class=\"tip-gear-pair\"><span>21 - 33 Damage</span><span>Speed 3.00</span></p>",
+        "<p>(9.0 damage per second)</p>",
+    ] {
+        assert!(cudgel.contains(shown), "missing {shown:?} in {cudgel}");
+    }
+    // An empty slot has no tooltip.
+    assert!(!page.contains("tip-gear-shirt"), "{page}");
+
+    let script = page
+        .split("<script src=\"")
+        .filter_map(|s| s.split('"').next())
+        .find(|s| s.ends_with("/tooltip.js"))
+        .unwrap();
+    let r = app.get_with(script, "").await;
+    assert_eq!(r.status(), StatusCode::OK);
+    assert!(r.text().await.unwrap().contains("showPopover"));
+}
+
+#[tokio::test]
 async fn a_character_has_a_page() {
     let app = app(true).await;
     let squad = app.squad("Raiders").await;

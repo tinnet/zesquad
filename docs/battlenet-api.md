@@ -190,7 +190,35 @@ with made-up values and the `_links` / `href` fields left out:
   Every endpoint's `character` object repeats `name`, `id`, `surname` and `slug`.
 - **equipment**: `equipped_items[]` with `slot {type, name}`, `name`, `quality {type, name}`
   (`POOR`, `COMMON`, `UNCOMMON`, `RARE`, `EPIC`, ...), `level {value}`, `item {id}`, and tooltip
-  details (armor, stats, durability, requirements, sell price).
+  details (armor, stats, durability, requirements, sell price). The tooltip comes ready worded:
+  zesquad shows Blizzard's `display_string`s rather than composing its own. Seen in our stored
+  responses (2026-12-21); every key below is optional:
+  - `binding {type, name}` (`ON_ACQUIRE` "Binds when picked up", `ON_EQUIP`),
+    `unique_equipped` (a plain string, "Unique-Equipped"), `inventory_type {type, name}` (where
+    it's worn: "Two-Hand", "Finger"), `item_class {name}`, `item_subclass {name}` ("Mace",
+    "Mail") and `is_subclass_hidden: true` where the game doesn't print the subclass (rings,
+    necks, trinkets, cloaks, shirts).
+  - `armor {value, display {display_string, color}}` ("126 Armor"); a shield's
+    `shield_block` the same ("1,940 Block").
+  - `weapon {damage {display_string, min_value, max_value, damage_class}, attack_speed
+    {display_string, value}, dps {display_string, value}}` ("82 - 124 Damage", "Speed 3.30",
+    "(31.2 damage per second)").
+  - `stats[] {type {type, name}, value, display {display_string, color}, is_equip_bonus?}`.
+    Base stats come white (`color` 255/255/255) with a signed string ("+5 Agility",
+    "-3 Strength"); equip bonuses come green (0/255/0, "+12 Attack Power") and are flagged
+    `is_equip_bonus`, though a few green ones weren't flagged.
+  - `enchantments[] {display_string, enchantment_id, enchantment_slot {id, type}}`, e.g.
+    "Enchanted: Stamina +2 and Armor +16" (`PERMANENT`). `source_item` wasn't in ours.
+  - `spells[] {spell {id, name}, description}`, the description already led by "Use:" or
+    "Equip:".
+  - `set {display_string, item_set {id, name}, items[] {item {id, name}, is_equipped?},
+    effects[] {display_string, required_count}}`; the display string counts the pieces worn
+    ("Lanternkeeper's Garb (2/3)"). No `is_active` on effects in ours, so a bonus counts as active
+    when at least `required_count` pieces are `is_equipped`. The document also has a top-level
+    `equipped_item_sets[]` when a set piece is worn.
+  - `requirements {level {value, display_string}}` ("Requires Level 18"), `description` (the
+    flavour text), `durability`, `sell_price`, `transmog`, `context`, `quantity`, `media`.
+  - No `level` (item level) on any item in our live responses, unlike the fixture.
 - **specializations**: `specialization_groups[] {is_active, specializations[] {specialization_name,
   spent_points, talents[] {talent {name}, talent_rank, spell_tooltip}}}`, the Classic talent trees.
 - **professions**: `primaries[]` / `secondaries[]` with `profession {name}` and

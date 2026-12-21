@@ -6,14 +6,105 @@
       "slot": { "type": "HEAD", "name": "Head" },
       "quality": { "type": "POOR", "name": "Poor" },
       "name": "Red Defias Mask",
-      "level": { "value": 15, "display_string": "Item Level 15" }
+      "level": { "value": 15, "display_string": "Item Level 15" },
+      "item_class": { "id": 4, "name": "Armor" },
+      "item_subclass": { "id": 2, "name": "Leather" },
+      "inventory_type": { "type": "HEAD", "name": "Head" },
+      "binding": { "type": "ON_EQUIP", "name": "Binds when equipped" },
+      "armor": {
+        "value": 41,
+        "display": { "display_string": "41 Armor", "color": { "r": 255, "g": 255, "b": 255, "a": 1.0 } }
+      },
+      "stats": [
+        {
+          "type": { "type": "AGILITY", "name": "Agility" },
+          "value": 2,
+          "display": { "display_string": "+2 Agility", "color": { "r": 255, "g": 255, "b": 255, "a": 1.0 } }
+        },
+        {
+          "type": { "type": "SPIRIT", "name": "Spirit" },
+          "value": -1,
+          "display": { "display_string": "-1 Spirit", "color": { "r": 255, "g": 255, "b": 255, "a": 1.0 } }
+        }
+      ],
+      "requirements": { "level": { "value": 10, "display_string": "Requires Level 10" } },
+      "durability": { "value": 35, "display_string": "Durability 35 / 35" },
+      "sell_price": { "value": 103, "display_strings": { "header": "Sell Price:", "gold": "0", "silver": "1", "copper": "3" } }
     },
     {
       "item": { "id": 2 },
       "slot": { "type": "CHEST", "name": "Chest" },
       "quality": { "type": "UNCOMMON", "name": "Uncommon" },
       "name": "Tanned Leather Jerkin",
-      "level": { "value": 18, "display_string": "Item Level 18" }
+      "level": { "value": 18, "display_string": "Item Level 18" },
+      "item_class": { "id": 4, "name": "Armor" },
+      "item_subclass": { "id": 2, "name": "Leather" },
+      "inventory_type": { "type": "CHEST", "name": "Chest" },
+      "binding": { "type": "ON_ACQUIRE", "name": "Binds when picked up" },
+      "unique_equipped": "Unique-Equipped",
+      "armor": {
+        "value": 70,
+        "display": { "display_string": "70 Armor", "color": { "r": 255, "g": 255, "b": 255, "a": 1.0 } }
+      },
+      "stats": [
+        {
+          "type": { "type": "STAMINA", "name": "Stamina" },
+          "value": 3,
+          "display": { "display_string": "+3 Stamina", "color": { "r": 255, "g": 255, "b": 255, "a": 1.0 } }
+        },
+        {
+          "type": { "type": "ATTACK_POWER", "name": "Attack Power" },
+          "value": 6,
+          "is_equip_bonus": true,
+          "display": { "display_string": "+6 Attack Power", "color": { "r": 0, "g": 255, "b": 0, "a": 1.0 } }
+        }
+      ],
+      "enchantments": [
+        {
+          "display_string": "Enchanted: Stamina +2 and Armor +16",
+          "enchantment_id": 9101,
+          "enchantment_slot": { "id": 0, "type": "PERMANENT" },
+          "source_item": { "id": 9102, "name": "Lantern Armor Kit" }
+        }
+      ],
+      "spells": [
+        {
+          "spell": { "id": 9103, "name": "Lantern Glow" },
+          "description": "Use: Light a small lantern, revealing nearby footprints. (10 Min Cooldown)"
+        }
+      ],
+      "set": {
+        "display_string": "Lanternkeeper's Garb (2/3)",
+        "item_set": { "id": 9104, "name": "Lanternkeeper's Garb" },
+        "items": [
+          { "item": { "id": 2, "name": "Tanned Leather Jerkin" }, "is_equipped": true },
+          { "item": { "id": 9105, "name": "Lanternkeeper's Gloves" }, "is_equipped": true },
+          { "item": { "id": 9106, "name": "Lanternkeeper's Boots" } }
+        ],
+        "effects": [
+          { "display_string": "(2) Set: +10 Armor.", "required_count": 2 },
+          { "display_string": "(3) Set: +5 Stamina.", "required_count": 3 }
+        ]
+      },
+      "requirements": { "level": { "value": 15, "display_string": "Requires Level 15" } },
+      "description": "Smells faintly of lamp oil.",
+      "durability": { "value": 60, "display_string": "Durability 60 / 60" },
+      "transmog": { "item": { "id": 9107, "name": "Borrowed Finery" }, "display_string": "Transmogrified to:\nBorrowed Finery" }
+    },
+    {
+      "item": { "id": 9108 },
+      "slot": { "type": "MAIN_HAND", "name": "Main Hand" },
+      "quality": { "type": "COMMON", "name": "Common" },
+      "name": "Driftwood Cudgel",
+      "item_class": { "id": 2, "name": "Weapon" },
+      "item_subclass": { "id": 4, "name": "Mace" },
+      "inventory_type": { "type": "TWOHWEAPON", "name": "Two-Hand" },
+      "binding": { "type": "ON_EQUIP", "name": "Binds when equipped" },
+      "weapon": {
+        "damage": { "min_value": 21, "max_value": 33, "display_string": "21 - 33 Damage", "damage_class": { "type": "PHYSICAL", "name": "Physical" } },
+        "attack_speed": { "value": 3000, "display_string": "Speed 3.00" },
+        "dps": { "value": 9.0, "display_string": "(9.0 damage per second)" }
+      }
     },
     { "slot": { "type": "SHIRT", "name": "Shirt" } }
   ]

@@ -1,0 +1,56 @@
+{#- An item's in-game tooltip: `i` the item, `t` its ItemTip, `s` the slot. Hidden until
+    static/tooltip.js shows it, so without script it's never seen. #}
+<div class="tip tip-gear" id="{{ s.tip_id() }}" popover="manual" role="tooltip">
+  <p class="tip-title q-{{ i.quality }}">{{ i.name }}</p>
+  {%- if let Some(b) = t.binding %}
+  <p>{{ b }}</p>
+  {%- endif %}
+  {%- if let Some(u) = t.unique %}
+  <p>{{ u }}</p>
+  {%- endif %}
+  {%- if t.worn.is_some() || t.kind.is_some() %}
+  <p class="tip-gear-pair"><span>{% if let Some(w) = t.worn %}{{ w }}{% endif %}</span><span>{% if let Some(k) = t.kind %}{{ k }}{% endif %}</span></p>
+  {%- endif %}
+  {%- if t.damage.is_some() || t.speed.is_some() %}
+  <p class="tip-gear-pair"><span>{% if let Some(d) = t.damage %}{{ d }}{% endif %}</span><span>{% if let Some(sp) = t.speed %}{{ sp }}{% endif %}</span></p>
+  {%- endif %}
+  {%- if let Some(d) = t.dps %}
+  <p>{{ d }}</p>
+  {%- endif %}
+  {%- if let Some(a) = t.armor %}
+  <p>{{ a }}</p>
+  {%- endif %}
+  {%- if let Some(b) = t.block %}
+  <p>{{ b }}</p>
+  {%- endif %}
+  {%- for stat in t.stats %}
+  <p>{{ stat }}</p>
+  {%- endfor %}
+  {%- for e in t.enchants %}
+  <p class="tip-green tip-gear-enchant">{{ e }}</p>
+  {%- endfor %}
+  {%- if let Some(r) = t.requires %}
+  <p>{{ r }}</p>
+  {%- endif %}
+  {%- for e in t.effects %}
+  <p class="tip-green">{{ e }}</p>
+  {%- endfor %}
+  {%- if let Some(set) = t.set %}
+  <div class="tip-gear-set">
+    <p class="tip-gear-set-name">{{ set.name }}</p>
+    {%- if !set.pieces.is_empty() %}
+    <ul class="tip-gear-pieces">
+      {%- for (piece, worn) in set.pieces %}
+      <li{% if !worn %} class="tip-muted"{% endif %}>{{ piece }}</li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+    {%- for (bonus, active) in set.bonuses %}
+    <p class="{% if *active %}tip-green{% else %}tip-muted{% endif %}">{{ bonus }}</p>
+    {%- endfor %}
+  </div>
+  {%- endif %}
+  {%- if let Some(d) = t.description %}
+  <p class="tip-gear-flavour">“{{ d }}”</p>
+  {%- endif %}
+</div>

@@ -80,12 +80,15 @@
   <ul class="slots slots-{{ loop.index }}">
     {%- for s in column %}
     {%- if let Some(i) = s.item %}
-    <li class="slot q-{{ i.quality }}">
+    <li class="slot q-{{ i.quality }}"{% if s.tip.is_some() %} data-tip="{{ s.tip_id() }}"{% if i.wowhead_url().is_none() %} tabindex="0"{% endif %}{% endif %}>
       {%- if let Some(src) = s.icon %}<img class="icon" src="{{ src }}" alt="" width="32" height="32" loading="lazy">{% else %}<i class="icon" aria-hidden="true"></i>{% endif -%}
       <span class="n">
       {%- if let Some(url) = i.wowhead_url() %}<a href="{{ url }}" target="_blank" rel="external noopener" title="On Wowhead">{{ i.name }}</a>{% else %}{{ i.name }}{% endif -%}
       {%- if s.new %} <span class="new-mark" title="First worn in the last {{ CHANGES_DAYS }} days">new</span>{% endif -%}
-      <span class="visually-hidden">, </span><span class="s">{{ s.slot }}</span></span></li>
+      <span class="visually-hidden">, </span><span class="s">{{ s.slot }}</span></span>
+      {%- if let Some(t) = s.tip %}
+      {%- include "item_tip.html" %}
+      {%- endif %}</li>
     {%- else %}
     <li class="slot empty"><i class="icon" aria-hidden="true"></i><span class="n"><span class="s">{{ s.slot }}</span><span class="visually-hidden">: empty</span></span></li>
     {%- endif %}
@@ -102,6 +105,7 @@
   {%- endif %}
   {%- endfor %}
 </section>
+<script src="{{ crate::assets::base() }}/tooltip.js" defer></script>
 {% endif %}
 
 <section class="panel history class-{{ m.class_key }}">
