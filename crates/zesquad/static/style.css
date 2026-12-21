@@ -944,3 +944,17 @@ p.back a:hover { text-decoration: underline; }
   .data.decide :is(th, td):is(:nth-child(2), :nth-child(3)) { display: none; }
   .data.decide tbody th { min-width: 7rem; }
 }
+
+/* Talents taken, under each tree's bar: chips that open a spell tooltip. The API gives no
+   tree position or max rank, so it's a list, in the API's order. */
+.talent-list { display: flex; flex-wrap: wrap; gap: .3rem; margin: .4rem 0 .75rem; }
+.talent-chip {
+  display: inline-flex; align-items: baseline; gap: .3rem;
+  padding: .1rem .55rem; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--card); color: var(--text); font-size: .8rem; font-weight: 500; white-space: normal;
+  cursor: help;
+}
+.talent-chip:hover { border-color: var(--class, var(--accent)); }
+.talent-rank { color: var(--class-text, var(--muted)); font-size: .75rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.talent-spell { display: flex; justify-content: space-between; gap: 1rem; }
+.talent-desc { margin: .3rem 0 0; }

@@ -2534,6 +2534,8 @@ struct TalentView {
     tree: String,
     points: u64,
     pct: u64,
+    /// The talents taken in the tree, each with its tooltip.
+    taken: Vec<zesquad_core::armory::Talent>,
 }
 
 struct EntryView {
@@ -2788,12 +2790,13 @@ fn sheet(profile: &Profile) -> ([Vec<SlotView>; 3], Vec<ProfessionView>, Vec<Tal
         })
         .collect();
     let talents = profile
-        .talents
+        .talent_trees
         .iter()
-        .map(|(tree, points)| TalentView {
-            tree: tree.clone(),
-            points: *points,
-            pct: pct(*points, TALENT_TREE_MAX),
+        .map(|t| TalentView {
+            tree: t.name.clone(),
+            points: t.points,
+            pct: pct(t.points, TALENT_TREE_MAX),
+            taken: t.talents.clone(),
         })
         .collect();
     (doll, professions, talents)

@@ -8,11 +8,49 @@
     {
       "is_active": true,
       "specializations": [
-        { "specialization": { "name": "Assassination", "id": 37 }, "spent_points": 5 },
+        {
+          "specialization": { "name": "Assassination", "id": 37 },
+          "spent_points": 5,
+          "talents": [
+            {
+              "talent": { "name": "Malice", "id": 900003 },
+              "talent_rank": 5,
+              "spell_tooltip": {
+                "spell": { "id": 14142, "name": "Malice" },
+                "description": "Increases your critical strike chance by 5%.",
+                "cast_time": "Passive",
+                "power_cost": null
+              }
+            }
+          ]
+        },
         {
           "specialization_name": "Combat",
           "spent_points": 17,
-          "talents": [{ "talent": { "name": "Precision", "id": 1 }, "talent_rank": 5 }]
+          "talents": [
+            {
+              "talent": { "name": "Precision", "id": 1 },
+              "talent_rank": 5,
+              "spell_tooltip": {
+                "spell": { "id": 13845, "name": "Precision" },
+                "description": "Increases your chance to hit with melee weapons by 5%.",
+                "cast_time": "Passive",
+                "power_cost": null
+              }
+            },
+            {
+              "talent": { "name": "Riposte", "id": 900002 },
+              "talent_rank": 1,
+              "spell_tooltip": {
+                "spell": { "id": 14251, "name": "Riposte" },
+                "description": "A strike that becomes active after parrying an opponent's attack. It deals 150% weapon damage and disarms the target for 6 sec.",
+                "cast_time": "Instant",
+                "power_cost": "10 Energy",
+                "range": "Melee Range",
+                "cooldown": "6 sec cooldown"
+              }
+            }
+          ]
         }
       ]
     }

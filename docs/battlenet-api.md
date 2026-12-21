@@ -220,7 +220,14 @@ with made-up values and the `_links` / `href` fields left out:
     flavour text), `durability`, `sell_price`, `transmog`, `context`, `quantity`, `media`.
   - No `level` (item level) on any item in our live responses, unlike the fixture.
 - **specializations**: `specialization_groups[] {is_active, specializations[] {specialization_name,
-  spent_points, talents[] {talent {name}, talent_rank, spell_tooltip}}}`, the Classic talent trees.
+  spent_points, talents[] {talent {id, name}, talent_rank, spell_tooltip}}}`, the Classic talent
+  trees. `talents` lists only the talents taken, with the ranks taken; nothing says where a
+  talent sits in the tree (tier, column) or how many ranks it has, and the order isn't the
+  tree's. `spell_tooltip` is `{spell {id, name}, description, cast_time, power_cost}` plus
+  `range` and `cooldown` when the spell has them: `cast_time` is `Passive` or `Instant` on the
+  talents seen, `power_cost` is `null` for passives and like `7 Rage` or `58 Mana` otherwise,
+  `range` like `Melee Range` or `20 yd range`, `cooldown` like `3 min cooldown`. Checked on 30
+  stored talents of live responses, 2026-12-21.
 - **professions**: `primaries[]` / `secondaries[]` with `profession {name}` and
   `tiers[] {skill_points, max_skill_points, known_recipes[]}`, one tier per profession on
   Forever. `max_skill_points` is the trained rank's cap, as in Classic: 75 Apprentice, 150

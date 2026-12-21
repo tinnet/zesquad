@@ -110,10 +110,39 @@ pub struct Profile {
     pub render_url: Option<String>,
     /// Talent trees of the active group with points spent, most points first.
     pub talents: Vec<(String, u64)>,
+    /// The same trees, with the talents taken in each.
+    pub talent_trees: Vec<TalentTree>,
     pub professions: Vec<Profession>,
     pub gear: Vec<Item>,
     /// Hunters' pets, the active one first.
     pub pets: Vec<Pet>,
+}
+
+/// A talent tree of the active group: its points and the talents taken, in the API's order.
+/// The API says nothing of where a talent sits in the tree or how many ranks it has.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TalentTree {
+    pub name: String,
+    pub points: u64,
+    pub talents: Vec<Talent>,
+}
+
+/// A talent taken, with what its spell's tooltip says.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Talent {
+    pub id: Option<u64>,
+    pub name: String,
+    /// Ranks taken.
+    pub rank: Option<u64>,
+    pub description: Option<String>,
+    /// `Passive`, `Instant`, `1.5 sec cast`.
+    pub cast_time: Option<String>,
+    /// `7 Rage`, `58 Mana`.
+    pub power_cost: Option<String>,
+    /// `Melee Range`, `20 yd range`.
+    pub range: Option<String>,
+    /// `3 min cooldown`.
+    pub cooldown: Option<String>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -178,7 +207,15 @@ impl Profile {
             .media
             .as_ref()
             .and_then(|m| asset(m, &["main-raw", "main-sd-raw", "main"]));
-        p.talents = docs.specializations.as_ref().map_or_else(Vec::new, talents);
+        p.talent_trees = docs
+            .specializations
+            .as_ref()
+            .map_or_else(Vec::new, talent_trees);
+        p.talents = p
+            .talent_trees
+            .iter()
+            .map(|t| (t.name.clone(), t.points))
+            .collect();
         p.professions = docs.professions.as_ref().map_or_else(Vec::new, professions);
         p.gear = docs.equipment.as_ref().map_or_else(Vec::new, gear);
         p.pets = docs.hunter_pets.as_ref().map_or_else(Vec::new, pets);
@@ -227,7 +264,7 @@ fn asset(media: &Value, wanted: &[&str]) -> Option<String> {
     })
 }
 
-fn talents(specs: &Value) -> Vec<(String, u64)> {
+fn talent_trees(specs: &Value) -> Vec<TalentTree> {
     let Some(groups) = specs["specialization_groups"].as_array() else {
         return Vec::new();
     };
@@ -235,7 +272,7 @@ fn talents(specs: &Value) -> Vec<(String, u64)> {
         .iter()
         .find(|g| g["is_active"].as_bool() == Some(true))
         .or_else(|| groups.first());
-    let mut trees: Vec<(String, u64)> = active
+    let mut trees: Vec<TalentTree> = active
         .and_then(|g| g["specializations"].as_array())
         .into_iter()
         .flatten()
@@ -243,11 +280,45 @@ fn talents(specs: &Value) -> Vec<(String, u64)> {
             let name = s["specialization_name"]
                 .as_str()
                 .or_else(|| s["specialization"]["name"].as_str())?;
-            Some((name.to_owned(), s["spent_points"].as_u64().unwrap_or(0)))
+            Some(TalentTree {
+                name: name.to_owned(),
+                points: s["spent_points"].as_u64().unwrap_or(0),
+                talents: s["talents"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(talent)
+                    .collect(),
+            })
         })
         .collect();
-    trees.sort_by_key(|t| std::cmp::Reverse(t.1));
+    trees.sort_by_key(|t| std::cmp::Reverse(t.points));
     trees
+}
+
+/// A talent taken; nameless ones are left out. Empty tooltip fields count as missing.
+fn talent(t: &Value) -> Option<Talent> {
+    let tip = &t["spell_tooltip"];
+    let text = |k: &str| {
+        tip[k]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let name = str_at(t, &["talent", "name"])
+        .or_else(|| str_at(tip, &["spell", "name"]))
+        .filter(|n| !n.trim().is_empty())?;
+    Some(Talent {
+        id: t["talent"]["id"].as_u64(),
+        name,
+        rank: t["talent_rank"].as_u64(),
+        description: text("description"),
+        cast_time: text("cast_time"),
+        power_cost: text("power_cost"),
+        range: text("range"),
+        cooldown: text("cooldown"),
+    })
 }
 
 fn professions(doc: &Value) -> Vec<Profession> {
@@ -986,6 +1057,148 @@ mod tests {
     fn endpoint_names_round_trip() {
         for e in Endpoint::ALL {
             assert_eq!(Endpoint::parse(e.as_str()), Some(e));
+        }
+    }
+
+    #[test]
+    fn reads_the_talents_taken() {
+        let p = Profile::from_documents(&full());
+        let names: Vec<(&str, Vec<_>)> = p
+            .talent_trees
+            .iter()
+            .map(|t| {
+                (
+                    t.name.as_str(),
+                    t.talents
+                        .iter()
+                        .map(|x| (x.name.as_str(), x.rank))
+                        .collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Combat", vec![("Precision", Some(5)), ("Riposte", Some(1))]),
+                ("Assassination", vec![("Malice", Some(5))]),
+            ]
+        );
+        assert_eq!(
+            p.talent_trees[0].talents[1],
+            Talent {
+                id: Some(900_002),
+                name: "Riposte".into(),
+                rank: Some(1),
+                description: Some(
+                    "A strike that becomes active after parrying an opponent's attack. \
+                     It deals 150% weapon damage and disarms the target for 6 sec."
+                        .into()
+                ),
+                cast_time: Some("Instant".into()),
+                power_cost: Some("10 Energy".into()),
+                range: Some("Melee Range".into()),
+                cooldown: Some("6 sec cooldown".into()),
+            }
+        );
+        // A passive talent has no cost, range or cooldown.
+        let precision = &p.talent_trees[0].talents[0];
+        assert_eq!(precision.cast_time.as_deref(), Some("Passive"));
+        assert_eq!(
+            (&precision.power_cost, &precision.range, &precision.cooldown),
+            (&None, &None, &None)
+        );
+    }
+
+    #[test]
+    fn talents_make_do_with_what_is_there() {
+        let doc = json!({"specialization_groups": [{"is_active": true, "specializations": [{
+            "specialization_name": "Arms",
+            "spent_points": 3,
+            "talents": [
+                // No talent name: the spell's will do.
+                {"spell_tooltip": {"spell": {"name": "Deflection"}, "description": " ", "power_cost": ""}},
+                // Nothing to call it by: left out.
+                {"talent_rank": 2},
+                {"talent": {"name": "  "}},
+                "junk",
+            ],
+        }]}]});
+        let trees = talent_trees(&doc);
+        assert_eq!(
+            trees,
+            [TalentTree {
+                name: "Arms".into(),
+                points: 3,
+                talents: vec![Talent {
+                    name: "Deflection".into(),
+                    ..Talent::default()
+                }],
+            }]
+        );
+        assert_eq!(talent_trees(&json!({})), []);
+        assert_eq!(talent_trees(&json!({"specialization_groups": "no"})), []);
+    }
+
+    proptest::proptest! {
+        /// Whatever talents a tree lists, the ones with names come back in order, with their
+        /// ranks and descriptions, and the trees keep the totals `talents` reports.
+        #[test]
+        fn talents_round_trip(
+            trees in proptest::collection::vec(
+                (
+                    "[A-Z][a-z]{1,10}",
+                    0u64..=51,
+                    proptest::collection::vec(
+                        ("[A-Za-z ]{0,12}", proptest::option::of(1u64..=5), proptest::option::of("[ -~]{0,40}")),
+                        0..6,
+                    ),
+                ),
+                0..4,
+            )
+        ) {
+            let doc = json!({"specialization_groups": [{"is_active": true, "specializations":
+                trees.iter().enumerate().map(|(i, (name, points, talents))| json!({
+                    // Numbered, so no two trees share a name.
+                    "specialization_name": format!("{name}{i}"),
+                    "spent_points": points,
+                    "talents": talents.iter().map(|(t, rank, desc)| json!({
+                        "talent": {"name": t},
+                        "talent_rank": rank,
+                        "spell_tooltip": {"description": desc},
+                    })).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+            }]});
+            let mut docs = Documents::default();
+            docs.set(Endpoint::Specializations, doc);
+            let p = Profile::from_documents(&docs);
+            proptest::prop_assert_eq!(p.talent_trees.len(), trees.len());
+            let totals: Vec<(String, u64)> =
+                p.talent_trees.iter().map(|t| (t.name.clone(), t.points)).collect();
+            proptest::prop_assert_eq!(&p.talents, &totals);
+            for tree in &p.talent_trees {
+                let (_, (_, _, talents)) = trees
+                    .iter()
+                    .enumerate()
+                    .find(|(i, (n, _, _))| format!("{n}{i}") == tree.name)
+                    .unwrap();
+                let named: Vec<_> = talents
+                    .iter()
+                    .filter(|(t, _, _)| !t.trim().is_empty())
+                    .map(|(t, rank, desc)| {
+                        (
+                            t.clone(),
+                            *rank,
+                            desc.as_deref().map(str::trim).filter(|d| !d.is_empty()).map(str::to_owned),
+                        )
+                    })
+                    .collect();
+                let got: Vec<_> = tree
+                    .talents
+                    .iter()
+                    .map(|t| (t.name.clone(), t.rank, t.description.clone()))
+                    .collect();
+                proptest::prop_assert_eq!(got, named);
+            }
         }
     }
 }

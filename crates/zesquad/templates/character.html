@@ -158,7 +158,22 @@
   <section class="panel talents class-{{ m.class_key }}">
     <h2>Talents</h2>
     {% for t in talents %}
+    {% let tree = loop.index0 %}
     <div class="bar"><div class="top">{{ t.tree }} <span>{{ t.points }}</span></div><div class="track"><i class="fill" style="width: {{ t.pct }}%"></i></div></div>
+    {% if !t.taken.is_empty() %}
+    <div class="talent-list">
+      {% for x in t.taken %}
+      <button type="button" class="talent-chip" data-tip="tip-talent-{{ tree }}-{{ loop.index0 }}" aria-describedby="tip-talent-{{ tree }}-{{ loop.index0 }}">{{ x.name }}{% if let Some(r) = x.rank %} <span class="talent-rank">{{ r }}</span>{% endif %}</button>
+      <div class="tip" id="tip-talent-{{ tree }}-{{ loop.index0 }}" popover="manual" role="tooltip">
+        <div class="tip-title">{{ x.name }}</div>
+        {% if let Some(r) = x.rank %}<div class="tip-muted">Rank {{ r }}</div>{% endif %}
+        {% if x.power_cost.is_some() || x.range.is_some() %}<div class="talent-spell"><span>{% if let Some(c) = x.power_cost %}{{ c }}{% endif %}</span><span>{% if let Some(r) = x.range %}{{ r }}{% endif %}</span></div>{% endif %}
+        {% if x.cast_time.is_some() || x.cooldown.is_some() %}<div class="talent-spell"><span>{% if let Some(c) = x.cast_time %}{{ c }}{% endif %}</span><span>{% if let Some(c) = x.cooldown %}{{ c }}{% endif %}</span></div>{% endif %}
+        {% if let Some(d) = x.description %}<p class="talent-desc">{{ d }}</p>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
     {% endfor %}
     <p class="hint">Out of {{ TALENT_TREE_MAX }} points a tree.</p>
   </section>

@@ -2036,6 +2036,41 @@ async fn a_characters_page_opens_on_what_changed() {
 }
 
 #[tokio::test]
+async fn a_characters_page_lists_the_talents_it_took() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let (_, character) = app.get(&character_page(&page, 0)).await;
+    for shown in [
+        // Under the tree's bar, each talent and its rank, a button that opens its tooltip.
+        "<button type=\"button\" class=\"talent-chip\" data-tip=\"tip-talent-0-1\" \
+         aria-describedby=\"tip-talent-0-1\">Riposte <span class=\"talent-rank\">1</span></button>",
+        ">Precision <span class=\"talent-rank\">5</span></button>",
+        ">Malice <span class=\"talent-rank\">5</span></button>",
+        // The tooltip, hidden until asked for: the spell's cost, range, cast and cooldown.
+        "<div class=\"tip\" id=\"tip-talent-0-1\" popover=\"manual\" role=\"tooltip\">",
+        "<div class=\"tip-title\">Riposte</div>",
+        "<div class=\"tip-muted\">Rank 1</div>",
+        "<div class=\"talent-spell\"><span>10 Energy</span><span>Melee Range</span></div>",
+        "<div class=\"talent-spell\"><span>Instant</span><span>6 sec cooldown</span></div>",
+        "It deals 150% weapon damage and disarms the target for 6 sec.</p>",
+        // A passive talent says so, and has no cost or range.
+        "<div class=\"talent-spell\"><span>Passive</span><span></span></div>\n        \
+         <p class=\"talent-desc\">Increases your chance to hit with melee weapons by 5%.</p>",
+    ] {
+        assert!(
+            character.contains(shown),
+            "missing {shown:?} in {character}"
+        );
+    }
+    // Talents come in the tree they were taken in: Malice is Assassination's, the second.
+    let assassination = character.find(">Assassination <span>").unwrap();
+    assert!(character.find(">Malice <").unwrap() > assassination);
+    assert!(character.find(">Riposte <").unwrap() < assassination);
+}
+
+#[tokio::test]
 async fn a_character_the_armory_does_not_know_says_so_on_its_page() {
     let app = app(true).await;
     let squad = app.squad("Raiders").await;
