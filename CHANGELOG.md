@@ -2,6 +2,13 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.21
+
+### Features
+
+- **web**: Show item tooltips with stats, enchants and set bonuses on the character page ([e2dcb7d](https://github.com/tinnet/zesquad/commit/e2dcb7de9d08b9a265d3900320cffd25777ccc4a))
+- **web**: List the talents a character took, with their descriptions ([a8e541f](https://github.com/tinnet/zesquad/commit/a8e541f21b88d7c467dc0c966891cdc644c1697c))
+
 ## 2026.12.11
 
 ### Features
