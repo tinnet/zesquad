@@ -8311,6 +8311,7 @@ fn tight_limits(settings: &mut Settings) {
     let rule = |max| zesquad_core::limit::Rule { max, window: 3600 };
     settings.limits = zesquad::limits::Limits {
         login: zesquad_core::limit::Rule { max: 2, window: 60 },
+        callback: zesquad_core::limit::Rule { max: 2, window: 60 },
         new_squad: rule(1),
         change: rule(3),
         new_guild: rule(2),
@@ -8370,6 +8371,23 @@ async fn repeated_logins_and_changes_are_slowed_down() {
     // The page tells htmx users why nothing happened.
     let (_, page) = app.get("/").await;
     assert!(page.contains("/slow-down.js"), "{page}");
+}
+
+#[tokio::test]
+async fn made_up_logins_are_not_all_passed_on_to_battle_net() {
+    let app = app_tweaked(true, None, false, true, tight_limits).await;
+    let (login, state) = start_login(&app, "/").await;
+    let back = |code: &str| format!("/auth/callback?code={code}&state={state}");
+    // Battle.net is asked about the first two and refuses their codes.
+    for _ in 0..2 {
+        let r = app.get_with(&back("made-up"), &login).await;
+        assert_eq!(r.status(), StatusCode::BAD_GATEWAY);
+    }
+    let r = app.get_with(&back("made-up"), &login).await;
+    assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(r.headers().contains_key(header::RETRY_AFTER));
+    // It counts apart from starting a login, which had one left.
+    start_login(&app, "/").await;
 }
 
 #[tokio::test]
