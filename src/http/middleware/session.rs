@@ -28,19 +28,11 @@ pub fn visitors() -> MiddlewareGroup {
         .with(share_page)
 }
 
-/// Goes on with a visitor's session, and starts none for those without one, whose forms pass by
-/// the browser's word on where they come from (`Sec-Fetch-Site`). Old browsers don't give it, nor
-/// does any over plain HTTP: their forms need a token, so they get a session after all. Link
-/// previews, crawlers and scripts don't give it either, but send no forms and would leave a
-/// session behind with each visit. What tells them apart is `Accept-Language`: browsers always
-/// send it, bots hardly ever.
+/// Goes on with a visitor's session, and starts none for those without one: reading leaves
+/// nothing behind.
 #[middleware]
 pub async fn resume_session(request: Request, next: Next) -> laravel::Result<Response> {
-    let has_session = request.cookie(&laravel::config().session.cookie).is_some();
-    let is_browser = request.header("accept-language").is_some();
-    let needs_token = is_browser && request.header("sec-fetch-site").is_none();
-
-    if has_session || needs_token {
+    if request.cookie(&laravel::config().session.cookie).is_some() {
         return StartSession.handle(request, next).await;
     }
 

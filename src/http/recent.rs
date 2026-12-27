@@ -39,6 +39,13 @@ pub struct RecentSquads {
 impl RecentSquads {
     pub async fn of(request: &Request, user: Option<&User>) -> laravel::Result<Self> {
         let mut recent = opened(request);
+        if recent.is_empty() {
+            return Ok(Self {
+                squads: Vec::new(),
+                changed: None,
+            });
+        }
+
         let mut squads = Squad::query()
             .filter(Squad::id.is_in(recent.ids()))
             .in_order_of(Squad::id, recent.ids())

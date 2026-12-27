@@ -1,15 +1,19 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::squads::{self, characters};
-use crate::http::handlers::{auctions, home, site_card, version};
-use crate::http::middleware::{claim_open_squad, visitors};
+use crate::http::handlers::{auctions, home, site_card, theme, version};
+use crate::http::middleware::{claim_open_squad, require_password, visitors};
 
-/// Pages people only read.
+/// Pages people only read, and the switch for how they look.
 pub fn routes(route: &mut Router) {
     route.get("/version", version::show);
 
     route.middleware(visitors()).group(|route| {
         pages(route);
+        // Only sets a cookie. The shared password's page has it too.
+        route
+            .post("/theme", theme::update)
+            .without_middleware::<require_password>();
         route.fallback(async || laravel::abort(404));
     });
 }

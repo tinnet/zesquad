@@ -5614,6 +5614,7 @@ dependencies = [
 name = "zesquad"
 version = "0.1.0"
 dependencies = [
+ "flate2",
  "httpdate",
  "laravel-rust",
  "mimalloc",
