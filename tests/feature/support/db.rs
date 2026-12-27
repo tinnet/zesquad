@@ -506,10 +506,10 @@ pub async fn forget_house_sales(id: u32) {
         .await
         .unwrap();
 
-    for snapshot in house.snapshots.iter() {
+    for snapshot in &house.snapshots {
         snapshot.sold_items().sync([0_u32; 0]).await.unwrap();
     }
-    for day in house.days.iter() {
+    for day in &house.days {
         day.sold_items().sync([0_u32; 0]).await.unwrap();
     }
 }
