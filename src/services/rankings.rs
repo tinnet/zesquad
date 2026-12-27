@@ -17,7 +17,7 @@ use zesquad_core::crafting;
 use zesquad_core::market;
 use zesquad_core::sales::Sales;
 
-use crate::models::{AuctionDay, AuctionHouse, AuctionRanking, Item, Text};
+use crate::models::{AuctionHouse, AuctionRanking, Item, Text};
 
 /// The stored format and ranking rules. Bump it when either changes, so rankings stored by an
 /// older version are ranked again instead of read.
@@ -156,8 +156,8 @@ async fn read(region: Region) -> laravel::Result<Data> {
         moves.push(
             match last_day.filter(|_| row.condensed_through == last_day) {
                 Some(day) => {
-                    let now = day_prices(row, day).await?;
-                    let before = day_prices(row, day - 1).await?;
+                    let now = row.day_prices(day).await?;
+                    let before = row.day_prices(day - 1).await?;
                     market::moves(i, &before, &now)
                 }
                 None => Vec::new(),
@@ -198,14 +198,6 @@ async fn read(region: Region) -> laravel::Result<Data> {
         margins,
         last_day,
     })
-}
-
-/// Every item's prices in `house` on `day`; none when it isn't condensed.
-async fn day_prices(house: &AuctionHouse, day: i64) -> laravel::Result<Vec<market::DayPrice>> {
-    match house.days().filter(AuctionDay::day.eq(day)).first().await? {
-        Some(day) => day.prices().await,
-        None => Ok(Vec::new()),
-    }
 }
 
 /// Ranks the houses in `scope`: the last day's movers, listings under the vendor price, the
@@ -256,10 +248,7 @@ fn rank(data: &Data, scope: Scope) -> Ranked {
 async fn current(region: Region) -> laravel::Result<(Vec<Ranked>, bool)> {
     // Read before ranking: data stored meanwhile then makes the next check rank again.
     let source = source(region).await?;
-    let stored = AuctionRanking::query()
-        .filter(AuctionRanking::region.eq(Text(region)))
-        .first()
-        .await?;
+    let stored = AuctionRanking::first_where(AuctionRanking::region.eq(Text(region))).await?;
     // Why it's ranked again, logged with how long that took.
     let why = match &stored {
         None => "none stored",

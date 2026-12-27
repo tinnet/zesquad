@@ -1,5 +1,7 @@
 //! The auction houses: following them a step at a time, and prices to look at.
 
+use laravel::time::Timestamp;
+use zesquad::models::AuctionHouse;
 use zesquad::services::archive::Archive;
 use zesquad::services::auctions::AuctionFollower;
 use zesquad_core::auctions::{DAY, House, ItemPrices, Snapshot};
@@ -23,8 +25,11 @@ pub async fn follow(app: &Application) {
 /// Fetches one house as if it were `now`.
 pub async fn update(app: &Application, house: House, now: i64) {
     let follower = app.resolve::<AuctionFollower>().await;
+    let mut house = AuctionHouse::of(house).await.unwrap();
 
-    follower.update(house, now).await.unwrap();
+    app.travel_to(Timestamp::from_second(now).unwrap());
+    follower.update(&mut house).await.unwrap();
+    app.travel_back();
 }
 
 /// Asks about the items seen that aren't known yet, and their icons.

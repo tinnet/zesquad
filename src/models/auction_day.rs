@@ -23,7 +23,7 @@ pub struct AuctionDay {
 
 impl AuctionDay {
     /// The typical price of every item that day, with its auctions and units sold. Reads the two
-    /// tables alone: its items come with their documents, thousands of them.
+    /// tables alone, without the thousands of items.
     pub async fn prices(&self) -> laravel::Result<Vec<DayPrice>> {
         let rows: Vec<(u32, u64, u64, u64, u64, Option<u64>)> = db::table(AuctionDayPrice::TABLE)
             .left_join(

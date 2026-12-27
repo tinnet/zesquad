@@ -6,6 +6,7 @@ use laravel::model::{HasMany, HasOne, JoinRow, create, joined, model, row, updat
 use laravel::time::Timestamp;
 use zesquad_core::Region;
 use zesquad_core::auctions::{self, House, ItemPrices, Snapshot};
+use zesquad_core::market::DayPrice;
 use zesquad_core::pricing::OnSale;
 use zesquad_core::sales::{ItemSales, Sales};
 
@@ -317,6 +318,14 @@ impl AuctionHouse {
             Ok(())
         })
         .await
+    }
+
+    /// Every item's typical price on `day`; none when it isn't condensed.
+    pub async fn day_prices(&self, day: i64) -> laravel::Result<Vec<DayPrice>> {
+        match self.days().filter(AuctionDay::day.eq(day)).first().await? {
+            Some(day) => day.prices().await,
+            None => Ok(Vec::new()),
+        }
     }
 
     /// `items`' prices in the latest snapshot, and when it was taken; `None` without one, or

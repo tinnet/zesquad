@@ -15,8 +15,8 @@ pub struct AuctionPrice {
 }
 
 impl AuctionPrice {
-    /// The rows meeting `condition`, by item. Reads this table alone: a snapshot's items come
-    /// with their documents, thousands of them.
+    /// The rows meeting `condition`, by item. Reads this table alone: a snapshot has thousands,
+    /// and whoever wants them seldom needs the items.
     pub(super) async fn read(condition: Condition) -> laravel::Result<Vec<ItemPrices>> {
         let rows: Vec<Self> = db::table(Self::TABLE)
             .filter(condition)

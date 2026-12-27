@@ -299,6 +299,15 @@ pub async fn item_name(id: u32) -> Option<String> {
     Item::find(id).await.unwrap()?.name
 }
 
+/// An item with its document.
+pub async fn item(id: u32) -> Item {
+    Item::query()
+        .with(Item::document)
+        .find_or_fail(id)
+        .await
+        .unwrap()
+}
+
 // Auction houses: snapshots
 
 fn time(at: i64) -> Timestamp {

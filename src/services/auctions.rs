@@ -3,13 +3,12 @@
 //! Armory's, so a slow dump never holds up a character.
 
 use std::sync::Arc;
-use std::time::UNIX_EPOCH;
 
 use laravel::container::singleton;
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::task;
-use laravel::time::Timestamp;
+use laravel::time::{SignedDuration, Timestamp};
 use zesquad_core::auctions::{self, House, Snapshot};
 use zesquad_core::items::{self, Source};
 use zesquad_core::sales::{self, Listing, Sales};
@@ -21,7 +20,7 @@ use crate::models::{AuctionHouse, AuctionListings, Found, Item, Turnover};
 
 /// How often a house is asked for. Battle.net updates the dumps about hourly at times of its
 /// own, so a dump is fetched up to four times an hour; one that hasn't changed isn't stored.
-const CHECK_EVERY: i64 = 15 * 60;
+const CHECK_EVERY: SignedDuration = SignedDuration::from_mins(15);
 /// Whole days of snapshots kept; older days are only kept condensed.
 pub const KEEP_DAYS: i64 = 14;
 /// Items asked about per round, at most two requests each, and as many icons, one each: the
@@ -82,58 +81,49 @@ struct Fetched {
 impl AuctionFollower {
     /// Fetches a house if it's due, then condenses and prunes its snapshots.
     async fn check(&self, house: House) -> laravel::Result<()> {
-        let now = laravel::now().timestamp().as_second();
-        let checked_at = AuctionHouse::of(house).await?.checked_at;
+        let mut house = AuctionHouse::of(house).await?;
+        let now = laravel::now().timestamp();
 
-        if checked_at.is_none_or(|at| now - at.as_second() >= CHECK_EVERY) {
-            self.update(house, now).await?;
+        if house.checked_at.is_none_or(|at| at + CHECK_EVERY <= now) {
+            self.update(&mut house).await?;
         }
-        AuctionHouse::of(house)
-            .await?
-            .condense(now, KEEP_DAYS)
-            .await
+        house.condense(now.as_second(), KEEP_DAYS).await
     }
 
     /// Fetches a house now and stores a snapshot if its dumps changed, with what sold since the
     /// last one. Fails only on database errors; Battle.net's are stored for the house instead.
-    #[tracing::instrument(name = "auction house update", skip_all, fields(region = %house.region, house = house.id))]
-    pub async fn update(&self, house: House, now: i64) -> laravel::Result<()> {
-        let mut following = AuctionHouse::of(house).await?;
-        let checked_at = Timestamp::from_second(now)?;
+    #[tracing::instrument(name = "auction house update", skip_all, fields(region = %house.region.0, house = house.number))]
+    pub async fn update(&self, house: &mut AuctionHouse) -> laravel::Result<()> {
+        let checked_at = laravel::now();
 
-        match self.fetch(house, &following, now).await {
+        match self.fetch(house).await {
             Ok(None) => {
-                update!(following {
+                update!(house {
                     checked_at,
                     error: None
                 })
                 .await
             }
-            Ok(Some(fetched)) => store(&mut following, now, fetched).await,
+            Ok(Some(fetched)) => store(house, fetched).await,
             Err(error) => {
                 let error = format!("{error:#}");
-                tracing::warn!(region = %house.region, house = house.id, "auction house fetch failed: {error}");
-                update!(following { checked_at, error }).await
+                tracing::warn!(region = %house.region.0, house = house.number, "auction house fetch failed: {error}");
+                update!(house { checked_at, error }).await
             }
         }
     }
 
-    /// Both dumps of a house read; `None` when neither changed since `last`. Each is asked for
+    /// Both dumps of a house read; `None` when neither changed since the last ones stored. Each is asked for
     /// with `If-Modified-Since`, which Battle.net answers with a 304 and no body when the dump
     /// hasn't changed: polite, and saves downloading megabytes three checks out of four.
-    async fn fetch(
-        &self,
-        house: House,
-        last: &AuctionHouse,
-        now: i64,
-    ) -> laravel::Result<Option<Fetched>> {
+    async fn fetch(&self, house: &AuctionHouse) -> laravel::Result<Option<Fetched>> {
         let ask = async |commodities, since: Option<&str>| {
             self.battlenet
-                .auctions(house.region, house.id, commodities, since)
+                .auctions(*house.region, house.number, commodities, since)
                 .await
         };
-        let items = ask(false, last.items_modified.as_deref()).await?;
-        let commodities = ask(true, last.commodities_modified.as_deref()).await?;
+        let items = ask(false, house.items_modified.as_deref()).await?;
+        let commodities = ask(true, house.commodities_modified.as_deref()).await?;
 
         // Only dumps Battle.net says are new get archived, not one fetched again below.
         let new = (
@@ -172,7 +162,7 @@ impl AuctionFollower {
             (new.1, true, &commodities, commodities_at),
         ] {
             if is_new {
-                let at = at.unwrap_or(now);
+                let at = at.unwrap_or_else(now);
                 let saved = self
                     .archive
                     .save(house, is_commodities, at, Arc::clone(body))
@@ -281,7 +271,7 @@ fn asked<T>(id: u32, answer: laravel::Result<T>) -> Option<Result<T, String>> {
 }
 
 /// Stores a house's snapshot with what sold since the one before.
-async fn store(house: &mut AuctionHouse, now: i64, fetched: Fetched) -> laravel::Result<()> {
+async fn store(house: &mut AuctionHouse, fetched: Fetched) -> laravel::Result<()> {
     let Fetched {
         snapshot,
         listings,
@@ -290,6 +280,7 @@ async fn store(house: &mut AuctionHouse, now: i64, fetched: Fetched) -> laravel:
         items_modified,
         commodities_modified,
     } = fetched;
+    let now = now();
     let before = if both_new {
         house.listings().first().await?
     } else {
@@ -340,5 +331,10 @@ fn sold_since(before: &AuctionListings, listings: &[Listing], taken: i64) -> Opt
 fn unix_time(date: &str) -> Option<i64> {
     let at = httpdate::parse_http_date(date).ok()?;
 
-    i64::try_from(at.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok()
+    Some(Timestamp::try_from(at).ok()?.as_second())
+}
+
+/// Seconds since the epoch, which zesquad-core counts in.
+fn now() -> i64 {
+    laravel::now().timestamp().as_second()
 }

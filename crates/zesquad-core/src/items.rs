@@ -571,6 +571,14 @@ mod tests {
     }
 
     #[test]
+    fn sources_round_trip() {
+        for source in Source::ALL {
+            assert_eq!(Source::try_from(source.to_string()).unwrap(), source);
+        }
+        assert!(Source::try_from("retail".to_owned()).is_err());
+    }
+
+    #[test]
     fn reads_an_icon() {
         let icon = |json: &str| icon(&serde_json::from_str(json).unwrap());
         assert_eq!(icon(&fixture("item-media")).unwrap(), Some(134_252));

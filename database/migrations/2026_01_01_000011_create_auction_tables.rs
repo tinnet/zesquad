@@ -106,8 +106,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 /// schema builder doesn't have: without an id and an index beside it they're half the size, and
 /// each snapshot's rows are next to each other on disk, as they're written, read and pruned.
 ///
-/// `item_id` is an item's, but no foreign key: every row written or pruned would look its item up
-/// among the items' documents, which makes pruning four times slower. Items are never deleted.
+/// `item_id` is an item's, but no foreign key: looking the item up for every row written or
+/// deleted would make pruning a third slower. Items are never deleted.
 const PER_ITEM: [&str; 4] = [
     // What's on sale in a snapshot.
     "CREATE TABLE auction_prices (

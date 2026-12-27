@@ -29,6 +29,7 @@ erDiagram
     armory_characters ||--o{ armory_levels : "was seen at"
     armory_characters ||--o{ armory_renders : "keeps every look"
     armory_characters }o--o{ items : "was seen wearing"
+    items ||--o| item_documents : has
     armory_renders ||--|| render_pictures : has
     squads ||--o{ squad_members : has
     users ||--o{ squad_members : "is in"
@@ -264,7 +265,8 @@ how far item details have got; its summary says when a house is failing.
 The same task fills in `items`, the details of every item seen (a row is added for each new item
 when a snapshot is stored). Each round it asks Battle.net about 120 of them, Forever's item data
 first and Classic Era's when Forever's doesn't have it (see Items in `docs/battlenet-api.md`), and
-keeps the name, quality and class for searching beside the whole document. An item neither has is
+keeps what queries need (name, quality, class, level, vendor prices) as columns, and the whole
+document apart in `item_documents`. An item neither has is
 asked about again after a week, a failed ask after an hour; a round stops at its first failure.
 Icons are looked up apart from the details, also 120 a round, from Forever's item media only
 (it has icons for items Forever's item data lacks); only the icon's file id is kept. Pages link
