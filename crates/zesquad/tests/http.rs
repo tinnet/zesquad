@@ -7613,6 +7613,165 @@ async fn a_private_squad_is_not_there_for_anyone_else() {
 }
 
 #[tokio::test]
+async fn a_private_squad_answers_exactly_like_one_that_does_not_exist() {
+    let app = app_with_login(None).await;
+    let owner = log_in_as(&app, GOOD_CODE, "/").await;
+    let stranger = log_in_as(&app, STRANGER_CODE, "/").await;
+    let private = app.squad_as(&owner, "Secret raiders").await;
+    sqlx::query("UPDATE squads SET visibility = 'private'")
+        .execute(&app.db().await)
+        .await
+        .unwrap();
+    // As long as a real one, so the pages can be compared letter by letter.
+    let none = format!("/s/{}", "0".repeat(private.len() - "/s/".len()));
+    // Everything in an answer but when it was sent, with the squad's address taken out.
+    let answer = |squad: String, below: &'static str, who: String, post: bool, htmx: bool| {
+        let url = format!("{}{squad}{below}", app.base);
+        let mut r = if post {
+            app.http.post(&url).form(&[("name", "Renamed")])
+        } else {
+            app.http.get(&url)
+        };
+        r = r
+            .header(header::COOKIE, format!("{who}; zesquad_theme=dark"))
+            .header(header::REFERER, format!("{}{squad}/settings", app.base));
+        if htmx {
+            r = r
+                .header("HX-Request", "true")
+                .header("HX-Current-URL", format!("{}{squad}", app.base));
+        }
+        async move {
+            let r = r.send().await.unwrap();
+            let status = r.status();
+            let mut headers = r.headers().clone();
+            headers.remove(header::DATE);
+            let id = squad.strip_prefix("/s/").unwrap();
+            let page = r.text().await.unwrap().replace(id, "ID");
+            (status, format!("{headers:?}").replace(id, "ID"), page)
+        }
+    };
+    for who in ["", stranger.as_str()] {
+        for (below, post) in [
+            ("", false),
+            ("/settings", false),
+            ("/card.png", false),
+            ("/name", true),
+            ("/characters", true),
+        ] {
+            for htmx in [false, true] {
+                let ask = |squad: &str| answer(squad.to_owned(), below, who.to_owned(), post, htmx);
+                let there = ask(&private).await;
+                assert_eq!(there, ask(&none).await, "{who:?} {below} htmx: {htmx}");
+                assert_eq!(there.0, StatusCode::NOT_FOUND);
+                // Whoever isn't logged in gets the same way to log in for both.
+                let hint = there.2.contains("</a> to see a private squad");
+                assert_eq!(hint, who.is_empty(), "{}", there.2);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn error_pages_know_the_login_the_page_and_the_theme() {
+    let app = app_with_login(None).await;
+    let owner = log_in_as(&app, GOOD_CODE, "/").await;
+    let squad = app.squad_as(&owner, "Thursday raiders").await;
+    let settings = format!("{squad}/settings");
+    let login_link = |next: &str| format!("href=\"/auth/login?next={}\"", urlencode(next));
+
+    // Logged out: a way to log in and come back, in the theme picked.
+    let r = app.get_with("/s/nope?tag=raid", "zesquad_theme=dark").await;
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+    // One person's page, which nothing on the way may keep.
+    assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
+    let page = r.text().await.unwrap();
+    assert!(page.contains(r#"data-theme="dark""#), "{page}");
+    // In the header and in the text.
+    let link = login_link("/s/nope?tag=raid");
+    assert_eq!(page.matches(&link).count(), 2, "{page}");
+
+    // Logged in: who you are, and nothing about logging in.
+    let (_, page) = app.page_as(&owner, "/s/nope").await;
+    assert!(page.contains("Testhero#1234"), "{page}");
+    assert!(!page.contains("/auth/login"), "{page}");
+
+    // A form after the session ended: back to the page it was on, as its own address isn't one.
+    let rename = |on: Option<&str>| {
+        let mut r = app
+            .http
+            .post(format!("{}{squad}/name", app.base))
+            .form(&[("name", "Renamed")]);
+        if let Some(on) = on {
+            r = r.header(header::REFERER, format!("{}{on}", app.base));
+        }
+        async move {
+            let r = r.send().await.unwrap();
+            assert_eq!(r.status(), StatusCode::FORBIDDEN);
+            r.text().await.unwrap()
+        }
+    };
+    let page = rename(Some(&settings)).await;
+    assert!(page.contains("in it already."), "{page}");
+    assert_eq!(page.matches(&login_link(&settings)).count(), 2, "{page}");
+    let page = rename(None).await;
+    assert!(page.contains(&login_link("/")), "{page}");
+
+    // A login that went wrong: another try leads where the first one was going.
+    let (login, _) = start_login(&app, &settings).await;
+    let r = app
+        .get_with("/auth/callback?error=access_denied", &login)
+        .await;
+    assert_eq!(set_cookie(&r, "zesquad_login").unwrap(), "zesquad_login=");
+    let page = r.text().await.unwrap();
+    assert!(page.contains(&login_link(&settings)), "{page}");
+    let (_, page) = app.get("/auth/callback?code=x&state=y").await;
+    assert!(page.contains(&login_link("/")), "{page}");
+}
+
+#[tokio::test]
+async fn error_pages_offer_no_login_that_would_not_work() {
+    // Accounts off.
+    let app = app(false).await;
+    let (status, page) = app.get("/s/nope").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!page.contains("Log in"), "{page}");
+
+    // A shared password not given yet: only the theme, and back to the password page.
+    let app = app_tweaked(false, Some(PASSWORD), false, true, tight_limits).await;
+    let guess = || {
+        app.http
+            .post(format!("{}/login", app.base))
+            .header(
+                header::REFERER,
+                format!("{}/login?next=%2Fsquads", app.base),
+            )
+            .header(header::COOKIE, "zesquad_theme=dark")
+            .form(&[("password", PASSWORD)])
+            .send()
+    };
+    let password = session(&guess().await.unwrap());
+    guess().await.unwrap();
+    let r = guess().await.unwrap();
+    assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+    let page = r.text().await.unwrap();
+    assert!(page.contains(r#"data-theme="dark""#), "{page}");
+    assert!(
+        page.contains(r#"name="next" value="/login?next=%2Fsquads""#),
+        "{page}"
+    );
+    assert!(
+        !page.contains("Battle.net") && !page.contains("Log out"),
+        "{page}"
+    );
+    // Past it, there is.
+    let (_, page) = app.page_as(&password, "/s/nope").await;
+    assert!(
+        page.contains("/auth/login?next=%2Fs%2Fnope") && page.contains("Log out"),
+        "{page}"
+    );
+}
+
+#[tokio::test]
 async fn open_squads_stay_editable_by_anyone_with_the_link() {
     let app = app_with_login(None).await;
     let db = app.db().await;

@@ -676,7 +676,8 @@ private one stays a 404, an unlisted one read-only. Turning logins off never exp
 Every squad route takes one of the extractors in `web.rs` (`CanView`, `CanEdit`,
 `CanConfigure`, …), which loads the squad and your role and applies the rule; `db::Squad` itself
 isn't an extractor, so a new route can't skip the check. A squad you can't see is a 404, the
-same as one that doesn't exist. One you can see but not change is a 403; for htmx it's a 200
+same as one that doesn't exist; logged out, both offer the login, since it might be a private
+squad of yours. One you can see but not change is a 403; for htmx it's a 200
 with `HX-Refresh` instead, since htmx doesn't swap a 403, and the reload shows the page as you
 may see it. Members change the roster; renaming and the Discord channel are the owner's. Anyone
 else gets the roster read-only (`editable: false`), polling included.
@@ -709,6 +710,12 @@ longest, and deletes squads with nobody else in them (`db::delete_user`, one tra
 
 `/squads` (**Squads** in the header, with accounts on) lists the public squads by name, with
 their character count and region.
+
+Error pages have the header, theme and login link of any other page. A request can be refused
+where none of that is known, so an `AppError` only puts its text in the answer's extensions and
+`draw_errors`, the outermost middleware in `web.rs`, makes the page. Its login link comes back to
+the page a refused form was on (`auth::return_to`), as the form's own address isn't a page. Since
+the page names who's logged in, it's `no-store`.
 
 A form only counts when it was sent from zesquad's own pages: a `POST` whose `Sec-Fetch-Site`
 names another site, or a neighbouring subdomain, is a 403 (`own_forms_only` in `web.rs`).

@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use futures_util::{StreamExt as _, TryStreamExt as _};
 use serde::Deserialize;
 use sqlx::SqlitePool;
@@ -150,6 +150,11 @@ pub fn router(state: AppState) -> Router {
         ))
         // Outside the limits, so what another site sends doesn't use up its visitor's changes.
         .layer(axum::middleware::from_fn(own_forms_only))
+        // Outside everything that can refuse a request.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            draw_errors,
+        ))
         .with_state(state)
 }
 
@@ -350,6 +355,29 @@ impl Nav {
         }
     }
 
+    /// For an error page, whichever layer refused the request: maybe one outside the session's
+    /// or the shared password's.
+    async fn of_refused(state: &AppState, mut asked: Parts) -> Self {
+        let headers = &asked.headers;
+        // The login's own addresses aren't pages to come back to; the one it was for is.
+        let here = if asked.uri.path().starts_with("/auth/") {
+            crate::auth::cookie(headers, crate::login::LOGIN_COOKIE)
+                .and_then(zesquad_core::account::read_login_cookie)
+                .map_or_else(|| "/".to_owned(), |(_, next)| next)
+        } else {
+            crate::auth::return_to(&asked.method, &asked.uri, headers)
+        };
+        if state.auth.as_ref().is_some_and(|a| !a.has_session(headers)) {
+            return Self::bare(headers, here);
+        }
+        let user = crate::login::user(state, headers).await;
+        asked.extensions.insert(crate::login::CurrentUser(user));
+        Self {
+            here,
+            ..Self::of(state, &asked)
+        }
+    }
+
     /// The full link to `path`; just the path without an origin.
     fn link(&self, path: &str) -> String {
         format!("{}{path}", self.origin.as_deref().unwrap_or_default())
@@ -461,53 +489,89 @@ impl<E: Into<anyhow::Error>> From<E> for AppError {
     }
 }
 
-#[derive(Template, WebTemplate)]
+/// Travels in the answer's extensions until [`draw_errors`] fills in `nav`.
+#[derive(Clone, Template, WebTemplate)]
 #[template(path = "error.html")]
 struct ErrorPage {
     nav: Nav,
     title: &'static str,
     message: String,
+    /// Why someone who isn't logged in might want to; follows "Log in with Battle.net". Says
+    /// the same whether or not there's something to see.
+    login_hint: Option<&'static str>,
+}
+
+impl ErrorPage {
+    /// A page for [`draw_errors`] to draw.
+    fn new(title: &'static str, message: &str) -> Self {
+        Self {
+            nav: Nav::default(),
+            title,
+            message: message.to_owned(),
+            login_hint: None,
+        }
+    }
+}
+
+/// Middleware: draws the page of a refused request, with the header, theme and login link the
+/// person would get on any other page. An error is made where none of that is known.
+async fn draw_errors(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let (parts, body) = request.into_parts();
+    let asked = parts.clone();
+    let mut response = next.run(Request::from_parts(parts, body)).await;
+    let Some(mut page) = response.extensions_mut().remove::<ErrorPage>() else {
+        return response;
+    };
+    page.nav = Nav::of_refused(&state, asked).await;
+    let (mut head, _) = response.into_parts();
+    // Some errors sit at addresses that caches keep by their ending, like a card's.
+    let no_store = header::HeaderValue::from_static("no-store");
+    head.headers.insert(header::CACHE_CONTROL, no_store);
+    (head, page).into_response()
 }
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        let mut login_hint = None;
         let (status, title, message) = match self {
             Self::Forbidden { htmx: true } => {
                 // htmx doesn't swap a 403, but it does follow HX-Refresh on a 200: the reload
                 // shows the page as this person may see it.
                 return (StatusCode::OK, [("hx-refresh", "true")]).into_response();
             }
-            Self::Forbidden { htmx: false } => (
-                StatusCode::FORBIDDEN,
-                "Only members can change this squad",
-                "Ask a member of the squad for its invite link, then log in and join.",
-            ),
+            Self::Forbidden { htmx: false } => {
+                login_hint = Some("if you're in it already.");
+                (
+                    StatusCode::FORBIDDEN,
+                    "Only members can change this squad",
+                    "Ask a member of the squad for its invite link, then log in and join.",
+                )
+            }
             Self::OtherSite => (
                 StatusCode::FORBIDDEN,
                 "Nothing changed",
                 "A page on another website tried to change something here, so zesquad ignored it.",
             ),
             Self::TooManyRequests { retry_after } => {
-                let page = ErrorPage {
-                    nav: Nav::default(),
-                    title: "Slow down",
-                    message: format!(
-                        "That was a lot in a short time. Wait {}, then try again.",
-                        zesquad_core::limit::wait_text(retry_after)
-                    ),
-                };
+                let message = format!(
+                    "That was a lot in a short time. Wait {}, then try again.",
+                    zesquad_core::limit::wait_text(retry_after)
+                );
                 return (
                     StatusCode::TOO_MANY_REQUESTS,
                     [(header::RETRY_AFTER, retry_after.to_string())],
-                    page,
+                    Extension(ErrorPage::new("Slow down", &message)),
                 )
                     .into_response();
             }
-            Self::NotFound => (
-                StatusCode::NOT_FOUND,
-                "Not found",
-                "There's nothing here. If someone sent you a squad link, check it's complete.",
-            ),
+            Self::NotFound => {
+                login_hint = Some("to see a private squad you're in.");
+                (
+                    StatusCode::NOT_FOUND,
+                    "Not found",
+                    "There's nothing here. If someone sent you a squad link, check it's complete.",
+                )
+            }
             Self::Internal(e) => {
                 tracing::error!("request failed: {e:#}");
                 (
@@ -518,11 +582,10 @@ impl IntoResponse for AppError {
             }
         };
         let page = ErrorPage {
-            nav: Nav::default(),
-            title,
-            message: message.to_owned(),
+            login_hint,
+            ..ErrorPage::new(title, message)
         };
-        (status, page).into_response()
+        (status, Extension(page)).into_response()
     }
 }
 
@@ -1317,12 +1380,8 @@ async fn finish_login(
     let remembered = crate::auth::cookie(&headers, crate::login::LOGIN_COOKIE)
         .and_then(zesquad_core::account::read_login_cookie);
     let refusal = |status, title, message: &str| {
-        let page = ErrorPage {
-            nav: Nav::default(),
-            title,
-            message: message.to_owned(),
-        };
-        Ok(([(header::SET_COOKIE, clear.clone())], (status, page)).into_response())
+        let page = Extension(ErrorPage::new(title, message));
+        Ok((status, [(header::SET_COOKIE, clear.clone())], page).into_response())
     };
     let Some((expected, next)) = remembered else {
         return refusal(
