@@ -1238,6 +1238,7 @@ pub async fn add_character(
     tags: &[Tag],
     announce: bool,
 ) -> anyhow::Result<bool> {
+    anyhow::ensure!(tags.len() <= MAX_TAGS, "too many tags");
     let mut tx = begin_write(db).await?;
     let inserted = sqlx::query(
         "INSERT INTO characters
@@ -1257,7 +1258,9 @@ pub async fn add_character(
         return Ok(false);
     }
     let id = inserted.last_insert_rowid();
-    anyhow::ensure!(insert_tags(&mut tx, id, tags).await?, "too many tags");
+    for tag in tags {
+        insert_tag(&mut tx, id, tag).await?;
+    }
     sqlx::query("INSERT INTO armory (region, char_key) VALUES (?, ?) ON CONFLICT DO NOTHING")
         .bind(region.as_str())
         .bind(character.key())
