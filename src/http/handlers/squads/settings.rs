@@ -7,7 +7,6 @@ use laravel::view::View;
 use zesquad_core::access::{Role, Visibility};
 
 use crate::http::presenters::{Roster, RosterView, since};
-use crate::links;
 use crate::models::{Squad, User};
 use crate::policies::{SquadAccess, SquadPolicy};
 
@@ -32,11 +31,6 @@ pub async fn edit(auth: Auth<User>, mut squad: Squad) -> laravel::Result<View> {
         }
     })
     .collect();
-    let invite = squad
-        .invite_token
-        .as_ref()
-        .filter(|_| access.see_members)
-        .map(|token| links::join(token));
     let roster = if access.edit {
         squad.load_roster().await?;
         Some(Roster::of(&squad, true, RosterView::default()).await?)
@@ -52,12 +46,15 @@ pub async fn edit(auth: Auth<User>, mut squad: Squad) -> laravel::Result<View> {
         "settings",
         data! {
             // Not all of it: that has the loaded characters.
-            squad => data! { name => squad.name, visibility => squad.visibility },
+            squad => data! {
+                id => squad.id,
+                name => squad.name,
+                visibility => squad.visibility,
+            },
             can => access,
             private => squad.is_private(),
-            path => links::squad(&squad.id),
             members,
-            invite,
+            invite_token => squad.invite_token.as_ref().filter(|_| access.see_members),
             roster,
             choices,
             // The end of the webhook's id, to recognise it by; never the token.

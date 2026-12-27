@@ -8,7 +8,7 @@ use laravel::prelude::*;
 use laravel::session::Session;
 use zesquad_core::redirect::safe_next;
 
-use super::home;
+use super::{home, password};
 use crate::models::User;
 use crate::services::site_password::SitePassword;
 
@@ -60,7 +60,11 @@ pub async fn destroy(
 ) -> laravel::Result<Redirect> {
     auth.logout_current_device().await?;
 
-    Ok(Redirect::to(if password.is_set() { "/login" } else { "/" }))
+    Ok(if password.is_set() {
+        redirect!(password::create)
+    } else {
+        redirect!(home::index)
+    })
 }
 
 /// Why someone isn't logged in, in words that help.

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use laravel::prelude::route;
 use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -12,6 +13,8 @@ use zesquad_core::tags::{self, Colour, TagGroup};
 use zesquad_core::{Region, Tag, card, roster};
 
 use super::{ago, digest, since};
+use crate::http::handlers::guilds;
+use crate::http::handlers::squads::characters;
 use crate::links;
 use crate::models::{Armory, Character, Squad};
 
@@ -24,8 +27,6 @@ pub struct Colours(pub HashMap<String, Colour>);
 pub struct TagChip {
     pub label: String,
     pub key: String,
-    /// The key in a URL.
-    pub slug: String,
     /// Extra classes for the chip.
     pub class: &'static str,
     /// CSS variables for the chip; empty without a colour.
@@ -56,7 +57,6 @@ impl Colours {
         let colour = picked.or_else(|| tags::default_colour(&key));
 
         TagChip {
-            slug: links::urlencode(&key),
             class: if colour.is_some() { " coloured" } else { "" },
             style: colour.as_ref().map_or_else(String::new, |c| {
                 format!("--tag: {c}; --tag-text: {}", c.text())
@@ -91,10 +91,10 @@ pub struct Member {
     pub race: Option<String>,
     pub class: Option<String>,
     pub faction: Option<String>,
-    /// The tags of its race, class and faction as in URLs, to filter by.
-    pub race_slug: Option<String>,
-    pub class_slug: Option<String>,
-    pub faction_slug: Option<String>,
+    /// The keys of the tags its race, class and faction are, to filter by.
+    pub race_tag: Option<String>,
+    pub class_tag: Option<String>,
+    pub faction_tag: Option<String>,
     pub guild: Option<String>,
     /// The page of its guild, when lookups are on.
     pub guild_link: Option<String>,
@@ -135,7 +135,11 @@ impl From<&Character> for Who {
     fn from(character: &Character) -> Self {
         Self {
             id: character.page_id.clone(),
-            link: Some(links::character(&character.squad_id, &character.page_id)),
+            link: Some(links::to(route!(
+                characters::show,
+                &character.squad_id,
+                character
+            ))),
             name: character.name.clone(),
             surname: character.surname.clone(),
         }
@@ -166,12 +170,12 @@ impl Member {
             .map(|tag| colours.chip(tag.label, tag.key, tag.auto))
             .collect();
         // Only a word the character has as an automatic tag filters.
-        let slug_of = |word: &Option<String>| {
+        let tag_of = |word: &Option<String>| {
             let tag = Tag::new(word.as_deref()?).ok()??;
             groups
                 .iter()
                 .find(|(key, _)| key == tag.key())
-                .map(|(key, _)| links::urlencode(key))
+                .map(|(key, _)| key.clone())
         };
         let name = profile.name.clone().unwrap_or(who.name);
         let surname = profile.surname.clone().unwrap_or(who.surname);
@@ -186,16 +190,19 @@ impl Member {
             avatar_url: profile.avatar_url.clone(),
             level: profile.level,
             level_gain: None,
-            race_slug: slug_of(&profile.race),
-            class_slug: slug_of(&profile.class),
-            faction_slug: slug_of(&profile.faction),
+            race_tag: tag_of(&profile.race),
+            class_tag: tag_of(&profile.class),
+            faction_tag: tag_of(&profile.faction),
             race: profile.race.clone(),
             class: profile.class.clone(),
             faction: profile.faction.as_ref().map(|f| f.to_lowercase()),
             guild: profile.guild.clone(),
             guild_link: region
                 .zip(profile.guild_slug.as_deref())
-                .and_then(|(region, slug)| Some(links::guild(region, &Slug::parse(slug).ok()?))),
+                .and_then(|(region, slug)| Some((region, Slug::parse(slug).ok()?)))
+                .map(|(region, slug)| {
+                    links::to(route!(guilds::show, region.as_str(), slug.as_str()))
+                }),
             // Blizzard's page is an error for characters it doesn't know.
             armory_link: region
                 .filter(|_| armory.answered)

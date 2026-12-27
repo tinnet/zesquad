@@ -10,6 +10,7 @@ pub mod waylaid;
 
 use std::collections::HashMap;
 
+use laravel::url;
 use serde::Serialize;
 use zesquad_core::Region;
 use zesquad_core::auctions::{self, House, Scope};
@@ -18,9 +19,11 @@ use zesquad_core::items::Material;
 
 use super::prices::{PriceCell, spark};
 use super::{
-    Choice, Coins, Figure, Filter, Hint, Known, Opens, OverviewRow, PRICE_DAYS, Px, item_row,
-    overview_region, scope_fields, scope_query,
+    Choice, Coins, Fields, Figure, Filter, Hint, Known, Opens, OverviewRow, PRICE_DAYS, Px,
+    item_row, overview_region, scope_fields,
 };
+use crate::http::handlers::auctions as pages;
+use crate::links;
 use crate::models::Item;
 use materials::MaterialSection;
 use potions::BrewView;
@@ -50,15 +53,19 @@ impl Section {
         }
     }
 
-    pub fn path(self) -> String {
-        match self {
-            Self::Overview => "/auctions".to_owned(),
-            Self::Cooldowns => "/auctions/cooldowns".to_owned(),
-            Self::Processing => "/auctions/processing".to_owned(),
-            Self::Potions => "/auctions/potions".to_owned(),
-            Self::Waylaid => "/auctions/waylaid".to_owned(),
-            Self::Material(m) => format!("/auctions/materials/{}", m.slug()),
-        }
+    /// Its link, with these fields in its query.
+    pub fn href(self, mut fields: Fields) -> String {
+        links::to(match self {
+            Self::Overview => url::route(pages::index, fields),
+            Self::Cooldowns => url::route(pages::cooldowns::index, fields),
+            Self::Processing => url::route(pages::processing::index, fields),
+            Self::Potions => url::route(pages::potions::index, fields),
+            Self::Waylaid => url::route(pages::waylaid::index, fields),
+            Self::Material(m) => {
+                fields.push(("material", m.slug().to_owned()));
+                url::route(pages::materials::show, fields)
+            }
+        })
     }
 }
 
@@ -66,7 +73,7 @@ impl Section {
 pub fn sections(on: Section, region: Region, scope: Scope) -> Vec<Filter> {
     let choice = |s: Section| Choice {
         label: s.label().to_owned(),
-        href: format!("{}?{}", s.path(), scope_query(region, scope)),
+        href: s.href(scope_fields(region, scope)),
         on: s == on,
     };
     vec![
@@ -172,15 +179,14 @@ impl Visit {
     }
 }
 
-/// Switching house: the region, then its houses. `keep` is the rest of the query the links
-/// keep (`&sort=price`).
-fn house_choices(on: Section, house: House, keep: &str) -> Vec<Filter> {
-    let path = on.path();
+/// Switching house: the region, then its houses. The links keep the page's `sort`, when it
+/// isn't the default.
+fn house_choices(on: Section, house: House, sort: Option<&str>) -> Vec<Filter> {
     let regions = auctions::REGIONS
         .into_iter()
         .map(|region| Choice {
             label: region.name().to_owned(),
-            href: format!("{path}?region={}{keep}", region.as_str()),
+            href: on.href(sorted(vec![("region", region.as_str().to_owned())], sort)),
             on: region == house.region,
         })
         .collect();
@@ -188,7 +194,7 @@ fn house_choices(on: Section, house: House, keep: &str) -> Vec<Filter> {
         .filter(|h| h.region == house.region)
         .map(|h| Choice {
             label: h.label(),
-            href: format!("{path}?{}{keep}", scope_query(h.region, only(h))),
+            href: on.href(sorted(scope_fields(h.region, only(h)), sort)),
             on: h == house,
         })
         .collect();
@@ -202,6 +208,13 @@ fn house_choices(on: Section, house: House, keep: &str) -> Vec<Filter> {
             choices: houses,
         },
     ]
+}
+
+/// `fields` with the page's `sort`, when it isn't the default.
+fn sorted(mut fields: Fields, sort: Option<&str>) -> Fields {
+    fields.extend(sort.map(|sort| ("sort", sort.to_owned())));
+
+    fields
 }
 
 #[derive(Serialize)]
@@ -225,7 +238,7 @@ pub struct SectionPage {
     /// Region and house, and how to sort where the page can.
     filters: Vec<Filter>,
     /// The search's hidden fields, so the overview it leads back to keeps the house.
-    keep: Vec<(&'static str, String)>,
+    keep: Fields,
     /// When the house's latest snapshot was taken; empty without one.
     fresh: String,
     hint: Hint,
@@ -293,7 +306,7 @@ impl SectionPage {
             spark: spark(),
             ask: visit.picked == Picked::Never,
             sections: sections(on, house.region, scope),
-            filters: house_choices(on, house, ""),
+            filters: house_choices(on, house, None),
             keep: scope_fields(house.region, scope),
             fresh,
             hint,

@@ -4,7 +4,7 @@
 <section class="intro">
   <h1>Log in</h1>
   <p>This site is private. Enter the password you were given.</p>
-  <form method="post" action="/login" class="row">
+  <form method="post" action="{{ route("password::store") }}" class="row">
     {{ csrf_field() }}
     <input type="hidden" name="next" value="{{ next }}">
     <label class="grow">

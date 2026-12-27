@@ -30,8 +30,9 @@ pub async fn show(
     let newest = character.visible_renders().first().await?;
     let version = member.card_version(&squad.name, newest.as_ref().map(|render| render.id));
     if query.v.as_ref() != Some(&version) {
-        let path = links::character(&squad.id, &character.page_id);
-        return Ok(cards::moved(format!("{path}/card.png?v={version}")));
+        let link = route!(show, squad = &squad, character = &character, v = version);
+
+        return Ok(cards::moved(links::to(link)));
     }
 
     let picture = match newest {

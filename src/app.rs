@@ -6,7 +6,8 @@ use laravel::prelude::*;
 use laravel::rate_limit::TooManyAttempts;
 use laravel::session::csrf_field;
 use laravel::view::Html;
-use laravel::view::minijinja::Value;
+use laravel::view::minijinja::value::{Rest, Value};
+use laravel::view::minijinja::{self, Environment, State};
 use tower_http::compression::CompressionLayer;
 use zesquad_core::limit::wait_text;
 
@@ -23,7 +24,7 @@ use crate::services::armory::refresh_armory;
 use crate::services::auctions::follow_auctions;
 use crate::services::battlenet_login::BattleNetLogin;
 use crate::services::guild_sync::refresh_guilds;
-use crate::{routes, version};
+use crate::{links, routes, version};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -115,11 +116,28 @@ pub fn configure() -> ApplicationBuilder {
             views.share("page", Page::default());
             // Forms carry a token when there's a session to check it with (see `resume_session`).
             views.minijinja(|environment| {
+                link_without_host(environment);
                 environment.add_function("csrf_field", || {
                     Value::from_safe_string(csrf_field().map_or_default(Html::into_string))
                 });
             });
         })
+}
+
+/// Makes the views' `route(..)` leave out scheme and host (see [`links::relative`] for why).
+fn link_without_host(environment: &mut Environment<'_>) {
+    let route = environment
+        .globals()
+        .find_map(|(name, function)| (name == "route").then_some(function));
+    let Some(route) = route else {
+        return;
+    };
+
+    environment.add_function("route", move |state: &State, arguments: Rest<Value>| {
+        let url = route.call(state, &arguments)?;
+
+        Ok::<_, minijinja::Error>(links::relative(url.as_str().unwrap_or_default()))
+    });
 }
 
 pub fn create() -> Application {

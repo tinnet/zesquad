@@ -27,7 +27,12 @@ pub async fn show(
     let svg = card::guild(&shown);
     let version = digest(&svg);
     if query.v.as_ref() != Some(&version) {
-        return Ok(cards::moved(links::guild_card(*region, &slug, &version)));
+        return Ok(cards::moved(links::to(route!(
+            show,
+            region = region.as_str(),
+            slug = slug.as_str(),
+            v = version
+        ))));
     }
 
     cards

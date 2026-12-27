@@ -19,7 +19,7 @@ async fn squad_of(size: usize, owner: &User) -> String {
         .await
         .unwrap();
 
-    zesquad::links::squad(&squad.id)
+    format!("/s/{}", squad.id)
 }
 
 #[laravel::test(app = with_login)]

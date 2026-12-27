@@ -22,6 +22,7 @@ use zesquad_core::{Region, SquadName, items};
 
 use crate::config::services::BattleNet;
 use crate::config::site::Site;
+use crate::http::handlers::login;
 use crate::http::presenters::{Roster, RosterView};
 use crate::http::recent::{self, RecentSquads};
 use crate::http::rules::parsed_by;
@@ -78,6 +79,7 @@ pub async fn index(
     site: Section<Site>,
     request: Request,
 ) -> laravel::Result<Response> {
+    let here = links::to(route!(index));
     let user = auth.user().await?;
     let mine = match &user {
         Some(user) => {
@@ -85,7 +87,7 @@ pub async fn index(
             let mine = mine
                 .page_name("mine")
                 .await?
-                .with_path("/squads")
+                .with_path(&here)
                 .with_query_string();
             if mine.current_page() > mine.last_page() {
                 return Ok(Redirect::to(mine.url(mine.last_page())).into_response());
@@ -106,7 +108,7 @@ pub async fn index(
             .order_by(Squad::id)
             .paginate(PUBLIC_PER_PAGE)
             .await?
-            .with_path("/squads")
+            .with_path(&here)
             .with_query_string();
         if public.current_page() > public.last_page() {
             return Ok(Redirect::to(public.url(public.last_page())).into_response());
@@ -145,7 +147,7 @@ pub async fn store(
 ) -> laravel::Result<Redirect> {
     let user = auth.user().await?;
     if config.has_login() && user.is_none() {
-        return Ok(Redirect::to(links::login("/squads")));
+        return Ok(redirect!(login::create, next = links::to(route!(index))));
     }
 
     let region = match form.region {
@@ -168,7 +170,7 @@ pub async fn show(
     let access = SquadAccess::of(auth.user().await?.as_ref(), &squad).await?;
     squad.load_roster().await?;
     let roster = Roster::of(&squad, access.edit, query.view()).await?;
-    let version = (!squad.is_private()).then(|| roster.card_version(&squad));
+    let card_version = (!squad.is_private()).then(|| roster.card_version(&squad));
     let total = roster.total;
     let preview = format!(
         "{total} character{} in {} on zesquad, friend squads for WoW: Forever.",
@@ -179,13 +181,12 @@ pub async fn show(
         "squad",
         data! {
             // Not all of it: that has the loaded characters.
-            squad => data! { name => squad.name },
+            squad => data! { id => squad.id, name => squad.name },
             can => access,
             private => squad.is_private(),
-            path => links::squad(&squad.id),
             region_name => squad.region.name(),
             preview,
-            card_path => version.map(|v| format!("{}/card.png?v={v}", links::squad(&squad.id))),
+            card_version,
             card_alt => format!("{}: {}", squad.name, roster.summary),
         },
     )

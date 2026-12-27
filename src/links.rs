@@ -1,38 +1,41 @@
-//! Links to the site's pages, relative: `route!` writes them with the host in front, which
-//! pages don't need, and which would be the wrong host in a message to Discord.
+//! What routes don't say about links: how pages write them, and a site of Blizzard's.
 
 use zesquad_core::Region;
-use zesquad_core::guild::{self, Slug};
-use zesquad_core::roster::Sort;
 
-/// A squad's page; every form on it posts below this.
-pub fn squad(id: &str) -> String {
-    format!("/s/{id}")
+/// A route's URL as pages link it: `links::to(route!(squads::show, &squad))`. One that can't be
+/// made is reported and leads home: that's no reason to fail the page.
+pub fn to(url: laravel::Result<String>) -> String {
+    url.map_or_else(
+        |error| {
+            laravel::report(error);
+            "/".to_owned()
+        },
+        |url| relative(&url),
+    )
 }
 
-/// A squad's character's page.
-pub fn character(squad_id: &str, page_id: &str) -> String {
-    format!("{}/c/{}", squad(squad_id), urlencode(page_id))
+/// `url` without its scheme and host. Routes take those from the request as it arrived, which is
+/// `http://` behind a proxy that ends TLS and doesn't say so: on an https page such links are
+/// blocked.
+pub fn relative(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let path = rest.find(['/', '?']).map_or("", |start| &rest[start..]);
+
+    if path.starts_with('/') {
+        path.to_owned()
+    } else {
+        format!("/{path}")
+    }
 }
 
-/// A squad's page showing only characters tagged `filter`, in `sort`'s order.
-pub fn roster(squad_id: &str, filter: Option<&str>, sort: Sort) -> String {
-    format!("{}{}", squad(squad_id), roster_query(filter, sort))
-}
-
-/// `?tag=<key>&sort=<sort>`; each left out when not set (the default sort), so plain links stay
-/// plain.
-pub fn roster_query(filter: Option<&str>, sort: Sort) -> String {
-    let parts = [
-        filter.map(|tag| format!("tag={}", urlencode(tag))),
-        (sort != Sort::default()).then(|| format!("sort={}", sort.as_str())),
-    ];
-
-    query(parts.into_iter().flatten())
-}
-
-pub fn guild(region: Region, slug: &Slug) -> String {
-    format!("/g/{region}/{}", urlencode(slug.as_str()))
+/// The parameters that are set, for `url::route`: it writes a `None` as `name=`.
+pub fn given<T>(
+    parameters: impl IntoIterator<Item = (&'static str, Option<T>)>,
+) -> Vec<(&'static str, T)> {
+    parameters
+        .into_iter()
+        .filter_map(|(name, value)| Some((name, value?)))
+        .collect()
 }
 
 /// A character's page on Blizzard's Armory (see `docs/battlenet-api.md`).
@@ -40,64 +43,15 @@ pub fn armory(region: Region, name: &str, surname: &str) -> String {
     format!(
         "https://worldofwarcraft.blizzard.com/{}/forever/{region}/armory/character/{}",
         region.locale().replace('_', "-").to_lowercase(),
-        urlencode(&format!("{name}-{surname}").to_lowercase()),
+        encoded(&format!("{name}-{surname}").to_lowercase()),
     )
-}
-
-pub fn guild_card(region: Region, slug: &Slug, version: &str) -> String {
-    format!("{}/card.png?v={version}", guild(region, slug))
-}
-
-/// A guild's page showing the members `q` asks for; what's the default is left out.
-pub fn guild_members(region: Region, slug: &Slug, q: &guild::Query) -> String {
-    let parts = [
-        (!q.search.is_empty()).then(|| format!("q={}", urlencode(&q.search))),
-        q.class
-            .as_deref()
-            .map(|c| format!("class={}", urlencode(c))),
-        (q.level != guild::Level::All).then(|| format!("level={}", q.level.as_str())),
-        q.rank.map(|rank| format!("rank={rank}")),
-        (q.sort != guild::Sort::default()).then(|| format!("sort={}", q.sort.as_str())),
-        (q.page > 1).then(|| format!("page={}", q.page)),
-    ];
-
-    format!(
-        "{}{}",
-        guild(region, slug),
-        query(parts.into_iter().flatten())
-    )
-}
-
-/// The shared password's page, coming back to `next` after.
-pub fn password(next: &str) -> String {
-    format!("/login?next={}", urlencode(next))
-}
-
-fn query(parts: impl Iterator<Item = String>) -> String {
-    let parts: Vec<String> = parts.collect();
-
-    if parts.is_empty() {
-        String::new()
-    } else {
-        format!("?{}", parts.join("&"))
-    }
-}
-
-/// Where an invite link points.
-pub fn join(token: &str) -> String {
-    format!("/join/{token}")
-}
-
-/// Logging in, to come back to `next`.
-pub fn login(next: &str) -> String {
-    format!("/auth/login?next={}", urlencode(next))
 }
 
 /// Percent-encodes everything but unreserved characters.
-pub fn urlencode(s: &str) -> String {
+fn encoded(segment: &str) -> String {
     use std::fmt::Write as _;
 
-    s.bytes().fold(String::new(), |mut out, byte| {
+    segment.bytes().fold(String::new(), |mut out, byte| {
         if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
             out.push(char::from(byte));
         } else {
@@ -112,6 +66,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn links_leave_out_the_host() {
+        assert_eq!(relative("https://zesquad.test"), "/");
+        assert_eq!(relative("https://zesquad.test?a=b"), "/?a=b");
+        assert_eq!(relative("http://[::1]:8099/s/a?b=/c"), "/s/a?b=/c");
+    }
+
+    #[test]
     fn armory_urls() {
         assert_eq!(
             armory(Region::Eu, "Hôdor", "Stormwind"),
@@ -120,7 +81,7 @@ mod tests {
     }
 
     #[test]
-    fn urlencode_escapes_reserved() {
-        assert_eq!(urlencode("a b&c/ä"), "a%20b%26c%2F%C3%A4");
+    fn encoding_escapes_reserved() {
+        assert_eq!(encoded("a b&c/ä"), "a%20b%26c%2F%C3%A4");
     }
 }

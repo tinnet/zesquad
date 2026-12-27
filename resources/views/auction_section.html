@@ -60,7 +60,7 @@
 <h1>Auction house</h1>
 
 {#- Searching leads to the overview's results, for this house. -#}
-<form id="auction-search" method="get" action="/auctions" class="add row" role="search">
+<form id="auction-search" method="get" action="{{ route("auctions::index") }}" class="add row" role="search">
   <label class="grow">
     <span class="visually-hidden">Search items</span>
     <input type="search" name="q" placeholder="Search items by name" autocomplete="off" aria-keyshortcuts="/">

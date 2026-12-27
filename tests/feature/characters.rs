@@ -614,6 +614,19 @@ async fn tagging_and_untagging(app: Application) {
 }
 
 #[laravel::test(app = with_armory)]
+async fn tags_with_odd_characters_have_working_links(app: Application) {
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "dps/heal & 50%").await;
+    let page = app.page(&squad).await;
+    let id = member_id(&page, 0);
+
+    let tag = format!("{squad}/characters/{id}/tags/dps%2Fheal%20%26%2050%25");
+    assert!(page.contains(&format!("action=\"{tag}\"")), "{page}");
+    let removed = app.htmx(&squad, &tag).form([("_method", "delete")]);
+    assert!(!removed.await.text().contains("dps/heal"));
+}
+
+#[laravel::test(app = with_armory)]
 async fn armory_data_tags_characters_automatically(app: Application) {
     let _services = Services::fake();
     let squad = app.squad("Raiders").await;

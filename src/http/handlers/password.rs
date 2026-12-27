@@ -36,7 +36,7 @@ pub async fn create(
     if !password.is_set() {
         return Redirect::to(next).into_response();
     }
-    let page = Page::bare(&request, links::password(next));
+    let page = Page::bare(&request, links::to(route!(create, next = next)));
 
     view("login", data! { page, next }).into_response()
 }
@@ -53,7 +53,7 @@ pub async fn store(
             task::sleep(WRONG_PASSWORD_DELAY_MS.milliseconds()).await;
             let wrong = InvalidInput::new().with("password", "That's not the password.");
 
-            return Ok(Redirect::to(links::password(next)).with_errors(wrong));
+            return Ok(redirect!(create, next = next).with_errors(wrong));
         }
         password.admit(&session)?;
     }

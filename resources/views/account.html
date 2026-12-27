@@ -8,7 +8,7 @@
 
   <h2>Sessions</h2>
   <p>Logged in somewhere you shouldn't be? This logs you out on every device, this one too.</p>
-  <form method="post" action="/account/sessions">
+  <form method="post" action="{{ route("sessions::destroy") }}">
     {{ csrf_field() }}<input type="hidden" name="_method" value="delete">
     <button type="submit" class="quiet">Log out everywhere</button>
   </form>
@@ -19,11 +19,11 @@
   <p>Squads you own:</p>
   <ul>
     {%- for s in owned %}
-    <li><a href="/s/{{ s.id }}">{{ s.name }}</a>: {% if s.joiners %}goes to <strong>{{ s.joiners[0].battletag }}</strong>, who's been in it longest{% else %}<strong>deleted</strong>, with its characters, since nobody else is in it{% endif %}</li>
+    <li><a href="{{ route("squads::show", s) }}">{{ s.name }}</a>: {% if s.joiners %}goes to <strong>{{ s.joiners[0].battletag }}</strong>, who's been in it longest{% else %}<strong>deleted</strong>, with its characters, since nobody else is in it{% endif %}</li>
     {%- endfor %}
   </ul>
   {%- endif %}
-  <form method="post" action="/account" onsubmit="return confirm('Delete your zesquad account?')">
+  <form method="post" action="{{ route("account::destroy") }}" onsubmit="return confirm('Delete your zesquad account?')">
     {{ csrf_field() }}<input type="hidden" name="_method" value="delete">
     <button type="submit" class="quiet danger">Delete my account</button>
   </form>

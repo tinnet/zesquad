@@ -7,7 +7,6 @@ use zesquad_core::theme::{self, Theme};
 
 use crate::config::services::BattleNet;
 use crate::config::site::Site;
-use crate::links;
 use crate::models::User;
 
 /// What the layout needs from every request: who's logged in, how to log in or out, and where
@@ -19,11 +18,9 @@ pub struct Page {
     pub user: Option<User>,
     /// Logging in with Battle.net is on.
     pub login: bool,
-    /// Where to log in, coming back to this page after.
-    pub login_link: String,
     /// A shared password is set (log out of it).
     pub password: bool,
-    /// This page, to come back to after picking a theme.
+    /// This page, to come back to after logging in or picking a theme.
     pub here: String,
     /// The colour theme this browser picked, or `auto`.
     pub theme: &'static str,
@@ -42,7 +39,6 @@ impl Default for Page {
         Self {
             user: None,
             login: false,
-            login_link: links::login("/"),
             password: false,
             here: "/".to_owned(),
             theme: Theme::Auto.as_str(),
@@ -59,7 +55,6 @@ impl Page {
         let theme = request.cookie(theme::COOKIE);
 
         Self {
-            login_link: links::login(&here),
             here,
             theme: theme.map_or(Theme::Auto, |t| Theme::parse(&t)).as_str(),
             forms: true,

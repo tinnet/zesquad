@@ -10,11 +10,10 @@ use zesquad_core::{Region, crafting, items, market};
 use super::prices::{Lead, PriceSearch, price_search};
 use super::sections::{Section, only, sections};
 use super::{
-    Coins, Figure, Filter, Hint, Known, Opens, OverviewRow, docs, freshness, item_row,
-    overview_href, overview_region, reagents_note, scope_fields, scope_filters, scope_query,
+    Coins, Fields, Figure, Filter, Hint, Known, Opens, OverviewRow, docs, freshness, item_row,
+    overview_href, overview_region, reagents_note, scope_fields, scope_filters,
 };
 use crate::http::presenters::ago;
-use crate::links::urlencode;
 use crate::models::{AuctionHouse, AuctionSnapshot, Item, ItemCounts};
 use crate::services::rankings::{self, Ranked};
 
@@ -30,7 +29,7 @@ pub struct AuctionsPage {
     failing: usize,
     items: ItemCounts,
     /// The overview's filters, sent with a search so its way back keeps them.
-    keep: Vec<(&'static str, String)>,
+    keep: Fields,
 }
 
 /// A followed house and how collecting its prices is going.
@@ -126,8 +125,10 @@ async fn search_overview(
     now: i64,
 ) -> laravel::Result<PriceSearch> {
     let href = |q: &str| {
-        let scope = scope_query(region, scope);
-        format!("/auctions?q={}&{scope}", urlencode(q))
+        let mut fields = vec![("q", q.to_owned())];
+        fields.extend(scope_fields(region, scope));
+
+        Section::Overview.href(fields)
     };
 
     price_search(
@@ -198,17 +199,19 @@ impl OverviewList {
         if n <= LIST_ROWS {
             return;
         }
-        let overview = overview_href(region, scope);
         let anchor = format!("#list-{}", self.key);
         self.toggle = Some(if more == Some(self.key) {
+            let get = overview_href(region, scope);
             Toggle {
                 label: format!("Show the top {LIST_ROWS}"),
-                href: format!("{overview}{anchor}"),
-                get: overview,
+                href: format!("{get}{anchor}"),
+                get,
             }
         } else {
             self.rows.truncate(LIST_ROWS);
-            let get = format!("{overview}&more={}", self.key);
+            let mut fields = scope_fields(region, scope);
+            fields.push(("more", self.key.to_owned()));
+            let get = Section::Overview.href(fields);
             Toggle {
                 // A full list may have been cut where it's kept.
                 label: if n < rankings::ROWS {
@@ -249,7 +252,7 @@ async fn overview(
     }
     Ok(Overview {
         sections: sections(Section::Overview, region, scope),
-        filters: scope_filters("/auctions", region, scope),
+        filters: scope_filters(region, scope),
         fresh: freshness(latest, ranked.last_day, now),
         moves,
         lists,
@@ -534,11 +537,7 @@ fn crafts_list(r: &Ranked, (house, picked): (House, bool), known: &Known) -> Ove
             .collect(),
         toggle: None,
         page: Some((
-            format!(
-                "{}?{}",
-                Section::Cooldowns.path(),
-                scope_query(house.region, only(house))
-            ),
+            Section::Cooldowns.href(scope_fields(house.region, only(house))),
             "What each makes a day, on the Cooldowns page".to_owned(),
         )),
     }

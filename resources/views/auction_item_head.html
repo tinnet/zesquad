@@ -7,8 +7,9 @@
   {%- if not head.query %} {{ head.name }}
   {%- else %} <a href="{{ head.here }}">{{ head.name }}</a> › Search{% endif %}</p>
 
-<form id="item-search" method="get" action="/auctions/items/{{ head.id }}" class="add row" role="search"
-  hx-get="/auctions/items/{{ head.id }}" hx-select="#item-view" hx-target="#item-view" hx-swap="outerHTML" hx-push-url="true"
+{%- set item = route("items::show", head.id) %}
+<form id="item-search" method="get" action="{{ item }}" class="add row" role="search"
+  hx-get="{{ item }}" hx-select="#item-view" hx-target="#item-view" hx-swap="outerHTML" hx-push-url="true"
   hx-select-oob="#item-crumbs"
   hx-trigger="input changed delay:300ms from:find input[name=q], submit">
   <label class="grow">

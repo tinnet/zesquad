@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use laravel::config::config;
+use laravel::prelude::route;
 use laravel::time::Span;
+use laravel::url;
 use serde::Serialize;
 use zesquad_core::armory::{Profession, Profile};
 use zesquad_core::card::{self, SquadCard};
@@ -13,6 +15,7 @@ use zesquad_core::tags::TagGroup;
 use super::member::Who;
 use super::{CHANGES_DAYS, Colours, Member, TagChip, digest};
 use crate::config::services::BattleNet;
+use crate::http::handlers::squads;
 use crate::links;
 use crate::models::{Armory, Character, Squad};
 use crate::services::profiles::Profiles;
@@ -53,8 +56,9 @@ struct Group {
 // Each is a question the view asks.
 #[allow(clippy::struct_excessive_bools)]
 pub struct Roster {
-    /// The squad's page, which every form's action is below.
-    base: String,
+    squad_id: String,
+    /// The squad's page; a tag's link adds to it.
+    link: String,
     pub members: Vec<Member>,
     /// Characters in the squad, before the tag filter.
     pub total: usize,
@@ -62,8 +66,8 @@ pub struct Roster {
     pub summary: String,
     /// Key of the tag being filtered on.
     filter: Option<String>,
-    /// `?tag=…&sort=…` for the current filter and sort, empty for neither.
-    query: String,
+    /// The roster alone with the current filter and sort, to poll.
+    poll_link: String,
     /// `&sort=…` to put after a tag's link, empty for the default.
     sort_suffix: String,
     all_link: String,
@@ -100,24 +104,31 @@ impl Roster {
             members.retain(|m| m.tags.iter().any(|tag| tag.key == *key));
         }
         let members = sorted(members, sort);
+        let page = |filter: Option<&str>, sort| {
+            links::to(url::route(squads::show, asked(squad_id, filter, sort)))
+        };
         let labels: Vec<String> = groups.iter().map(|g| g.label.to_lowercase()).collect();
 
         Self {
-            base: links::squad(squad_id),
+            squad_id: squad_id.to_owned(),
+            link: links::to(route!(squads::show, squad_id)),
             total,
             summary: summarise(&members, total),
-            query: links::roster_query(filter.as_deref(), sort),
+            poll_link: links::to(url::route(
+                squads::roster::show,
+                asked(squad_id, filter.as_deref(), sort),
+            )),
             sort_suffix: if sort == Sort::default() {
                 String::new()
             } else {
                 format!("&sort={}", sort.as_str())
             },
-            all_link: links::roster(squad_id, None, sort),
+            all_link: page(None, sort),
             sorts: Sort::ALL
                 .into_iter()
                 .map(|s| SortLink {
                     label: s.label(),
-                    link: links::roster(squad_id, filter.as_deref(), s),
+                    link: page(filter.as_deref(), s),
                     on: s == sort,
                 })
                 .collect(),
@@ -214,6 +225,21 @@ impl Roster {
     pub fn card_version(&self, squad: &Squad) -> String {
         digest(&card::squad(&self.card(squad)))
     }
+}
+
+/// The parameters of a squad's page with this tag and order; what's the default is left out.
+fn asked<'a>(
+    squad_id: &'a str,
+    filter: Option<&'a str>,
+    sort: Sort,
+) -> Vec<(&'static str, &'a str)> {
+    let sort = Some(sort).filter(|sort| *sort != Sort::default());
+
+    links::given([
+        ("squad", Some(squad_id)),
+        ("tag", filter),
+        ("sort", sort.map(Sort::as_str)),
+    ])
 }
 
 /// These characters of a squad, loaded as [`Squad::load_roster`] does.

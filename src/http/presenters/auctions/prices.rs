@@ -7,7 +7,7 @@ use zesquad_core::sales::{self, Sales};
 use zesquad_core::sparkline::sparkline;
 use zesquad_core::{Region, items, pricing};
 
-use super::{Coins, ICON_SIZE, PRICE_DAYS, Px, sold_a_day};
+use super::{Coins, ICON_SIZE, PRICE_DAYS, Px, item_link, sold_a_day};
 use crate::models::{AuctionHouse, Item, PricePoint};
 
 /// Items found by name and their prices in every house followed, as the auctions page and an
@@ -237,7 +237,7 @@ pub fn region_prices(
 
 /// An item's page on `region`, as a search links it.
 fn region_link(item: u32, region: Region) -> String {
-    format!("/auctions/items/{item}?region={}", region.as_str())
+    item_link(item, vec![("region", region.as_str().to_owned())])
 }
 
 /// How many houses a page queries at once, each with a few queries side by side: one after

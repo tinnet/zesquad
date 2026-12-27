@@ -5,12 +5,12 @@
 {%- endblock %}
 {% block content %}
 <section class="settings">
-  <p class="back"><a href="{{ path }}">← Back to the squad</a></p>
+  <p class="back"><a href="{{ route("squads::show", squad) }}">← Back to the squad</a></p>
   <h1>{{ squad.name }} · settings</h1>
 
   {%- if can.configure %}
   <h2>Name</h2>
-  <form method="post" action="{{ path }}" class="row">{{ csrf_field() }}<input type="hidden" name="_method" value="put">
+  <form method="post" action="{{ route("squads::update", squad) }}" class="row">{{ csrf_field() }}<input type="hidden" name="_method" value="put">
     <label class="grow">
       <span class="visually-hidden">Squad name</span>
       <input name="name" value="{{ old("name", squad.name) }}" required maxlength="64"
@@ -52,17 +52,17 @@
   </div>
   {%- endif %}
 
-  {%- if invite %}
+  {%- if invite_token %}
   <h2>Invite link</h2>
   <p class="share-label">Anyone with this link can join and edit</p>
   <div class="share row">
     <label class="grow">
       <span class="visually-hidden">Invite link</span>
-      <input id="invite-link" value="{{ page.origin|default("", true) }}{{ invite }}" readonly>
+      <input id="invite-link" value="{{ page.origin|default("", true) }}{{ route("invites::show", invite_token) }}" readonly>
     </label>
     <button type="button" class="quiet" data-copy="invite-link" hidden>Copy</button>
     {%- if can.own %}
-    <form method="post" action="{{ path }}/invite" onsubmit="return confirm('Make a new invite link? The old one stops working.')">{{ csrf_field() }}<input type="hidden" name="_method" value="put">
+    <form method="post" action="{{ route("invite::update", squad) }}" onsubmit="return confirm('Make a new invite link? The old one stops working.')">{{ csrf_field() }}<input type="hidden" name="_method" value="put">
       <button type="submit" class="quiet" title="Make a new invite link; the old one stops working">Reset</button>
     </form>
     {%- endif %}
@@ -72,7 +72,7 @@
 
   {%- if can.own %}
   <h2>Who can see it</h2>
-  <form method="post" action="{{ path }}/visibility">{{ csrf_field() }}<input type="hidden" name="_method" value="put">
+  <form method="post" action="{{ route("visibility::update", squad) }}">{{ csrf_field() }}<input type="hidden" name="_method" value="put">
     <fieldset class="plain">
       <legend class="visually-hidden">Who can see this squad</legend>
       {%- for v in choices %}
@@ -81,7 +81,7 @@
         <span><strong>{{ v.label }}</strong>
         {%- if v.id == "private" %} · others get "not found", even with the link
         {%- elif v.id == "unlisted" %} · they can look, not edit
-        {%- elif v.id == "public" %} · listed on <a href="/squads">Squads</a>; they can look, not edit
+        {%- elif v.id == "public" %} · listed on <a href="{{ route("squads::index") }}">Squads</a>; they can look, not edit
         {%- endif %}</span>
       </label>
       {%- endfor %}
@@ -98,11 +98,11 @@
       <span class="grow"><strong>{{ m.battletag }}</strong>{% if m.owner %} · owner{% endif %}{% if m.you %} · you{% endif %}</span>
       <span class="hint">joined {{ m.joined }}</span>
       {%- if not m.owner and can.own %}
-      <form method="post" action="{{ path }}/members/{{ m.user_id }}" onsubmit="return confirm('Take this member out of the squad? The invite link changes too, so they can\'t rejoin with the old one.')">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
+      <form method="post" action="{{ route("members::destroy", squad, m.user_id) }}" onsubmit="return confirm('Take this member out of the squad? The invite link changes too, so they can\'t rejoin with the old one.')">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
         <button type="submit" class="quiet danger">Remove</button>
       </form>
       {%- elif not m.owner and m.you %}
-      <form method="post" action="{{ path }}/membership" onsubmit="return confirm('Leave this squad?')">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
+      <form method="post" action="{{ route("membership::destroy", squad) }}" onsubmit="return confirm('Leave this squad?')">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
         <button type="submit" class="quiet danger">Leave</button>
       </form>
       {%- endif %}
@@ -117,7 +117,7 @@
   <h2>Posting to Discord</h2>
   <div class="row">
     <p class="grow">New characters and level-ups go to a Discord channel (webhook {{ webhook_hint }}).</p>
-    <form method="post" action="{{ path }}/webhook">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
+    <form method="post" action="{{ route("webhook::destroy", squad) }}">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
       <button type="submit" class="quiet danger">Stop posting</button>
     </form>
   </div>
@@ -127,7 +127,7 @@
     Post new characters and level-ups to a channel in your Discord server: in the channel's
     settings, open Integrations, then Webhooks, make a new webhook and copy its URL.
   </p>
-  <form method="post" action="{{ path }}/webhook" class="row">{{ csrf_field() }}
+  <form method="post" action="{{ route("webhook::store", squad) }}" class="row">{{ csrf_field() }}
     <label class="grow">
       <span class="visually-hidden">Discord webhook URL</span>
       <input name="webhook" type="url" value="{{ old("webhook", "") }}" placeholder="https://discord.com/api/webhooks/…" required autocomplete="off">
@@ -141,7 +141,7 @@
   {%- if can.own %}
   <h2 class="danger-zone">Delete squad</h2>
   <p class="hint">Its characters, tags, colours and members go with it, for everyone. This can't be undone.</p>
-  <form method="post" action="{{ path }}" onsubmit="return confirm('Delete this squad for everyone?')">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
+  <form method="post" action="{{ route("squads::destroy", squad) }}" onsubmit="return confirm('Delete this squad for everyone?')">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
     <button type="submit" class="quiet danger">Delete squad</button>
   </form>
   {%- endif %}

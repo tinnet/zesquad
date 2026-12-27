@@ -108,7 +108,7 @@ pub async fn squad_of(owner: &User, name: &str) -> String {
 }
 
 fn path(squad: &Squad) -> String {
-    zesquad::links::squad(&squad.id)
+    format!("/s/{}", squad.id)
 }
 
 pub async fn squad_count() -> u64 {
