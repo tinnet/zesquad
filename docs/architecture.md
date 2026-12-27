@@ -193,7 +193,9 @@ falling compare. While htmx fetches a filter, search or list, what it will repla
 rows of filters above it, Region, Faction (`?faction=alliance|horde`) and Ruleset
 (`?ruleset=pvp|pve`), narrow it to some of the region's houses (`zesquad_core::auctions::Scope`).
 They're plain links that keep the other filters, swapped in by htmx like a search; a filter left
-at Both or All is left out of the link, and an unknown value counts as all.
+at Both or All is left out of the link, and an unknown value counts as all. A house whose latest
+snapshot is more than two days behind the region's (its fetches failing, say) is left out: what it
+had then isn't what's on sale now (`ranking::MAX_BEHIND`). The line under the heading names it.
 
 - **Rising** and **Falling**: the last finished day's typical price (the median of its hourly
   medians, from `auction_daily`) against the day before, per house, an item's biggest move once.
@@ -239,14 +241,15 @@ at Both or All is left out of the link, and an unknown value counts as all.
 
 Ranking a region reads its latest snapshots and two days of `auction_daily`, about 90k rows and
 half a second on the server, so it's stored in `auction_rankings` (`crate::ranking`) with what it
-was ranked from: each house's latest snapshot and last condensed day, and when item details last
-changed. It ranks all nine scopes from one read of the data (a few milliseconds more) and
-stores them together. The auction task ranks a region again after a round that changed any of those, and the
-page reads the stored ranking, a few kilobytes. The page checks the same few values first and
-ranks on the spot when they differ, so it's never stale, only slow when the task hasn't got to
-it (or isn't running). Change how it ranks or what it stores and bump `ranking::VERSION`, so
-older rankings are ranked again instead of read. At the bottom, folded away by default as it's internals, is how collecting is going for each house and
-how far item details have got; its summary says when a house is failing.
+was ranked from: each house's latest snapshot and last condensed day, and the last vendor prices
+stored (when, and how many). It ranks all nine scopes from one read of the data (a few milliseconds
+more) and stores them together. The auction task ranks a region again once a round's houses or its
+item lookups changed any of those, and the page reads the stored ranking, a few kilobytes. The page
+checks the same few values first and ranks on the spot when they differ, so it's never stale, only
+slow when the task hasn't got to it (or isn't running). Change how it ranks or what it stores and
+bump `ranking::VERSION`, so older rankings are ranked again instead of read. At the bottom, folded
+away by default as it's internals, is how collecting is going for each house and how far item
+details have got; its summary says when a house is failing.
 
 The same task fills in `items`, the details of every item seen (a row is added for each new item
 when a snapshot is stored). Each round it asks Battle.net about 120 of them, Forever's item data

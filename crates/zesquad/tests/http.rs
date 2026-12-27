@@ -6016,6 +6016,120 @@ async fn the_auction_overview_is_ranked_once_until_its_data_changes() {
     }
 }
 
+/// Stores what Battle.net said about an item at `at`: its vendor price, if it has one.
+async fn learn_item(db: &sqlx::SqlitePool, id: u32, at: i64, sell_price: Option<u64>) {
+    use zesquad::db::{ItemFetch, store_item};
+    let json = serde_json::json!({
+        "id": id, "name": format!("Made-up Item {id}"), "sell_price": sell_price.unwrap_or(0)
+    })
+    .to_string();
+    let found = ItemFetch::Found {
+        item: &zesquad_core::items::parse(&json).unwrap(),
+        source: zesquad_core::items::Source::Forever,
+        json: &json,
+    };
+    store_item(db, id, at, found).await.unwrap();
+}
+
+#[tokio::test]
+async fn new_vendor_prices_and_nothing_else_about_items_rank_the_overview_again() {
+    use zesquad::{db, ranking};
+
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    let now = db::now();
+    seed_house(&db, 113, &[(700_001, 10), (700_002, 10)]).await;
+    let bargains = async || {
+        let (_, page) = app.get("/auctions").await;
+        text_of(&overview_lists(&page)[3].1).trim().to_owned()
+    };
+    let refresh = async || ranking::refresh(&db, Region::Eu, now).await.unwrap();
+
+    // Someone opens the overview in the middle of a round of lookups, all stored at one time.
+    learn_item(&db, 700_001, now, Some(500)).await;
+    let rows = bargains().await;
+    assert!(
+        rows.contains("Item 700001") && !rows.contains("700002"),
+        "{rows}"
+    );
+    learn_item(&db, 700_002, now, Some(500)).await;
+    assert!(refresh().await, "the rest of the round is ranked too");
+    assert!(bargains().await.contains("Item 700002"));
+
+    // A lookup that brings no vendor price changes nothing the overview is ranked by.
+    learn_item(&db, 700_003, now + 60, None).await;
+    db::store_item(&db, 700_004, now + 120, db::ItemFetch::Missing)
+        .await
+        .unwrap();
+    db::store_item(&db, 700_005, now + 180, db::ItemFetch::Failed("503"))
+        .await
+        .unwrap();
+    assert!(!refresh().await);
+}
+
+#[tokio::test]
+async fn the_auction_sync_leaves_the_overview_ranked_after_its_lookups() {
+    use zesquad::{db, ranking};
+
+    let app = app_with_auctions(true, None, true).await;
+    let db = app.db().await;
+    // Icons come after the items in a round.
+    for _ in 0..200 {
+        if db::item_counts(&db).await.unwrap().icons == 5 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(db::item_counts(&db).await.unwrap().icons, 5);
+    let ranked = ranking::refresh(&db, Region::Eu, db::now()).await.unwrap();
+    assert!(!ranked, "nothing left for the next visitor to rank");
+}
+
+#[tokio::test]
+async fn the_auction_overview_leaves_out_a_house_days_behind() {
+    use zesquad::db;
+
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    let now = db::now();
+    learn_item(&db, 700_001, now, Some(500)).await;
+    // Horde PvE was last collected a day ago, with an item under the vendor's price and
+    // Mooncloth (14342) to make from Felcloth (14256); Horde PvP just now, without either.
+    let items = [(700_001, 10), (14256, 10_000), (14342, 30_000)];
+    seed_house_at(&db, 114, now - 86_400, &items).await;
+    seed_house(&db, 113, &[(700_001, 900)]).await;
+    let offers = async || {
+        let page = app.get_with("/auctions", "zesquad_house=eu-114").await;
+        let lists = overview_lists(&page.text().await.unwrap());
+        let rows = |i: usize| text_of(&lists[i].1).trim().to_owned();
+        (rows(3), rows(6))
+    };
+    let (bargains, crafts) = offers().await;
+    assert!(bargains.contains("Item 700001"), "{bargains}");
+    assert!(crafts.contains("Item 14342"), "{crafts}");
+
+    // Three days ago, it isn't what's on sale now.
+    for (table, column) in [
+        ("auction_snapshots", "at"),
+        ("auction_snapshot_times", "at"),
+        ("auction_listings", "taken"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET {column} = {column} - 2 * 86400 WHERE house = 114"
+        )))
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    assert_eq!(offers().await, (String::new(), String::new()));
+    let left_out = "Horde PvE is left out: its latest snapshot is from 3 days ago.";
+    let (_, page) = app.get("/auctions").await;
+    assert!(page.contains(left_out), "{page}");
+    // Nothing to leave out among the houses filtered by.
+    let (_, page) = app.get("/auctions?ruleset=pvp").await;
+    assert!(!page.contains("left out"), "{page}");
+}
+
 /// Six days of hourly snapshots in EU Horde `PvP` up to `today`, on the hour: 2589's lowest
 /// listing is 1s, but 80c at 04:00 CET; Light Leather's (2318) is 10s, but 8s at 22:00 US
 /// Eastern, so each zone has a dip of its own whatever the daylight saving in the week. Each
