@@ -13,9 +13,15 @@ default-run = "zesquad"
 [lib]
 name = "app"
 
+[features]
+default = ["s3"]
+# Uploading archived auction dumps. The AWS SDK it needs is 60 crates and a fifth of the binary:
+# without it, build with `--no-default-features`.
+s3 = ["laravel-rust/s3"]
+
 [dependencies]
 zesquad-core = { path = "crates/zesquad-core" }
-laravel-rust = { version = "0.7.0", default-features = false, features = ["database-sqlite", "minijinja", "opentelemetry", "s3"] }
+laravel-rust = { version = "0.7.0", default-features = false, features = ["database-sqlite", "minijinja", "opentelemetry"] }
 httpdate = "1.0.3"
 # musl's malloc is slow under concurrent load.
 mimalloc = "0.1.52"
@@ -25,8 +31,6 @@ resvg = { version = "0.51.0", default-features = false, features = ["fontdb", "r
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.1"
-# No git2 (libgit2): build.rs asks the git CLI, which keeps the build free of C dependencies.
-shadow-rs = { version = "2.0.0", default-features = false }
 subtle = "2"
 thiserror = "2"
 tokio = { version = "1.54.1", features = ["macros", "sync"] }
@@ -34,9 +38,6 @@ tower-http = { version = "0.7.1", features = ["compression-gzip"] }
 tracing = "0.1.44"
 # Compresses archived auction dumps; bundles libzstd (C, like libsqlite3).
 zstd = "0.14.4"
-
-[build-dependencies]
-shadow-rs = { version = "2.0.0", default-features = false, features = ["build"] }
 
 # The black-box tests play Battle.net, Discord and a bucket, and look into the database.
 [dev-dependencies]
@@ -76,3 +77,10 @@ must_use_candidate = "allow"
 # for a binary somewhat larger.
 lto = "thin"
 strip = true
+
+# As in a new Laravel app: backtraces have line numbers, and builds link faster.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

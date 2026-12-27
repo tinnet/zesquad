@@ -8,6 +8,7 @@ use laravel::http::StatusCode;
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::view::View;
+use laravel::view::minijinja::Value;
 use serde::Serialize;
 use zesquad_core::paging::Page;
 use zesquad_core::{Region, SquadName, items};
@@ -269,9 +270,10 @@ pub fn page(squad: &Squad, access: SquadAccess, roster: &Roster) -> View {
             preview,
             card_path => version.map(|v| format!("{}/card.png?v={v}", links::squad(&squad.id))),
             card_alt => format!("{}: {}", squad.name, roster.summary),
-            roster,
         },
     )
+    // `data!` would go by JSON, which costs more than rendering it.
+    .with_value("roster", Value::from_serialize(roster))
 }
 
 /// Renames it. An invalid name just keeps the old one; the field is required in the form anyway.

@@ -653,10 +653,13 @@ flow, `scope=openid`): zesquad keeps the account id and BattleTag in `users`, an
 Battle.net; `/auth/callback` checks the state, swaps the code for a player token, asks
 `/userinfo`, and throws the token away.
 
-Sessions are the framework's, one for every visitor, logged in or not: a random id in the
+Sessions are the framework's: a random id in the
 `zesquad_session` cookie (encrypted with `APP_KEY`, HttpOnly, `SameSite=Lax`, `Secure` when
 `APP_URL` is HTTPS) and a row in `sessions` with the user, the address, the browser, the last
-page and when it was last used. The row has the id itself, but without `APP_KEY` the database
+page and when it was last used. Pages people only read (`routes/visitor.rs`) go on with a
+session but don't start one (`resume_session`), so link previews and crawlers don't write to the
+database; browsers that don't send `Sec-Fetch-Site` (old ones, and any over plain HTTP) still get
+one, as their forms need its token. The row has the id itself, but without `APP_KEY` the database
 alone can't make a cookie of it. Sessions end 30 days after they were last used. Next to it, the
 `XSRF-TOKEN` cookie lets scripts send the token that shows a form came from here. **Log out**
 ends the session, and with it both this login and the shared-password one. `/account` shows your

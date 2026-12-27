@@ -1954,6 +1954,7 @@ async fn followed_auction_dumps_are_archived() {
     assert!(!archived.iter().any(|k| k.starts_with("zesquad/us/111/")));
 }
 
+#[cfg(feature = "s3")]
 #[tokio::test]
 async fn new_auction_dumps_are_archived_until_uploaded() {
     use zesquad_core::auctions::followed;

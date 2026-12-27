@@ -67,7 +67,7 @@ signed tag. `.github/workflows/release.yml` then:
 
 1. builds `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` on native runners and
    runs CI's smoke test on them, plus a check that `zesquad --version` prints the tag's version
-   (shadow-rs reads it from git);
+   (build.rs reads it from git);
 2. publishes `zesquad-linux-<arch>.tar.gz` (the binary, `public/` and `resources/views/`), `SHA256SUMS` and build provenance as a GitHub
    release with the git-cliff notes;
 3. pushes `ghcr.io/tinnet/zesquad:<version>` and `:latest` for amd64 and arm64. The

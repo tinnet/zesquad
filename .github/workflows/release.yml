@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
-          fetch-depth: 0 # shadow-rs reads the tag for the version
+          fetch-depth: 0 # build.rs reads the tag for the version
           persist-credentials: false
       - run: sudo apt-get install -y --no-install-recommends musl-tools
       - uses: jdx/mise-action@v5.6.2

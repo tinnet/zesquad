@@ -21,9 +21,6 @@
   <meta name="theme-color" content="#15140f" data-for="dark" media="{{ {"auto": "(prefers-color-scheme: dark)", "light": "not all", "dark": "all"}[page.theme] }}">
   <link rel="icon" href="/favicon.svg?v={{ asset_version }}" type="image/svg+xml">
   <link rel="stylesheet" href="/css/style.css?v={{ asset_version }}">
-  {%- if page.forms %}
-  <meta name="csrf-token" content="{{ csrf_token() }}">
-  {%- endif %}
   <script src="/js/htmx-2.0.11.min.js?v={{ asset_version }}" defer></script>
   <script src="/js/slow-down.js?v={{ asset_version }}" defer></script>
   <script src="/js/time-zone.js?v={{ asset_version }}" defer></script>

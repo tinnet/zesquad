@@ -22,11 +22,6 @@
 
 <section class="example" aria-labelledby="example-title">
   <h2 id="example-title">What a squad looks like</h2>
-  <p class="hint">{{ roster.summary }} (made-up characters)</p>
-  <ul class="members">
-    {% for m in roster.members %}
-    {% include "member" %}
-    {% endfor %}
-  </ul>
+  {{ example }}
 </section>
 {% endblock %}

@@ -1,21 +1,20 @@
 use laravel::Application;
-use laravel::cookie::EncryptCookies;
 use laravel::foundation::{ApplicationBuilder, Host};
 use laravel::http::layer;
 use laravel::prelude::*;
 use laravel::rate_limit::TooManyAttempts;
+use laravel::session::csrf_field;
+use laravel::view::Html;
+use laravel::view::minijinja::Value;
 use tower_http::compression::CompressionLayer;
 use zesquad_core::limit::wait_text;
-use zesquad_core::theme;
 
 use crate::config::auctions::Auctions;
 use crate::config::services::BattleNet;
 use crate::config::site::Site;
-use crate::http::handlers::auctions::HOUSE_COOKIE;
 use crate::http::middleware::{
-    Page, cache_assets, drop_cookies_when_public, require_password, share_page,
+    Page, cache_assets, drop_cookies_when_public, plain_cookies, require_password, share_page,
 };
-use crate::http::recent;
 use crate::models::Users;
 use crate::services::armory::refresh_armory;
 use crate::services::auctions::follow_auctions;
@@ -41,19 +40,15 @@ pub fn configure() -> ApplicationBuilder {
             });
         })
         .with_routing(|routing, _| {
-            routing.web(routes::web::routes).health("/healthz");
+            routing
+                .web(routes::web::routes)
+                .routes(routes::visitor::routes)
+                .health("/healthz");
         })
         .with_middleware(|middleware, config| {
             middleware
                 .trust_proxies(&config.section::<Site>().trusted_proxies)
-                // Scripts read and write the first two; the others are no secret, and browsers
-                // already have them.
-                .replace(EncryptCookies::except([
-                    theme::COOKIE,
-                    "zesquad_tz",
-                    recent::COOKIE,
-                    HOUSE_COOKIE,
-                ]))
+                .replace(plain_cookies())
                 .append(layer(CompressionLayer::new()))
                 .append(cache_assets)
                 .append(drop_cookies_when_public);
@@ -102,6 +97,12 @@ pub fn configure() -> ApplicationBuilder {
             views.share("version", version::short());
             views.share("asset_version", version::asset_tag());
             views.share("page", Page::default());
+            // Forms carry a token when there's a session to check it with (see `resume_session`).
+            views.minijinja(|environment| {
+                environment.add_function("csrf_field", || {
+                    Value::from_safe_string(csrf_field().map_or_default(Html::into_string))
+                });
+            });
         })
 }
 

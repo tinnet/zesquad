@@ -13,7 +13,7 @@ pub async fn require_password(
     request: Request,
     next: Next,
 ) -> laravel::Result<Response> {
-    if password.admits(request.session()?) {
+    if !password.is_set() || request.session().is_ok_and(|s| password.admits(s)) {
         return Ok(next.run(request).await);
     }
 

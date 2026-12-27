@@ -1,0 +1,4 @@
+# How the bundled SQLite is built. QPSG: the driver clears a cached statement's bindings, and without
+# it SQLite would then plan the statement again on every run. Memory statistics take a global lock.
+[env]
+LIBSQLITE3_FLAGS = "-DSQLITE_ENABLE_QPSG -DSQLITE_DEFAULT_MEMSTATUS=0"

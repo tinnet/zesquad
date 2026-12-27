@@ -1,0 +1,48 @@
+use std::future::ready;
+
+use laravel::auth::{Authenticate, RequestGuard};
+use laravel::container::singleton;
+use laravel::cookie::EncryptCookies;
+use laravel::http::{Next, Request, Response, middleware};
+use laravel::session::StartSession;
+use zesquad_core::theme;
+
+use crate::http::handlers::auctions::HOUSE_COOKIE;
+use crate::http::recent;
+use crate::models::User;
+
+/// Encrypts cookies, but for a few: scripts read and write the first two; the others are no
+/// secret, and browsers already have them.
+pub fn plain_cookies() -> EncryptCookies {
+    EncryptCookies::except([theme::COOKIE, "zesquad_tz", recent::COOKIE, HOUSE_COOKIE])
+}
+
+/// Goes on with a visitor's session, and starts none for those without one, whose forms pass by
+/// the browser's word on where they come from (`Sec-Fetch-Site`). Browsers only give it over
+/// HTTPS; without it a form needs a token, so then there's a session after all.
+#[middleware]
+pub async fn resume_session(request: Request, next: Next) -> laravel::Result<Response> {
+    let has_session = request.cookie(&laravel::config().session.cookie).is_some();
+    let needs_token = request.header("sec-fetch-site").is_none();
+
+    if has_session || needs_token {
+        return StartSession.handle(request, next).await;
+    }
+
+    Authenticate::via::<Nobody>()
+        .optional()
+        .handle(request, next)
+        .await
+}
+
+/// Who's logged in without a session.
+#[singleton]
+pub struct Nobody;
+
+impl RequestGuard for Nobody {
+    type User = User;
+
+    fn user(&self, _: &mut Request) -> impl Future<Output = laravel::Result<Option<User>>> {
+        ready(Ok(None))
+    }
+}

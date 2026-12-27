@@ -1,39 +1,35 @@
-//! The version, from the release tag (CalVer) via shadow-rs; `dev` for untagged builds.
+//! The version, from the release tag (CalVer) that build.rs finds; `dev` for untagged builds.
 
 use std::sync::LazyLock;
 
-shadow_rs::shadow!(build);
+const TAG: &str = env!("GIT_TAG");
+const COMMIT: &str = env!("GIT_COMMIT");
+const DATE: &str = env!("GIT_DATE");
 
 /// `2026.11.17` for a release built from tag `v2026.11.17`, `dev` otherwise.
 pub fn short() -> &'static str {
-    let tag = build::TAG.trim_start_matches('v');
+    let tag = TAG.trim_start_matches('v');
     if tag.is_empty() { "dev" } else { tag }
 }
 
 /// Distinguishes static file URLs between builds: the version for releases, the commit for
 /// dev builds.
 pub fn asset_tag() -> &'static str {
-    if build::TAG.is_empty() {
-        if build::SHORT_COMMIT.is_empty() {
-            "dev"
-        } else {
-            build::SHORT_COMMIT
-        }
+    if TAG.is_empty() && !COMMIT.is_empty() {
+        COMMIT
     } else {
         short()
     }
 }
 
-/// For `--version`: the version plus commit and build details.
-///
-/// shadow-rs's `CLAP_LONG_VERSION` starts with the Cargo package version, which we never bump;
-/// its first line is swapped for [`short`] so `--version` and `-V` agree.
+/// For `--version`: the version, then the commit it's built from and its date.
 pub fn long() -> &'static str {
     static LONG: LazyLock<String> = LazyLock::new(|| {
-        let details = build::CLAP_LONG_VERSION
-            .split_once('\n')
-            .map_or("", |(_, rest)| rest);
-        format!("{}\n{details}", short())
+        if COMMIT.is_empty() {
+            short().to_owned()
+        } else {
+            format!("{}\ncommit_hash: {COMMIT}\ncommit_date: {DATE}", short())
+        }
     });
     &LONG
 }

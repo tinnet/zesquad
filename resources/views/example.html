@@ -1,0 +1,6 @@
+<p class="hint">{{ roster.summary }} (made-up characters)</p>
+  <ul class="members">
+    {% for m in roster.members %}
+    {% include "member" %}
+    {% endfor %}
+  </ul>
