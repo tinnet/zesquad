@@ -81,10 +81,13 @@ Blizzard's own Armory page too) is still the old look. The sync fetches the rend
 changed or none is kept yet. If it was drawn (`Last-Modified`) before the login of the session
 that changed things, it's the old look: it isn't kept (unless there's nothing else to show), and
 the character waits in `render_waits`. Every refresh then asks again with `If-Modified-Since`,
-which costs a 304 while nothing changed, until a new render is drawn or two days pass. A new
+which costs a 304 while nothing changed, until a new render is drawn or two days pass (new gear
+starts them over; a character without any render then waits another two). A new
 look is kept when it differs from the last one. Discord cards show the newest kept render; one
 posted while the character waits is remembered in `stale_cards` and edited to show the new look
-when it comes (the webhook may edit its own messages, `PATCH .../messages/{id}`).
+when it comes (the webhook may edit its own messages, `PATCH .../messages/{id}`). A card holds
+its webhook's path, token included, so each round of the sync first drops those whose webhook no
+squad uses any more, and those whose two days are over (`db::forget_stale_cards`).
 
 **TODO:** nothing is ever deleted. Once the tables get big, expire old snapshots (keep, say, the
 last one per level and per week) or move them and the renders to object storage like the auction

@@ -2328,6 +2328,90 @@ async fn cards_get_the_new_look_once_blizzard_draws_it() {
 }
 
 #[tokio::test]
+async fn cards_are_forgotten_once_nothing_will_edit_them() {
+    let app = app(true).await;
+    // Without a render, every card waits for one.
+    app.fake.renders_down.store(true, Ordering::SeqCst);
+    let db = app.db().await;
+    let mut squads = Vec::new();
+    for (name, id) in [("Raiders", WEBHOOK_ID), ("Others", "223456789012344321")] {
+        let squad = app.squad(name).await;
+        let url = format!("https://discord.com/api/webhooks/{id}/{WEBHOOK_TOKEN}");
+        app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+            .await;
+        app.add(&squad, "Aldric-Thornwood", "").await;
+        squads.push(squad);
+    }
+    let kept = async |webhooks: &[&str]| {
+        let mut rows: Vec<String> = Vec::new();
+        for _ in 0..100 {
+            rows = sqlx::query_scalar("SELECT webhook FROM stale_cards ORDER BY webhook")
+                .fetch_all(&db)
+                .await
+                .unwrap();
+            if rows == webhooks {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("cards kept for {rows:?}, not {webhooks:?}");
+    };
+    let [first, second] =
+        [WEBHOOK_ID, "223456789012344321"].map(|id| format!("/api/webhooks/{id}/{WEBHOOK_TOKEN}"));
+    kept(&[&first, &second]).await;
+    let aldric = member_id(&app.get(&squads[1]).await.1, 0);
+
+    // A deleted squad's go in the next round of the sync, which adding someone starts.
+    let id = squads[0].strip_prefix("/s/").unwrap();
+    zesquad::db::delete_squad(&db, id).await.unwrap();
+    app.add(&squads[1], "Brena-Ashvale", "").await;
+    kept(&[&second]).await;
+
+    // So do those of a character no squad has any more, when its two days are over.
+    app.post(&format!("{}/characters/{aldric}/delete", squads[1]), &[])
+        .await;
+    sqlx::query("UPDATE render_waits SET until = 0")
+        .execute(&db)
+        .await
+        .unwrap();
+    app.add(&squads[1], "Corin-Ashvale", "").await;
+    kept(&[]).await;
+}
+
+#[tokio::test]
+async fn cards_wait_two_days_at_most_for_a_look_that_never_comes() {
+    let app = app(true).await;
+    app.fake.renders_down.store(true, Ordering::SeqCst);
+    let squad = app.squad("Raiders").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let member = member_id(&page, 0);
+    app.discord_messages(2).await;
+    let db = app.db().await;
+    let waiting = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM stale_cards")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    // Refreshed and a level up each day, with the same gear.
+    for level in [27, 28] {
+        app.fake.level.store(level, Ordering::SeqCst);
+        app.refresh_quietly(&squad, &member).await;
+        sqlx::query("UPDATE render_waits SET until = until - 86401")
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    assert_eq!(waiting().await, 3, "the join and two levels");
+    app.refresh_quietly(&squad, &member).await;
+    assert_eq!(waiting().await, 0);
+}
+
+#[tokio::test]
 async fn every_new_look_is_kept() {
     let app = app(true).await;
     let squad = app.squad("Raiders").await;

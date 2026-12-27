@@ -43,6 +43,9 @@ impl Syncer {
     /// Runs until the task is dropped.
     pub async fn run(self) {
         loop {
+            if let Err(e) = db::forget_stale_cards(&self.db).await {
+                tracing::warn!("forgetting old Discord cards failed: {e:#}");
+            }
             if let Err(e) = self.refresh_due().await {
                 tracing::warn!("armory refresh failed: {e:#}");
             }
@@ -105,8 +108,8 @@ impl Syncer {
     /// it's still waiting for one. Blizzard redraws a render some time after logout, so one
     /// drawn before the login of the session that changed things is the old look: then the
     /// character waits (`render_waits`) and every refresh asks again, with If-Modified-Since,
-    /// until a new one is drawn or [`RENDER_PATIENCE`] runs out. When it comes, the cards
-    /// posted with the old look get the new one.
+    /// until a new one is drawn or [`RENDER_PATIENCE`] runs out (`db::forget_stale_cards`); only
+    /// new gear starts that over. When it comes, the cards posted with the old look get the new one.
     async fn keep_render(
         &self,
         region: Region,
@@ -116,20 +119,13 @@ impl Syncer {
     ) -> anyhow::Result<()> {
         let now = db::now();
         let has_one = !db::renders(&self.db, region, key).await?.is_empty();
-        let changed = before.gear != after.gear || !has_one;
+        let new_gear = before.gear != after.gear;
         let waiting = db::render_wait(&self.db, region, key).await?;
-        if let Some(wait) = &waiting
-            && !changed
-            && now > wait.until
-        {
-            db::end_render_wait(&self.db, region, key).await?;
-            return Ok(());
-        }
-        let wait = match (changed, waiting) {
-            (false, None) => return Ok(()),
+        let wait = match (new_gear, waiting) {
+            (false, None) if has_one => return Ok(()),
             (false, Some(wait)) => wait,
-            // New gear: wanted is a render drawn since this session's login.
-            (true, waiting) => db::RenderWait {
+            // New gear, or none kept yet: wanted is a render drawn since this session's login.
+            (_, waiting) => db::RenderWait {
                 since: after.last_login_ms.map_or(0, |ms| ms / 1000),
                 until: now + RENDER_PATIENCE,
                 last_modified: waiting.and_then(|w| w.last_modified),
