@@ -107,10 +107,7 @@ fn item_card_of(
     };
     let zone = Zone::realm(house.region);
     card::ItemCard {
-        name: item
-            .name
-            .clone()
-            .unwrap_or_else(|| format!("Item {}", item.id)),
+        name: item.label(),
         quality: item.quality.clone().unwrap_or_default(),
         icon,
         place: format!("{} · {}", house.region.name(), house.label()),

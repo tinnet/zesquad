@@ -9,7 +9,7 @@ use laravel::container::singleton;
 use laravel::model::update;
 use laravel::prelude::*;
 use laravel::task;
-use laravel::time::{SignedDuration, Timestamp};
+use laravel::time::Timestamp;
 use zesquad_core::auctions::{self, House, Snapshot};
 use zesquad_core::items::{self, Source};
 use zesquad_core::sales::{self, Listing, Sales};
@@ -17,7 +17,7 @@ use zesquad_core::sales::{self, Listing, Sales};
 use super::archive::Archive;
 use super::battlenet::{BattleNet, Dump, Lookup, RateLimited};
 use super::rankings;
-use crate::models::{AuctionHouse, AuctionListings, Item, Turnover};
+use crate::models::{AuctionHouse, AuctionListings, Found, Item, Turnover};
 
 /// How often a house is asked for. Battle.net updates the dumps about hourly at times of its
 /// own, so a dump is fetched up to four times an hour; one that hasn't changed isn't stored.
@@ -28,10 +28,6 @@ pub const KEEP_DAYS: i64 = 14;
 /// first 7,600 or so take about an hour, at most 21,600 requests, within Battle.net's 36,000 an
 /// hour.
 const ITEMS_PER_ROUND: u64 = 120;
-/// How long before asking again about an item no item data had: Forever's grows with patches.
-const ASK_MISSING_AGAIN: SignedDuration = SignedDuration::from_hours(7 * 24);
-/// And about one whose ask failed.
-const ASK_FAILED_AGAIN: SignedDuration = SignedDuration::from_hours(1);
 
 pub struct AuctionFollower {
     battlenet: Arc<BattleNet>,
@@ -205,15 +201,14 @@ impl AuctionFollower {
     /// the rest too. A 429 isn't the item's fault, so it isn't stored: the round just stops, and
     /// nothing is sent until the `Retry-After` has passed.
     pub async fn learn_items(&self) -> laravel::Result<()> {
-        let now = laravel::now().timestamp();
-        let (missing, failed) = (now - ASK_MISSING_AGAIN, now - ASK_FAILED_AGAIN);
+        let due = Item::query().scope(Item::due).limit(ITEMS_PER_ROUND);
 
-        for id in Item::due(missing, failed, ITEMS_PER_ROUND).await? {
-            let Some(asked) = asked(id, self.item(id).await) else {
+        for mut item in due.get().await? {
+            let Some(asked) = asked(item.id, self.item(item.id).await) else {
                 break;
             };
             let stop = asked.is_err();
-            Item::store_details(id, now, asked).await?;
+            item.store_details(asked).await?;
             if stop {
                 break;
             }
@@ -224,11 +219,11 @@ impl AuctionFollower {
 
     /// Asks Battle.net for the icons due, like [`Self::learn_items`].
     pub async fn learn_icons(&self) -> laravel::Result<()> {
-        let now = laravel::now().timestamp();
-        let (missing, failed) = (now - ASK_MISSING_AGAIN, now - ASK_FAILED_AGAIN);
+        let due = Item::query().scope(Item::icon_due).limit(ITEMS_PER_ROUND);
 
-        for id in Item::icons_due(missing, failed, ITEMS_PER_ROUND).await? {
-            let Some(asked) = asked(id, self.battlenet.item_media(items::REGION, id).await) else {
+        for mut item in due.get().await? {
+            let media = self.battlenet.item_media(items::REGION, item.id).await;
+            let Some(asked) = asked(item.id, media) else {
                 break;
             };
             let stop = asked.is_err();
@@ -237,7 +232,7 @@ impl AuctionFollower {
                     .map_err(|error| format!("media in an unexpected shape: {error}")),
                 Lookup::NotFound => Ok(None),
             });
-            Item::store_icon(id, now, icon).await?;
+            item.store_icon(icon).await?;
             if stop {
                 break;
             }
@@ -246,15 +241,20 @@ impl AuctionFollower {
         Ok(())
     }
 
-    /// An item, where it was found and its document: Forever's item data first, then Classic's.
-    /// `None` when neither has a usable one: a document we can't read (one without a name, say)
-    /// counts as not there.
-    async fn item(&self, id: u32) -> laravel::Result<Option<(items::Item, Source, String)>> {
+    /// An item from Forever's item data, else from Classic's. `None` when neither has a usable
+    /// one: a document we can't read (one without a name, say) counts as not there.
+    async fn item(&self, id: u32) -> laravel::Result<Option<Found>> {
         for source in Source::ALL {
-            if let Lookup::Found(json) = self.battlenet.item(items::REGION, id, source).await? {
-                let json = json.to_string();
-                match items::parse(&json) {
-                    Ok(item) => return Ok(Some((item, source, json))),
+            let answer = self.battlenet.item(items::REGION, id, source).await?;
+            if let Lookup::Found(document) = answer {
+                match items::parse(&document.to_string()) {
+                    Ok(item) => {
+                        return Ok(Some(Found {
+                            item,
+                            source,
+                            document,
+                        }));
+                    }
                     Err(error) => {
                         tracing::debug!(item = id, source = source.as_str(), "unusable: {error}");
                     }

@@ -264,16 +264,25 @@ pub async fn items() -> Vec<u32> {
         .unwrap()
 }
 
-/// Stores an item as Forever's item data has it, as `document` where that's read. With a
+/// Stores an item as Forever's item data has it, with the numbers `document` has of it. With a
 /// `subclass` it's a trade good.
 pub async fn know_item(id: u32, name: &str, subclass: Option<u32>, document: serde_json::Value) {
-    Item::factory()
-        .named(id, name)
-        .documented(document)
-        .state(move |item, _| item.class_id(subclass.map(|_| 7)).subclass_id(subclass))
-        .create()
-        .await
-        .unwrap();
+    let number = |field: &str| document[field].as_u64();
+    let level = number("level").map(|level| u32::try_from(level).unwrap());
+    let (price, quantity) = (number("purchase_price"), number("purchase_quantity"));
+    let mut item = Item::factory().named(id, name);
+    if let Some(subclass) = subclass {
+        item = item.trade_good(subclass);
+    }
+
+    item.state(move |item, _| {
+        item.level(level)
+            .purchase_price(price)
+            .purchase_quantity(quantity)
+    })
+    .create()
+    .await
+    .unwrap();
 }
 
 pub async fn set_icon(item: u32, icon: u32) {

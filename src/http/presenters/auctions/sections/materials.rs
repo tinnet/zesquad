@@ -12,7 +12,7 @@ use crate::http::presenters::auctions::prices::{HousePrices, Lead, RegionPrices,
 use crate::http::presenters::auctions::{
     Choice, Filter, Hint, Opens, PRICE_DAYS, docs, freshness, scope_query,
 };
-use crate::models::{AuctionHouse, Item, KnownItem};
+use crate::models::{AuctionHouse, Item};
 
 /// How a material page sorts its items.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,7 +65,7 @@ pub async fn page(material: Material, visit: &Visit) -> laravel::Result<SectionP
     let now = laravel::now().timestamp().as_second();
     let since = now - PRICE_DAYS * auctions::DAY;
     let house = visit.house;
-    let (mut found, counts) = task::try_join!(KnownItem::trade_goods(material), Item::counts())?;
+    let (mut found, counts) = task::try_join!(Item::trade_goods(material), Item::counts())?;
     // Only what's on sale now: the item data knows every cloth ever made.
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
     let (at, prices) = latest(house, &ids, since).await?.unzip();
@@ -81,7 +81,7 @@ pub async fn page(material: Material, visit: &Visit) -> laravel::Result<SectionP
     let sections = Origin::ALL
         .into_iter()
         .filter_map(|o| {
-            let of: Vec<KnownItem> = found
+            let of: Vec<Item> = found
                 .iter()
                 .filter(|f| items::origin(material, f.id) == o)
                 .cloned()

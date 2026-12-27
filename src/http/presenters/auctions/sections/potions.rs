@@ -10,7 +10,7 @@ use crate::http::presenters::auctions::prices::{HousePrices, price_cell};
 use crate::http::presenters::auctions::{
     Coins, Figure, Hint, PRICE_DAYS, docs, freshness, reagents_note,
 };
-use crate::models::{AuctionHouse, KnownItem};
+use crate::models::{AuctionHouse, Item};
 
 /// One of the Potions page's sections.
 #[derive(Serialize)]
@@ -35,7 +35,7 @@ pub async fn page(visit: &Visit) -> laravel::Result<SectionPage> {
     let (on_sale, series, known, vendor) = task::try_join!(
         row.on_sale(&ids, Some(since)),
         HousePrices::of(house, &products, since),
-        KnownItem::by_id(&ids),
+        Item::known(&ids),
         vendor_prices(recipes()),
     )?;
     let (at, on_sale) = on_sale.unzip();

@@ -15,7 +15,7 @@ use super::{
 };
 use crate::http::presenters::ago;
 use crate::links::urlencode;
-use crate::models::{AuctionHouse, AuctionSnapshot, Item, ItemCounts, KnownItem};
+use crate::models::{AuctionHouse, AuctionSnapshot, Item, ItemCounts};
 use crate::services::rankings::{self, Ranked};
 
 #[derive(Serialize)]
@@ -231,7 +231,7 @@ async fn overview(
     now: i64,
 ) -> laravel::Result<Overview> {
     let ranked = rankings::load(region, scope).await?;
-    let known = KnownItem::by_id(&ranked.items()).await?;
+    let known = Item::known(&ranked.items()).await?;
     let latest = AuctionHouse::followed(AuctionHouse::query().with(AuctionHouse::latest_snapshot))
         .await?
         .iter()

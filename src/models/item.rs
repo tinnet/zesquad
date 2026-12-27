@@ -1,36 +1,51 @@
 use std::collections::HashMap;
 
-use laravel::db;
-use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, model, update};
-use laravel::time::Timestamp;
+use laravel::db::{self, Builder, Condition};
+use laravel::model::{
+    BelongsToMany, Column, Faker, Fill, HasOne, IntoCreate, create, factory, model, row, update,
+};
+use laravel::time::{SignedDuration, Timestamp};
+use serde_json::Value;
 use zesquad_core::items::{self, Material, Source};
 
 use super::{
     AuctionDay, AuctionDayPrice, AuctionDaySale, AuctionPrice, AuctionSale, AuctionSnapshot,
+    ItemDocument, Text,
 };
 
-/// An item seen at an auction house, with what Battle.net says about it.
+/// How long before asking again about an item no item data had: Forever's grows with patches.
+const ASK_MISSING_AGAIN: SignedDuration = SignedDuration::from_hours(7 * 24);
+/// And about one whose ask failed.
+const ASK_FAILED_AGAIN: SignedDuration = SignedDuration::from_hours(1);
+
+/// An item seen at an auction house or worn, with what Battle.net says about it.
 #[model]
 pub struct Item {
+    /// Battle.net's.
     pub id: u32,
     /// Last time Battle.net was asked about it.
     pub fetched_at: Option<Timestamp>,
     /// Which item data had it.
-    pub source: Option<String>,
+    pub source: Option<Text<Source>>,
     pub name: Option<String>,
     pub quality: Option<String>,
     pub class_id: Option<u32>,
     pub subclass_id: Option<u32>,
+    pub level: Option<u32>,
+    /// What a vendor pays for one, copper; `None` when it can't be sold.
     pub sell_price: Option<u64>,
+    /// What a vendor charges for `purchase_quantity` of it, copper.
+    pub purchase_price: Option<u64>,
+    pub purchase_quantity: Option<u64>,
     /// Why the last ask failed.
     pub error: Option<String>,
     /// Its icon's file id.
     pub icon: Option<u32>,
     pub icon_fetched_at: Option<Timestamp>,
     pub icon_error: Option<String>,
-    /// All the item data says about it.
-    pub document: Option<serde_json::Value>,
 
+    #[has_one]
+    pub document: HasOne<Option<ItemDocument>>,
     #[belongs_to_many]
     pub snapshots: BelongsToMany<AuctionSnapshot, AuctionPrice>,
     #[belongs_to_many]
@@ -51,7 +66,7 @@ impl ItemFactory {
         create!(Item {
             id: fake.unique().number(1_000_000..=9_999_999_u32),
             fetched_at: laravel::now(),
-            source: Source::Forever.as_str(),
+            source: Text(Source::Forever),
             name: fake.unique().word(),
             quality: "COMMON",
         })
@@ -63,20 +78,52 @@ impl ItemFactory {
         self.state(move |item, _| item.id(id).name(&name))
     }
 
-    pub fn documented(self, document: serde_json::Value) -> Self {
-        self.state(move |item, _| item.document(&document))
+    /// A trade good of this subclass.
+    pub fn trade_good(self, subclass: u32) -> Self {
+        self.state(move |item, _| item.class_id(items::TRADE_GOODS).subclass_id(subclass))
     }
 }
 
-/// An item whose name is known, without its document: for lists of them.
-#[model(table = "items")]
-pub struct KnownItem {
-    pub id: u32,
-    pub name: String,
-    pub quality: String,
-    pub icon: Option<u32>,
-    /// What a vendor pays for one, copper; `None` when it can't be sold or isn't known.
-    pub sell_price: Option<u64>,
+/// What item data says about an item, as far as it has a column; empty when none has it.
+#[derive(Debug, Default, Fill)]
+#[fills(Item)]
+struct Details {
+    source: Option<Text<Source>>,
+    name: Option<String>,
+    quality: Option<String>,
+    class_id: Option<u32>,
+    subclass_id: Option<u32>,
+    level: Option<u32>,
+    sell_price: Option<u64>,
+    purchase_price: Option<u64>,
+    purchase_quantity: Option<u64>,
+}
+
+impl Details {
+    fn new(found: &Found) -> Self {
+        let number = |field| found.document.get(field).and_then(Value::as_u64);
+        let item = found.item.clone();
+
+        Self {
+            source: Some(Text(found.source)),
+            name: Some(item.name),
+            quality: Some(item.quality),
+            class_id: item.class_id,
+            subclass_id: item.subclass_id,
+            level: number("level").and_then(|level| level.try_into().ok()),
+            sell_price: item.sell_price,
+            purchase_price: number("purchase_price"),
+            purchase_quantity: number("purchase_quantity"),
+        }
+    }
+}
+
+/// An item as Battle.net's item data has it.
+#[derive(Debug)]
+pub struct Found {
+    pub item: items::Item,
+    pub source: Source,
+    pub document: Value,
 }
 
 /// How far the item details have got.
@@ -99,132 +146,107 @@ pub struct ItemCounts {
 pub type Asked<T> = Result<Option<T>, String>;
 
 impl Item {
+    /// Whether its name is known: some item data had it.
+    pub fn is_known() -> Condition {
+        Self::name.is_not_null()
+    }
+
     /// Adds `ids` to the items whose details are looked up, as seeing them at a house does: for
     /// items priced without being sold there, such as a vendor's reagents.
     pub async fn want(ids: impl IntoIterator<Item = u32>) -> laravel::Result<()> {
         let rows: Vec<_> = ids.into_iter().map(|id| db::values! { id: id }).collect();
 
+        // A model's `insert` can't skip rows that are there.
         db::table("items").insert_or_ignore(rows).await?;
 
         Ok(())
     }
 
-    /// Items to ask Battle.net about next, at most `limit`: those never asked about first, then
-    /// those it didn't have before `missing_before`, then those whose ask failed before
-    /// `failed_before`.
-    pub async fn due(
-        missing_before: Timestamp,
-        failed_before: Timestamp,
-        limit: u64,
-    ) -> laravel::Result<Vec<u32>> {
-        let missing = Self::error.is_null() & Self::fetched_at.lt(missing_before);
-        let failed = Self::error.is_not_null() & Self::fetched_at.lt(failed_before);
+    /// Items to ask Battle.net about: those never asked about first, then the ones it didn't
+    /// have or that failed, when that was long enough ago.
+    pub fn due(query: Builder<Self>) -> Builder<Self> {
+        let again = asked_long_ago(Self::fetched_at, Self::error);
 
-        Self::query()
-            .filter(Self::fetched_at.is_null() | Self::name.is_null() & (missing | failed))
+        query
+            .filter(Self::fetched_at.is_null() | !Self::is_known() & again)
             .order_by(Self::fetched_at)
             .order_by(Self::id)
-            .limit(limit)
-            .pluck(Self::id)
-            .await
     }
 
-    /// Items whose icon to ask about next, in the same order as [`Self::due`].
-    pub async fn icons_due(
-        missing_before: Timestamp,
-        failed_before: Timestamp,
-        limit: u64,
-    ) -> laravel::Result<Vec<u32>> {
-        let missing = Self::icon_error.is_null() & Self::icon_fetched_at.lt(missing_before);
-        let failed = Self::icon_error.is_not_null() & Self::icon_fetched_at.lt(failed_before);
+    /// Items whose icon to ask about, like [`Self::due`].
+    pub fn icon_due(query: Builder<Self>) -> Builder<Self> {
+        let again = asked_long_ago(Self::icon_fetched_at, Self::icon_error);
 
-        Self::query()
-            .filter(Self::icon_fetched_at.is_null() | Self::icon.is_null() & (missing | failed))
+        query
+            .filter(Self::icon_fetched_at.is_null() | Self::icon.is_null() & again)
             .order_by(Self::icon_fetched_at)
             .order_by(Self::id)
-            .limit(limit)
-            .pluck(Self::id)
-            .await
     }
 
-    /// Stores what asking about `id` came to: its details, where they were found and the whole
-    /// document. A failure keeps details found before.
-    pub async fn store_details(
-        id: u32,
-        fetched_at: Timestamp,
-        asked: Asked<(items::Item, Source, String)>,
-    ) -> laravel::Result<()> {
-        let row = Self::query().filter(Self::id.eq(id));
-
-        match asked {
-            Ok(Some((item, source, document))) => {
-                update!(row {
-                    fetched_at,
-                    source: source.as_str(),
-                    name: item.name,
-                    quality: item.quality,
-                    class_id: item.class_id,
-                    subclass_id: item.subclass_id,
-                    sell_price: item.sell_price,
-                    document: serde_json::from_str::<serde_json::Value>(&document)?,
-                    error: None,
-                })
-                .await?
+    /// Stores what asking about it came to. A failure keeps details found before.
+    pub async fn store_details(&mut self, asked: Asked<Found>) -> laravel::Result<()> {
+        let fetched_at = laravel::now();
+        let found = match asked {
+            Ok(found) => found,
+            Err(error) => {
+                update!(self { fetched_at, error }).await?;
+                return Ok(());
             }
-            Ok(None) => {
-                update!(row {
-                    fetched_at,
-                    source: None,
-                    name: None,
-                    quality: None,
-                    class_id: None,
-                    subclass_id: None,
-                    sell_price: None,
-                    document: None,
-                    error: None,
-                })
-                .await?
-            }
-            Err(error) => update!(row { fetched_at, error }).await?,
         };
+        let details = found.as_ref().map_or_default(Details::new);
 
-        Ok(())
+        db::transaction(async |_| {
+            update!(self {
+                fetched_at,
+                error: None,
+                ..details
+            })
+            .await?;
+            match found {
+                Some(found) => {
+                    let document = row!(ItemDocument {
+                        item_id: self.id,
+                        body: found.document,
+                    });
+                    ItemDocument::upsert([document], [ItemDocument::item_id], [ItemDocument::body])
+                        .await?
+                }
+                None => self.document().delete().await?,
+            };
+
+            Ok(())
+        })
+        .await
     }
 
-    /// Stores what asking for `id`'s icon came to. A failure keeps an icon found before.
-    pub async fn store_icon(
-        id: u32,
-        icon_fetched_at: Timestamp,
-        asked: Asked<u32>,
-    ) -> laravel::Result<()> {
-        let row = Self::query().filter(Self::id.eq(id));
+    /// Stores what asking for its icon came to. A failure keeps an icon found before.
+    pub async fn store_icon(&mut self, asked: Asked<u32>) -> laravel::Result<()> {
+        let icon_fetched_at = laravel::now();
 
         match asked {
             Ok(icon) => {
-                update!(row {
+                update!(self {
                     icon,
                     icon_fetched_at,
                     icon_error: None,
                 })
-                .await?
+                .await
             }
             Err(icon_error) => {
-                update!(row {
+                update!(self {
                     icon_fetched_at,
                     icon_error,
                 })
-                .await?
+                .await
             }
-        };
-
-        Ok(())
+        }
     }
 
     /// How far looking up the details has got. One read of the table for all of it.
     pub async fn counts() -> laravel::Result<ItemCounts> {
-        let missing = Self::fetched_at.is_not_null() & Self::name.is_null() & Self::error.is_null();
-        let failed = Self::name.is_null() & Self::error.is_not_null();
-        let from = |source: Source| db::expr(Self::source.eq(source.as_str()));
+        let missing = Self::fetched_at.is_not_null() & !Self::is_known() & Self::error.is_null();
+        let failed = !Self::is_known() & Self::error.is_not_null();
+        let from = |source: Source| db::expr(Self::source.eq(Text(source)));
         let counts: Option<(i64, _, _, _, _, i64)> = Self::query()
             .select_column(Self::id.count())
             .add_select((
@@ -262,29 +284,6 @@ impl Item {
         Ok(prices.into_iter().collect())
     }
 
-    /// What vendors charge for one of each of `ids` that has a price, copper: the item data's
-    /// `purchase_price` for its `purchase_quantity`. Only meaningful for items vendors sell; the
-    /// data has a price for most items whether or not any vendor does.
-    pub async fn buy_prices(ids: &[u32]) -> laravel::Result<HashMap<u32, u64>> {
-        let prices: Vec<(u32, Option<u64>, Option<u64>)> = Self::query()
-            .filter(Self::id.is_in(ids))
-            .select_column(Self::id)
-            .add_select((
-                Self::document.path("purchase_price"),
-                Self::document.path("purchase_quantity"),
-            ))
-            .get()
-            .await?;
-
-        Ok(prices
-            .into_iter()
-            .filter_map(|(id, price, quantity)| {
-                let price = price.filter(|&price| price > 0)?;
-                Some((id, price / quantity.unwrap_or(1).max(1)))
-            })
-            .collect())
-    }
-
     /// When item details (and so vendor prices) were last stored.
     pub async fn changed_at() -> laravel::Result<Option<Timestamp>> {
         Self::query().max(Self::fetched_at).await
@@ -303,13 +302,10 @@ impl Item {
 
         Ok(icons.into_iter().collect())
     }
-}
-
-impl KnownItem {
-    /// The known items among `ids`, by id.
-    pub async fn by_id(ids: &[u32]) -> laravel::Result<HashMap<u32, Self>> {
+    /// Those of `ids` whose name is known, by id.
+    pub async fn known(ids: &[u32]) -> laravel::Result<HashMap<u32, Self>> {
         let items = Self::query()
-            .filter(Self::id.is_in(ids) & Item::name.is_not_null())
+            .filter(Self::id.is_in(ids) & Self::is_known())
             .get()
             .await?;
 
@@ -341,14 +337,51 @@ impl KnownItem {
     pub async fn trade_goods(material: Material) -> laravel::Result<Vec<Self>> {
         Self::query()
             .filter(
-                Item::class_id.eq(items::TRADE_GOODS)
-                    & Item::subclass_id.eq(material.subclass())
-                    & Item::name.is_not_null(),
+                Self::class_id.eq(items::TRADE_GOODS)
+                    & Self::subclass_id.eq(material.subclass())
+                    & Self::is_known(),
             )
-            .order_by(Item::document.path("level"))
+            .order_by(Self::level)
             .order_by(Self::name)
             .order_by(Self::id)
             .get()
             .await
     }
+
+    /// Its name, or `Item 1234` while that's not known.
+    pub fn label(&self) -> String {
+        self.name.clone().unwrap_or_else(|| Self::unnamed(self.id))
+    }
+
+    /// What an item is called while its name isn't known.
+    pub fn unnamed(id: u32) -> String {
+        format!("Item {id}")
+    }
+
+    /// For the `q-<quality>` class; empty when unknown.
+    pub fn quality_class(&self) -> String {
+        let quality = self.quality.as_deref();
+
+        quality.map_or_else(String::new, items::quality_class)
+    }
+
+    /// What a vendor charges for one, copper. Only meaningful for items vendors sell; the item
+    /// data has a price for most items whether or not any vendor does.
+    pub fn buy_price(&self) -> Option<u64> {
+        let price = self.purchase_price.filter(|&price| price > 0)?;
+
+        Some(price / self.purchase_quantity.unwrap_or(1).max(1))
+    }
+}
+
+/// No item data had it, or asking failed, long enough before now to ask again.
+fn asked_long_ago(
+    at: Column<Item, Option<Timestamp>>,
+    error: Column<Item, Option<String>>,
+) -> Condition {
+    let now = laravel::now().timestamp();
+    let missing = error.is_null() & at.lt(now - ASK_MISSING_AGAIN);
+    let failed = error.is_not_null() & at.lt(now - ASK_FAILED_AGAIN);
+
+    missing | failed
 }

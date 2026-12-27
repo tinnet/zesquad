@@ -10,7 +10,7 @@ use crate::http::presenters::auctions::{
     Coins, Figure, Hint, Known, Opens, OverviewRow, PRICE_DAYS, docs, freshness, item_row,
     scope_query,
 };
-use crate::models::{AuctionHouse, KnownItem};
+use crate::models::{AuctionHouse, Item};
 
 /// What the Waylaid table is sorted by: a price cheapest first (what isn't on sale last), or
 /// the crate, Apprentice to Artisan and by name within each.
@@ -82,7 +82,8 @@ pub struct CrateRow {
 
 /// `20 Peacebloom`, or `Item 2447` while neither is known.
 fn bundle_name(known: &Known, b: &waylaid::Bundle) -> String {
-    let name = known.get(&b.item).map_or(b.name, |f| f.name.as_str());
+    let known = known.get(&b.item).and_then(|item| item.name.as_deref());
+    let name = known.unwrap_or(b.name);
     format!("{} {name}", b.count)
 }
 
@@ -166,8 +167,7 @@ pub async fn page(visit: &Visit) -> laravel::Result<SectionPage> {
     let house = visit.house;
     let row = AuctionHouse::of(house).await?;
     let ids = waylaid::items();
-    let (on_sale, known) =
-        task::try_join!(row.on_sale(&ids, Some(since)), KnownItem::by_id(&ids),)?;
+    let (on_sale, known) = task::try_join!(row.on_sale(&ids, Some(since)), Item::known(&ids),)?;
     let (at, on_sale) = on_sale.unzip();
     let on_sale = on_sale.unwrap_or_default();
     let sort = CrateSort::parse(visit.sort.as_deref());

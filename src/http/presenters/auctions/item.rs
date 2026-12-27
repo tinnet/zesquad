@@ -426,11 +426,8 @@ fn item_head(
 
     ItemHead {
         id,
-        name: item.name.clone().unwrap_or_else(|| format!("Item {id}")),
-        quality: item
-            .quality
-            .as_deref()
-            .map_or_else(String::new, items::quality_class),
+        name: item.label(),
+        quality: item.quality_class(),
         icon: items::icon_url(item.icon, 56),
         vendor: item.sell_price.map(Coins::of),
         wowhead: format!("{}{id}", zesquad_core::armory::WOWHEAD_ITEM),
