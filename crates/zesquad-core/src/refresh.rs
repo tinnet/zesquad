@@ -1,5 +1,7 @@
 //! When a character's Armory data is due for another fetch.
 
+use std::fmt;
+
 /// Where a character's Armory data stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
@@ -33,6 +35,19 @@ impl Status {
             "failed" => Self::Failed,
             _ => Self::Pending,
         }
+    }
+}
+
+/// For reading it from the database.
+impl From<String> for Status {
+    fn from(s: String) -> Self {
+        Self::parse(&s)
+    }
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 

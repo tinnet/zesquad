@@ -5,14 +5,21 @@ mod member;
 mod roster;
 mod sheet;
 
+use laravel::time::Timestamp;
+
 pub use guild::{GuildPage, guild_card};
 pub use member::{Colours, Member, TagChip};
 pub use roster::{Outcome, Roster, RosterView, RowError};
-pub use sheet::{Look, Sheet, Since, Story, visible_renders};
+pub use sheet::{Look, Sheet, Since, Story};
 
 /// How far back "this week" and "new" look, in days.
 pub const CHANGES_DAYS: i64 = 7;
 pub mod auctions;
+
+/// How long ago `at` was, as [`ago`] says it.
+pub fn since(at: Timestamp) -> String {
+    ago(laravel::now().timestamp().as_second() - at.as_second())
+}
 
 /// "3 hours ago": precise enough for "when was this character last played".
 pub fn ago(secs: i64) -> String {

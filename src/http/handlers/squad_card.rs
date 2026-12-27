@@ -14,13 +14,14 @@ use crate::services::cards::{self, Cards};
 /// As with the page's previews, there's none of a private squad.
 pub async fn show(
     auth: Auth<User>,
-    squad: Squad,
+    mut squad: Squad,
     Query(query): Query<CardQuery>,
     cards: Inject<Cards>,
 ) -> laravel::Result<Response> {
     auth.authorize(SquadPolicy::view, &squad).await?;
     laravel::abort_if(squad.is_private(), 404)?;
 
+    squad.load_roster().await?;
     let roster = Roster::of(&squad, false, RosterView::default(), Outcome::default()).await?;
     let version = roster.card_version(&squad);
     if query.v.as_ref() != Some(&version) {

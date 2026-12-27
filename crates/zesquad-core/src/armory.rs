@@ -5,6 +5,7 @@
 //! `docs/battlenet-api.md`.
 
 use std::collections::HashSet;
+use std::fmt;
 use std::hash::BuildHasher;
 
 use serde_json::Value;
@@ -60,6 +61,25 @@ impl Endpoint {
             Self::Professions => &["professions"],
             Self::HunterPets => &["hunter-pets"],
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown Armory endpoint {0:?}")]
+pub struct EndpointError(String);
+
+/// For reading it from the database.
+impl TryFrom<String> for Endpoint {
+    type Error = EndpointError;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        Self::parse(&s).ok_or(EndpointError(s))
+    }
+}
+
+impl fmt::Display for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
