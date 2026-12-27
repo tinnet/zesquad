@@ -11,8 +11,6 @@ pub mod tags;
 pub mod visibility;
 pub mod webhook;
 
-use std::collections::BTreeMap;
-
 use laravel::auth::Auth;
 use laravel::config::Section;
 use laravel::model::update;
@@ -117,10 +115,7 @@ pub async fn index(
     } else {
         None
     };
-    let regions: BTreeMap<_, _> = Region::ALL
-        .into_iter()
-        .map(|region| (region.as_str(), region.name()))
-        .collect();
+    let regions = Region::ALL.map(|region| (region.as_str(), region.name()));
     let has_mine = mine.as_ref().is_some_and(|mine| mine.total() > 0);
     let page = view(
         "squads",

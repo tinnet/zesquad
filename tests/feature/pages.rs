@@ -411,3 +411,24 @@ async fn without_a_trusted_proxy_forwarded_addresses_mean_nothing(app: Applicati
         .await
         .assert_too_many_requests();
 }
+
+fn with_password_and_one_guess() -> Application {
+    zesquad::testing::configure()
+        .with_envs([
+            ("SITE_PASSWORD", PASSWORD),
+            ("LIMIT_LOGINS_PER_MINUTE", "1"),
+        ])
+        .create()
+}
+
+#[laravel::test(app = with_password_and_one_guess)]
+async fn only_who_gave_the_password_can_log_out(app: Application) {
+    let guess = async || app.post("/login").form([("password", "wrong")]).await;
+
+    guess().await.assert_found();
+    guess()
+        .await
+        .assert_status(429)
+        .assert_see("Slow down")
+        .assert_dont_see("Log out");
+}

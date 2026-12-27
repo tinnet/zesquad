@@ -1,13 +1,14 @@
 use laravel::config::Section;
 use laravel::http::{Method, Next, Request, Response, middleware};
+use laravel::prelude::Inject;
 use laravel::view;
 use serde::Serialize;
 use zesquad_core::redirect::safe_next;
 use zesquad_core::theme::{self, Theme};
 
 use crate::config::services::BattleNet;
-use crate::config::site::Site;
 use crate::models::User;
+use crate::services::site_password::SitePassword;
 
 /// What the layout needs from every request: who's logged in, how to log in or out, and where
 /// this page is.
@@ -18,7 +19,7 @@ pub struct Page {
     pub user: Option<User>,
     /// Logging in with Battle.net is on.
     pub login: bool,
-    /// A shared password is set (log out of it).
+    /// This browser gave the shared password (log out of it).
     pub password: bool,
     /// This page, to come back to after logging in or picking a theme.
     pub here: String,
@@ -69,7 +70,7 @@ impl Page {
 #[middleware]
 pub async fn share_page(
     battlenet: Section<BattleNet>,
-    site: Section<Site>,
+    password: Inject<SitePassword>,
     request: Request,
     next: Next,
 ) -> laravel::Result<Response> {
@@ -82,7 +83,7 @@ pub async fn share_page(
                 None
             },
             login: battlenet.has_login(),
-            password: site.password().is_some(),
+            password: password.is_set() && request.session().is_ok_and(|s| password.admits(s)),
             ..Page::bare(&request, here(&request))
         },
     );

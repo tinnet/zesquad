@@ -69,7 +69,7 @@
     <label>
       <span class="visually-hidden">Region</span>
       <select name="region" title="Characters are looked up in this region">
-        {%- for id, name in regions|items %}
+        {%- for id, name in regions %}
         <option value="{{ id }}"{% if id == picked_region %} selected{% endif %}>{{ name }}</option>
         {%- endfor %}
       </select>
@@ -123,7 +123,7 @@
     {%- for s in public.data %}
     <li class="row">
       <a href="{{ route("squads::show", s) }}" class="grow">{{ s.name }}</a>
-      <span class="hint">{{ s.characters_count }} character{% if s.characters_count != 1 %}s{% endif %} · {{ regions[s.region] }}</span>
+      <span class="hint">{{ s.characters_count }} character{% if s.characters_count != 1 %}s{% endif %} · {% for id, name in regions if id == s.region %}{{ name }}{% endfor %}</span>
     </li>
     {%- endfor %}
   </ul>

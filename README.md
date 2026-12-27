@@ -65,7 +65,7 @@ Environment variables (a `.env` file in the working directory is read too; see
 | `BATTLENET_REFRESH_MINUTES`     | `60`                 | how often a character's details are refreshed |
 | `SITE_REGION`                   | `eu`                 | region new squads start in: `eu`, `us`, `tw` |
 | `SITE_PASSWORD`                 |                      | shared password for the whole site; empty: none |
-| `TRUSTED_PROXIES`               |                      | behind a reverse proxy, its networks (`10.0.0.0/8,…`), or `*` for whatever connects: whose `X-Forwarded-*` headers to believe, for the rate limits and HTTPS. Without a proxy leave it empty, or clients could pick their address. Behind a proxy without it, all clients share one set of limits |
+| `TRUSTED_PROXIES`               |                      | behind a reverse proxy, its networks (`10.0.0.0/8,…`), or `*` for whatever connects: whose `X-Forwarded-*` headers to believe, for the rate limits (for HTTPS an `https` `APP_URL` is enough). Without a proxy leave it empty, or clients could pick their address. Behind a proxy without it, all clients share one set of limits |
 | `SERVER_HOST`                   | `127.0.0.1`          | address to listen on (`0.0.0.0` in Docker) |
 | `SERVER_PORT`                   | `8000`               | port to listen on (`8080` in Docker) |
 | `DATABASE_URL`                  | `storage/zesquad.db` | SQLite file, created if missing, as `sqlite:///path/zesquad.db?mode=rwc&journal_mode=wal&synchronous=normal&busy_timeout=5000` (in Docker `/data/zesquad.db`) |
