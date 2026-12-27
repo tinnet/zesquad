@@ -6439,6 +6439,59 @@ async fn battle_net_is_left_alone_for_as_long_as_a_429_asks() {
 }
 
 #[tokio::test]
+async fn a_token_battle_net_no_longer_takes_is_replaced() {
+    // Hands out the tokens 1, 2, 3, … and takes only those from `good` on.
+    let (issued, good) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(1)));
+    let (counter, oldest) = (issued.clone(), good.clone());
+    let token = move || async move {
+        let token = counter.fetch_add(1, Ordering::SeqCst) + 1;
+        axum::Json(serde_json::json!({
+            "access_token": token.to_string(), "token_type": "bearer", "expires_in": 86399
+        }))
+    };
+    let api = move |headers: HeaderMap| async move {
+        let sent = headers[header::AUTHORIZATION].to_str().unwrap();
+        let token: u64 = sent.strip_prefix("Bearer ").unwrap().parse().unwrap();
+        if token >= oldest.load(Ordering::SeqCst) {
+            StatusCode::OK
+        } else {
+            StatusCode::UNAUTHORIZED
+        }
+    };
+    let battle_net = Router::new()
+        .route("/token", post(token))
+        .route("/data/{*path}", get(api));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, battle_net).await });
+    let config = zesquad::armory::Config::new(
+        CLIENT_ID.into(),
+        CLIENT_SECRET.into(),
+        Some(&url),
+        &format!("{url}/token"),
+    )
+    .unwrap();
+    let client = zesquad::armory::Client::new(config).unwrap();
+    let ask = || client.raw(Region::Eu, "/data/wow/region/index", "dynamic-forever-eu");
+
+    // One token does for many requests.
+    assert_eq!(ask().await.unwrap().0, StatusCode::OK);
+    assert_eq!(ask().await.unwrap().0, StatusCode::OK);
+    assert_eq!(issued.load(Ordering::SeqCst), 1);
+
+    // Revoked long before it expires: the same request goes through with a new one.
+    good.store(2, Ordering::SeqCst);
+    assert_eq!(ask().await.unwrap().0, StatusCode::OK);
+    assert_eq!(issued.load(Ordering::SeqCst), 2);
+
+    // When a fresh one isn't taken either, it gives up after that one.
+    good.store(u64::MAX, Ordering::SeqCst);
+    let error = ask().await.unwrap_err().to_string();
+    assert!(error.contains("rejected a fresh token"), "{error}");
+    assert_eq!(issued.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
 async fn followed_auction_dumps_are_archived() {
     let app = app_with_auctions(true, None, true).await;
     // Every dump fetched is uploaded after the round; US 111 is down.
