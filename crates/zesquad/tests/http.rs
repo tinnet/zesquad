@@ -2531,32 +2531,6 @@ async fn profession_ranks_are_posted() {
 }
 
 #[tokio::test]
-async fn only_working_discord_webhooks_are_kept() {
-    let app = app(false).await;
-    let squad = app.squad("Raiders").await;
-    for (url, says) in [
-        (
-            "https://evil.example/api/webhooks/1/x",
-            "isn&#39;t a Discord webhook URL",
-        ),
-        ("not a url", "isn&#39;t a Discord webhook URL"),
-        (
-            &*format!("https://discord.com/api/webhooks/{DELETED_WEBHOOK}/{WEBHOOK_TOKEN}"),
-            "Discord didn&#39;t take a message",
-        ),
-    ] {
-        let r = app
-            .post(&format!("{squad}/discord"), &[("webhook", url)])
-            .await;
-        assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY, "{url}");
-        let page = r.text().await.unwrap();
-        assert!(page.contains(says), "{url}: {page}");
-        assert!(page.contains("Post to Discord"), "{page}");
-    }
-    assert_eq!(app.fake.discord_messages(), Vec::<String>::new());
-}
-
-#[tokio::test]
 async fn a_webhook_deleted_in_discord_is_dropped() {
     let app = app(false).await;
     let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
@@ -2622,6 +2596,32 @@ async fn a_thread_deleted_in_discord_leaves_the_webhook() {
     assert!(app.discord_messages(2).await[1].contains("Corin Ashvale"));
     let (_, page) = app.get(&format!("{squad}/settings")).await;
     assert!(page.contains("Posting to Discord"), "{page}");
+}
+
+#[tokio::test]
+async fn only_working_discord_webhooks_are_kept() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+    for (url, says) in [
+        (
+            "https://evil.example/api/webhooks/1/x",
+            "isn&#39;t a Discord webhook URL",
+        ),
+        ("not a url", "isn&#39;t a Discord webhook URL"),
+        (
+            &*format!("https://discord.com/api/webhooks/{DELETED_WEBHOOK}/{WEBHOOK_TOKEN}"),
+            "Discord didn&#39;t take a message",
+        ),
+    ] {
+        let r = app
+            .post(&format!("{squad}/discord"), &[("webhook", url)])
+            .await;
+        assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY, "{url}");
+        let page = r.text().await.unwrap();
+        assert!(page.contains(says), "{url}: {page}");
+        assert!(page.contains("Post to Discord"), "{page}");
+    }
+    assert_eq!(app.fake.discord_messages(), Vec::<String>::new());
 }
 
 #[tokio::test]
