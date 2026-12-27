@@ -2648,7 +2648,8 @@ async fn armory_details_stay_when_the_armory_no_longer_finds_a_character() {
     let page = app.wait_for(&squad, "Level 26").await;
     let member = member_id(&page, 0);
     let path = character_page(&page, 0);
-    let (_, character) = app.get(&path).await;
+    // The card shows the render, which is kept a moment after the level is stored.
+    let character = app.wait_for(&path, "/looks/").await;
     let card = og_image(&character);
     // A moment later, so an old answer can be told from a new one.
     let db = app.db().await;
