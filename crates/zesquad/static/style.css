@@ -629,7 +629,7 @@ h2.section { font-size: 1.1rem; margin: 1.5rem 0 .25rem; }
 .nowrap { white-space: nowrap; }
 .char-head .gain { margin-left: 0; }
 .since-figures { font-size: 1.05rem; margin-top: .2rem !important; font-variant-numeric: tabular-nums; }
-.char-name { margin: 0; font-size: 1.8rem; line-height: 1.15; }
+.char-name { margin: 0; font-size: 1.8rem; line-height: 1.15; overflow-wrap: anywhere; }
 .char-head .surname { font-weight: 400; color: var(--muted); }
 .sheet {
   display: grid; grid-template-columns: 1fr 14rem 1fr; gap: .5rem 1rem; margin-top: 1rem;
@@ -784,7 +784,7 @@ img.icon { display: block; object-fit: cover; }
   background: color-mix(in srgb, var(--class, var(--line)) 10%, var(--bg));
 }
 @media (max-width: 52rem) {
-  .story { grid-template-columns: 1fr; }
+  .story { grid-template-columns: minmax(0, 1fr); }
   .story .history { order: -1; }
   .char-head { flex-wrap: wrap; }
   .since { flex-basis: 100%; border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: .75rem; }
@@ -806,6 +806,8 @@ img.icon { display: block; object-fit: cover; }
   .empty-slots { display: block; }
   .slots-3 { justify-content: flex-start; }
   .figure img { max-height: 18rem; }
+  /* Its height from the start, so the gear doesn't jump down when the picture arrives. */
+  .figure.render { height: 18rem; }
   .char-head { flex-wrap: wrap; }
 }
 
