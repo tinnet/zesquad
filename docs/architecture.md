@@ -482,8 +482,11 @@ them, `#tag-colours`; htmx follows that and swaps just that part in.
 ## Web
 
 Every action is a plain HTML form POST that redirects back (so it works without JavaScript).
+With script, clicking twice sends a plain form once (`static/send-once.js`).
 With htmx, the same forms post with `HX-Request` and get the re-rendered roster section back,
 which replaces the old one; validation errors come back the same way, with what was typed kept.
+A change that fails (no connection, a squad deleted meanwhile, a server error) says so in an
+alert (`static/slow-down.js`), as htmx doesn't swap error responses; a failed poll stays quiet.
 While any character is still pending, the roster polls itself every 3 seconds, skipping a tick
 while someone is typing into it or has a character's Details open, since the swap would undo
 either.
@@ -712,8 +715,8 @@ their character count and region.
 Each client may start 10 logins a minute (Battle.net or the shared password), 10 squads an hour
 and 60 other changes (any other form post) a minute; pages, polling and logging out aren't
 limited (`limits.rs`, counting in `zesquad_core::limit`). Over a limit is a 429 with
-`Retry-After` and a page saying how long to wait; htmx doesn't swap that, so `slow-down.js`
-says so in an alert. A client is an IPv4 address or an IPv6 /64. Behind a reverse proxy every
+`Retry-After` and a page saying how long to wait; with htmx, `slow-down.js` says so in an
+alert. A client is an IPv4 address or an IPv6 /64. Behind a reverse proxy every
 request comes from the proxy, so `ZESQUAD_TRUST_PROXY` names where the proxy puts the client's
 address: `cloudflare` reads `CF-Connecting-IP`, which only Cloudflare sets; `forwarded-for`
 reads the last `X-Forwarded-For` entry across all its header lines, the one the proxy added
