@@ -1907,9 +1907,9 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
 }
 
 impl App {
-    /// A squad posting to Discord with the known character, whose join is posted. Gives back the
-    /// squad's path and the character's refresh button's.
-    async fn squad_on_discord(&self) -> (String, String) {
+    /// A squad posting to Discord with the known character, whose join is posted. Gives back
+    /// where the character's refresh button posts to.
+    async fn squad_on_discord(&self) -> String {
         let squad = self.squad("Raiders").await;
         let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
         self.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
@@ -1917,8 +1917,26 @@ impl App {
         self.add(&squad, "Aldric-Thornwood", "").await;
         let page = self.wait_for(&squad, "Level 26").await;
         self.discord_messages(2).await;
-        let refresh = format!("{squad}/characters/{}/refresh", member_id(&page, 0));
-        (squad, refresh)
+        format!("{squad}/characters/{}/refresh", member_id(&page, 0))
+    }
+
+    /// Waits until the sync has stored that the known character is at `level`.
+    async fn level_stored(&self, level: i64) {
+        let db = self.db().await;
+        for _ in 0..100 {
+            let stored: i64 = sqlx::query_scalar(
+                "SELECT json_extract(body, '$.level') FROM armory_documents
+                 WHERE endpoint = 'summary'",
+            )
+            .fetch_one(&db)
+            .await
+            .unwrap();
+            if stored == level {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("level {level} was never stored");
     }
 
     /// Waits until the server takes no more connections: it's stopping.
@@ -1936,13 +1954,13 @@ async fn level_up_during_a_stop(gate: impl Fn(&Fake) -> &tokio::sync::RwLock<()>
     let stop = Arc::new(tokio::sync::Notify::new());
     let stopped = stop.clone().notified_owned();
     let (app, mut server) = app_until(stopped, true, None, false, false, |_| {}).await;
-    let (squad, refresh) = app.squad_on_discord().await;
+    let refresh = app.squad_on_discord().await;
     app.fake.level.store(27, Ordering::SeqCst);
     let gloves = equipped(9001, "Gloves of the Quiet Lantern", "Hands", "rare");
     app.fake.gear.lock().unwrap().push(gloves);
     let held = gate(&app.fake).write().await;
     app.post(&refresh, &[]).await;
-    app.wait_for(&squad, "Level 27").await;
+    app.level_stored(27).await;
     stop.notify_one();
     app.refuses_connections().await;
     // The program would exit here, and the post with it.
@@ -1968,7 +1986,7 @@ async fn a_level_up_is_posted_when_the_server_stops_before_discord_took_it() {
 #[tokio::test]
 async fn a_level_up_is_posted_when_the_render_cant_be_kept() {
     let app = app(true).await;
-    let (_, refresh) = app.squad_on_discord().await;
+    let refresh = app.squad_on_discord().await;
     sqlx::raw_sql(
         "CREATE TRIGGER full BEFORE INSERT ON armory_renders
          BEGIN SELECT RAISE(ABORT, 'no room'); END",
