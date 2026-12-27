@@ -175,8 +175,7 @@ lightness as well as colour (gold a full coin, silver a ring, copper a smaller d
 their letters are there for screen readers and copying. A search made from a filtered overview
 puts the filtered houses first in each table, underlined, and the overview's region first; one
 made from an item's page leads with the house it was on. `/` jumps to the search box and Escape
-empties it (`static/search-key.js`); without script it's a plain form. On every page with a
-search box, Back to an earlier search brings back what was typed (`static/search-back.js`).
+empties it (`static/search-key.js`); without script it's a plain form.
 
 Each list and chart on the auction pages has a hint that says in a sentence how to read it;
 how it's worked out (thresholds, estimates, caveats) is folded under it in a native
@@ -496,6 +495,9 @@ sent once the first is answered. Armory filters opened by hand and a name being 
 both, and so do open Details when only tags changed. `static/keyboard.js` puts the keyboard back
 where it was after either, or beside what's gone; each row's id (`member-<id>`, and
 `colour-<tag>` on the settings page) tells it which row that was.
+
+On every page with a search box, Back to an earlier search brings back what was typed
+(`static/search-back.js`).
 
 Static files are served under `/static/<version>/` with a one-year cache in release builds, so a
 new version is never stuck behind old CSS.
