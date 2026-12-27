@@ -7131,6 +7131,74 @@ async fn an_items_tiles_say_what_they_are_and_why_one_is_missing() {
     );
 }
 
+/// The 24 hours and 7 days tiles of item 424 250 in EU house 113, on the hourly, daily and
+/// weekly charts: the same on each.
+async fn change_tiles(app: &App) -> String {
+    let mut seen = Vec::new();
+    for res in ["hour", "day", "week"] {
+        let (_, page) = app
+            .get(&format!(
+                "/auctions/items/424250?region=eu&house=113&res={res}"
+            ))
+            .await;
+        let changes = &page[page.find("<dt>24 hours</dt>").unwrap()..];
+        let changes = &changes[..changes.find("<dt>Sold a day</dt>").unwrap()];
+        let text = text_of(changes);
+        seen.push(text.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    assert!(seen.iter().all(|s| *s == seen[0]), "{seen:?}");
+    seen.remove(0)
+}
+
+#[tokio::test]
+async fn a_change_never_starts_from_a_price_long_before() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // On sale at 1s 40 days ago (a condensed day by now), then not until six days ago.
+    let now = zesquad::db::now();
+    let day = now.div_euclid(86_400) - 40;
+    sqlx::query(
+        "INSERT INTO auction_daily (region, house, day, item, min_price, median_price, max_price, quantity, snapshots)
+         VALUES ('eu', 113, ?, 424250, 100, 100, 100, 50, 24)",
+    )
+    .bind(day)
+    .execute(&db)
+    .await
+    .unwrap();
+    seed_house_at(&db, 113, now - 6 * 86_400, &[(424_250, 200)]).await;
+    sqlx::query("UPDATE auction_houses SET condensed_through = ? WHERE house = 113")
+        .bind(day)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    // Back now at 5s: neither of those is the price a day or a week before.
+    seed_house_at(&db, 113, now - 600, &[(424_250, 500)]).await;
+    assert_eq!(
+        change_tiles(&app).await,
+        "24 hours – no price from 24 hours before 7 days – no price from 7 days before"
+    );
+
+    // Gone again: nothing to compare.
+    seed_house_at(&db, 113, now, &[(1, 500)]).await;
+    assert_eq!(change_tiles(&app).await, "24 hours – 7 days –");
+}
+
+#[tokio::test]
+async fn a_change_is_there_when_collecting_is_behind() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // The last snapshot is three hours old. One was missed a day before it.
+    let last = zesquad::db::now() - 3 * 3_600;
+    for (before, price) in [(7 * 86_400, 100), (86_400 + 3_600, 120), (0, 150)] {
+        seed_house_at(&db, 113, last - before, &[(424_250, price)]).await;
+    }
+    assert_eq!(
+        change_tiles(&app).await,
+        "24 hours +25% thin market 7 days +50% thin market"
+    );
+}
+
 #[tokio::test]
 async fn less_than_one_sold_a_day_is_not_about_less_than_one() {
     let app = app_with_auctions(false, None, false).await;

@@ -323,8 +323,10 @@ their notes beside them.
 - Figures: the typical price (the median on sale now, "half on sale cost less"; the chart and
   the search call it the same), the lowest listing, units and auctions on sale, the median
   against 24 hours and 7 days before, and sold a day over the last week (like a search's). The
-  changes read prices from a week before the last snapshot (`TILE_REACH`), a little before the
-  hourly chart's first candle; a change with no price that long before says so. In a thin
+  changes read prices from a week before the last snapshot (`TILE_REACH`), before the hourly
+  chart's first candle, so they're the same on every chart. A change starts from the newest
+  price at least that long before, up to six hours older for snapshots missed
+  (`CHANGE_SLACK`); with none, as when the item wasn't on sale then, it says so. In a thin
   market (`market::thin`: under 5 auctions now or 10 sold a day) the two changes are muted and
   marked "thin market", left out of the link preview, and the time of day isn't drawn.
 - Candles (`zesquad_core::candles`) of the median: hourly over the last 7 days, daily over 90,
