@@ -2553,8 +2553,20 @@ async fn only_working_discord_webhooks_are_kept() {
         let page = r.text().await.unwrap();
         assert!(page.contains(says), "{url}: {page}");
         assert!(page.contains("Post to Discord"), "{page}");
+        // The browser goes to the field, with the error under it; the URL may be a secret.
+        let field = page.split("<input name=\"webhook\"").nth(1).unwrap();
+        let field = field.split('>').next().unwrap();
+        assert!(field.ends_with(" autofocus"), "{field}");
+        assert!(
+            field.contains("aria-describedby=\"discord-error\""),
+            "{field}"
+        );
+        assert!(page.contains("id=\"discord-error\""), "{page}");
+        assert!(!page.contains(url), "{page}");
     }
     assert_eq!(app.fake.discord_messages(), Vec::<String>::new());
+    let (_, page) = app.get(&format!("{squad}/settings")).await;
+    assert!(!page.contains(" autofocus"), "only after an error: {page}");
 }
 
 #[tokio::test]
