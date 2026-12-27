@@ -1,10 +1,15 @@
 use std::collections::HashMap;
 
+use laravel::model::JoinRow;
+use laravel::time::Timestamp;
 use zesquad_core::auctions;
 use zesquad_core::candles::Reading;
 use zesquad_core::time_of_day::{Compared, Point};
 
-use super::{AuctionDay, AuctionHouse, AuctionSnapshot, Item};
+use super::{
+    AuctionDay, AuctionDayPrice, AuctionDaySale, AuctionHouse, AuctionPrice, AuctionSale,
+    AuctionSnapshot, Item,
+};
 
 /// One item's prices and sales in a house, for its charts.
 #[derive(Debug, Default)]
@@ -26,6 +31,9 @@ pub struct AuctionHours {
     /// reached, an hour at a time.
     pub reached: Vec<(i64, u64)>,
 }
+
+/// A day, its median, lowest and highest median, lowest listing, units on sale and units sold.
+type DayRow = (i64, u64, u64, u64, u64, u64, Option<u64>);
 
 impl AuctionHistory {
     /// `item`'s history in `house` since `since`: snapshots as far back as they're kept,
@@ -61,34 +69,44 @@ impl AuctionHistory {
         item: &Item,
         (first, last): (i64, i64),
     ) -> laravel::Result<()> {
-        let days = AuctionDay::auction_house_id.eq(house.id) & AuctionDay::day.between(first, last);
-        let sold: HashMap<i64, u64> = item
-            .day_sales()
-            .joined()
-            .query(|query| query.filter(days.clone()))
-            .get()
-            .await?
-            .into_iter()
-            .map(|day| (day.id, day.join.sold))
-            .collect();
-        let days = item
+        // One read by key for both, not a model per day and table.
+        let days: Vec<DayRow> = house
             .days()
-            .joined()
-            .query(|query| query.filter(days).order_by(AuctionDay::day))
+            .filter(AuctionDay::day.between(first, last))
+            .join(
+                AuctionDayPrice::TABLE,
+                AuctionDayPrice::auction_day_id.eq(AuctionDay::id)
+                    & AuctionDayPrice::item_id.eq(item.id),
+            )
+            .left_join(
+                AuctionDaySale::TABLE,
+                AuctionDaySale::auction_day_id.eq(AuctionDay::id)
+                    & AuctionDaySale::item_id.eq(item.id),
+            )
+            .order_by(AuctionDay::day)
+            .select_column(AuctionDay::day)
+            .add_select((
+                AuctionDayPrice::median_price,
+                AuctionDayPrice::low_price,
+                AuctionDayPrice::max_price,
+                AuctionDayPrice::min_price,
+                AuctionDayPrice::quantity,
+                AuctionDaySale::sold,
+            ))
             .get()
             .await?;
 
-        for day in days {
-            let at = day.day * auctions::DAY;
+        for (day, median, low, high, lowest, quantity, sold) in days {
+            let at = day * auctions::DAY;
             self.readings.push(Reading {
                 at,
-                median: day.join.median_price,
-                low: day.join.low_price,
-                high: day.join.max_price,
-                lowest: day.join.min_price,
-                quantity: day.join.quantity,
+                median,
+                low,
+                high,
+                lowest,
+                quantity,
             });
-            self.sales.extend(sold.get(&day.id).map(|&sold| (at, sold)));
+            self.sales.extend(sold.map(|sold| (at, sold)));
         }
 
         Ok(())
@@ -100,36 +118,41 @@ impl AuctionHistory {
         item: &Item,
         since: i64,
     ) -> laravel::Result<()> {
-        let snapshots =
-            AuctionSnapshot::auction_house_id.eq(house.id) & AuctionSnapshot::since(since)?;
-        let sold: HashMap<i64, u64> = item
-            .sales()
-            .joined()
-            .query(|query| query.filter(snapshots.clone()))
-            .get()
-            .await?
-            .into_iter()
-            .map(|snapshot| (snapshot.id, snapshot.join.sold))
-            .collect();
-        let snapshots = item
+        let snapshots: Vec<(Timestamp, u64, u64, u64, Option<u64>)> = house
             .snapshots()
-            .joined()
-            .query(|query| query.filter(snapshots).oldest(AuctionSnapshot::taken_at))
+            .filter(AuctionSnapshot::since(since)?)
+            .join(
+                AuctionPrice::TABLE,
+                AuctionPrice::auction_snapshot_id.eq(AuctionSnapshot::id)
+                    & AuctionPrice::item_id.eq(item.id),
+            )
+            .left_join(
+                AuctionSale::TABLE,
+                AuctionSale::auction_snapshot_id.eq(AuctionSnapshot::id)
+                    & AuctionSale::item_id.eq(item.id),
+            )
+            .oldest(AuctionSnapshot::taken_at)
+            .select_column(AuctionSnapshot::taken_at)
+            .add_select((
+                AuctionPrice::median_price,
+                AuctionPrice::min_price,
+                AuctionPrice::quantity,
+                AuctionSale::sold,
+            ))
             .get()
             .await?;
 
-        for snapshot in snapshots {
-            let at = snapshot.taken_at.as_second();
+        for (taken_at, median, lowest, quantity, sold) in snapshots {
+            let at = taken_at.as_second();
             self.readings.push(Reading {
                 at,
-                median: snapshot.join.median_price,
-                low: snapshot.join.median_price,
-                high: snapshot.join.median_price,
-                lowest: snapshot.join.min_price,
-                quantity: snapshot.join.quantity,
+                median,
+                low: median,
+                high: median,
+                lowest,
+                quantity,
             });
-            self.sales
-                .extend(sold.get(&snapshot.id).map(|&sold| (at, sold)));
+            self.sales.extend(sold.map(|sold| (at, sold)));
         }
 
         Ok(())
