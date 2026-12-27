@@ -35,6 +35,8 @@ struct Fake {
     gate: Arc<tokio::sync::RwLock<()>>,
     /// Character lookups answer 503.
     down: Arc<AtomicBool>,
+    /// The known character and guild answer 404.
+    gone: Arc<AtomicBool>,
     /// Auction dumps asked for, as `region/house[/commodities]`, with ` if-modified-since`
     /// for conditional requests.
     auction_requests: Arc<std::sync::Mutex<Vec<String>>>,
@@ -467,7 +469,7 @@ fn fake_character(
     else {
         return not_found;
     };
-    if key != KNOWN || !in_eu {
+    if key != KNOWN || !in_eu || fake.gone.load(Ordering::SeqCst) {
         return not_found;
     }
     let path = format!(
@@ -773,7 +775,7 @@ async fn fake_guild(
         )
             .into_response();
     }
-    if fixture_name.is_empty() || !in_eu {
+    if fixture_name.is_empty() || !in_eu || fake.gone.load(Ordering::SeqCst) {
         return (
             StatusCode::NOT_FOUND,
             r#"{"code":404,"type":"BLZWEBAPI00000404","detail":"Not Found"}"#,
@@ -1756,6 +1758,30 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
     assert_eq!(app.fake.discord_messages().len(), 3);
 }
 
+#[tokio::test]
+async fn a_level_up_is_posted_after_the_armory_lost_a_character_for_a_while() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let refresh = format!("{squad}/characters/{}/refresh", member_id(&page, 0));
+    app.discord_messages(2).await;
+
+    app.fake.gone.store(true, Ordering::SeqCst);
+    app.post(&refresh, &[]).await;
+    app.wait_for(&squad, "Not on the Armory").await;
+    app.fake.gone.store(false, Ordering::SeqCst);
+    app.fake.level.store(27, Ordering::SeqCst);
+    app.post(&refresh, &[]).await;
+    assert_eq!(
+        app.discord_messages(3).await[2],
+        "Aldric Thornwood reached level 27"
+    );
+}
+
 impl App {
     /// Refreshes a character and waits until its lookups are done and anything they'd post
     /// would have been posted.
@@ -2609,6 +2635,71 @@ async fn armory_details_stay_while_refreshing_and_after_a_failure() {
             "missing {shown:?} in {character}"
         );
     }
+}
+
+#[tokio::test]
+async fn armory_details_stay_when_the_armory_no_longer_finds_a_character() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    // One it never knew, for the order: without details, those go last.
+    app.add(&squad, "Abel-Unknown", "").await;
+    app.wait_for(&squad, "check the spelling").await;
+    app.add(&squad, "Aldric-Thornwood", "raid").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let member = member_id(&page, 0);
+    let path = character_page(&page, 0);
+    let (_, character) = app.get(&path).await;
+    let card = og_image(&character);
+    // A moment later, so an old answer can be told from a new one.
+    let db = app.db().await;
+    sqlx::query("UPDATE armory SET fetched_at = fetched_at - 7200")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    app.fake.gone.store(true, Ordering::SeqCst);
+    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+        .await;
+    app.wait_for(&squad, "Not on the Armory right now").await;
+    let (_, page) = app.get(&format!("{squad}?sort=name")).await;
+    assert_eq!(member_names(&page), ["Aldric", "Abel"], "{page}");
+    let row = page.split("id=\"member-").nth(1).unwrap();
+    for shown in [
+        "Level 26",
+        "Rogue",
+        "Order of the Lantern",
+        "what it said before",
+        // It may have another name now.
+        &format!("action=\"{squad}/characters/{member}/name\""),
+    ] {
+        assert!(row.contains(shown), "missing {shown:?} in {row}");
+    }
+    for hidden in [
+        "check the spelling",
+        // Nothing new came, and Blizzard's own page has nothing to show either.
+        ">updated ",
+        "/armory/character/",
+    ] {
+        assert!(!row.contains(hidden), "{hidden:?} in {row}");
+    }
+    // Its automatic tags still filter the roster.
+    let (_, rogues) = app.get(&format!("{squad}?tag=rogue")).await;
+    assert_eq!(member_names(&rogues), ["Aldric"], "{rogues}");
+
+    let (_, character) = app.get(&path).await;
+    for shown in [
+        "Not on the Armory right now",
+        "what it said before",
+        "Red Defias Mask",
+        "Added to Raiders at level 26",
+    ] {
+        assert!(
+            character.contains(shown),
+            "missing {shown:?} in {character}"
+        );
+    }
+    assert!(!character.contains("updated "), "{character}");
+    assert_eq!(og_image(&character), card, "the same preview card");
 }
 
 #[tokio::test]
@@ -8887,6 +8978,32 @@ async fn unknown_guilds_are_404() {
     for bad in ["/g/xx/spark", "/g/eu/a--b", "/g/eu/a.b", "/g/eu/-x"] {
         assert_eq!(app.get(bad).await.0, StatusCode::NOT_FOUND, "{bad}");
     }
+}
+
+#[tokio::test]
+async fn a_guild_the_armory_no_longer_finds_keeps_its_roster() {
+    let app = app(true).await;
+    let path = format!("/g/eu/{GUILD}");
+    let page = app.wait_for(&path, "Brannoc").await;
+    let card = og_image(&page);
+
+    // Two hours on, the Armory answers 404. Opening another guild wakes the sync.
+    app.fake.gone.store(true, Ordering::SeqCst);
+    sqlx::query("UPDATE guilds SET fetched_at = fetched_at - 7200")
+        .execute(&app.db().await)
+        .await
+        .unwrap();
+    app.get("/g/eu/no-such-guild").await;
+    let page = app.wait_for(&path, "Not on the Armory right now").await;
+    assert_eq!(app.get(&path).await.0, StatusCode::OK);
+    assert_eq!(roster_rows(&page), 61);
+    assert!(page.contains("what it said before"), "{page}");
+    assert!(
+        !page.contains("Look for it in"),
+        "it was here, not in another region: {page}"
+    );
+    assert_eq!(og_image(&page), card, "the same preview card");
+    app.card(&card).await;
 }
 
 #[tokio::test]

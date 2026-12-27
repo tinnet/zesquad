@@ -47,7 +47,7 @@ erDiagram
   estimated from them (see Sales).
 - `armory_documents` keeps each endpoint's raw JSON from the last good fetch; the pages parse it
   the first time a character is shown after a fetch and keep the result in memory. Showing a new
-  field needs no refetch, and a failed fetch keeps the old data.
+  field needs no refetch, and a failed fetch or a 404 keeps the old data.
 - `armory_snapshots` keeps every version of those documents, and `armory_renders` every look
   (see Armory snapshots).
 
@@ -57,11 +57,14 @@ One task loops: fetch every due character, then sleep until woken (a character a
 refresh asked for) or a minute passes. Due means never fetched or asked for (`pending`),
 or older than the interval (found / not found), or a tenth of it after a failure.
 
-Per character it fetches the summary first; a 404 there marks the character not found. Then
-media, equipment, specializations, professions and, for hunters, hunter pets. A 404 on one of
-those is skipped; any other error marks the whole fetch failed. The app token is cached until
-five minutes before it expires (halfway, for one that lives shorter), and a 401 gets one retry
-with a new token; a second 401 fails the fetch.
+Per character it fetches the summary first; a 404 there marks the character not found. That
+doesn't mean it's gone (see `docs/battlenet-api.md`), so one the Armory answered for before keeps
+its last data: the pages show it, saying it's from before, and the next good fetch is compared
+with it, so a level gained in between is still news. Then media, equipment, specializations,
+professions and, for hunters, hunter pets. A 404 on one of those is skipped; any other error
+marks the whole fetch failed. The app token is cached until five minutes before it expires
+(halfway, for one that lives shorter), and a 401 gets one retry with a new token; a second 401
+fails the fetch.
 
 ### Armory snapshots
 
@@ -106,13 +109,14 @@ whole roster at once, even 800 members (about 650 KB).
 
 The first time anyone opens a guild it's added to `guilds` as pending and the Armory sync is
 woken; the page polls itself (htmx, `hx-select`) until it's there. Opening guilds nobody opened
-before counts towards a limit of its own (10 an hour per client), so links can't make the
-server fetch any number of guilds. After that the sync refreshes a guild like a character
-(same interval and `refresh::is_due`), but only while someone opened its page in the last 7
-days (`viewed_at`, written at most hourly). A 404 on the guild shows "not on the Armory" with a
-404 status, and links to the same slug in the other regions. Until the Armory has named the
-guild, the page is titled with a guess from the slug (`Slug::name_guess`: `order-of-the-lantern`
-is "Order of the Lantern"), marked as from the link.
+before counts towards a limit of its own (10 an hour per client), so links can't make the server
+fetch any number of guilds. After that the sync refreshes a guild like a character (same interval
+and `refresh::is_due`), but only while someone opened its page in the last 7 days (`viewed_at`,
+written at most hourly). A 404 on the guild shows "not on the Armory" with a 404 status, and
+links to the same slug in the other regions; a guild the Armory answered for before keeps its
+last roster, with a line saying so. Until the Armory has named the guild, the page is titled with
+a guess from the slug (`Slug::name_guess`: `order-of-the-lantern` is "Order of the Lantern"),
+marked as from the link.
 
 The roster is parsed once per fetch, off the async threads, and kept in memory
 (`db::GuildCache`, the same kind of cache as the characters'). Searching, the filters (class,
@@ -445,11 +449,11 @@ character loses the automatic tag. Since tags aren't all in the database, the ro
 by tag after loading the squad.
 
 A typed tag's key the squad already has keeps the spelling it was first given there: adding
-`TANK` where there's a `tank` adds `tank` (`db::insert_tag`). Other squads keep their own. Tags added to a
-character that are too long are reported in its row, open, with what was typed kept to
-shorten; the others are added (`split_tags`). A character the Armory hasn't answered for can
-have its name fixed in its row (`/s/{squad}/characters/{id}/name`): same row, tags and page,
-counted as added then.
+`TANK` where there's a `tank` adds `tank` (`db::insert_tag`). Other squads keep their own. Tags
+added to a character that are too long are reported in its row, open, with what was typed kept to
+shorten; the others are added (`split_tags`). A character the Armory hasn't answered for, or no
+longer finds, can have its name fixed in its row (`/s/{squad}/characters/{id}/name`): same row,
+tags and page, counted as added then.
 
 On the roster, a character's row shows only its typed tags; the automatic ones are the words
 of its line (race, class, faction), which link to the roster filtered by them. The filter shows
