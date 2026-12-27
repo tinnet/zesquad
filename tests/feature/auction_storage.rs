@@ -1,6 +1,6 @@
 //! How the houses' snapshots are kept, condensed and pruned.
 
-use zesquad::models::{AuctionListings, PricePoint, Turnover};
+use zesquad::models::{PricePoint, Turnover};
 use zesquad_core::auctions::{DAY, ItemPrices, Snapshot};
 use zesquad_core::sales::{ItemSales, Sales};
 
@@ -154,16 +154,16 @@ async fn finished_days_are_condensed_and_old_snapshots_pruned() {
             .len(),
         1
     );
-    let left: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM auction_snapshots")
+    let left: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM auction_prices")
         .fetch_one(&db)
         .await
         .unwrap();
     assert_eq!(left.0, 1);
-    let times: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM auction_snapshot_times")
+    let times: (i64,) = sqlx::query_as("SELECT COUNT(*) FROM auction_snapshots")
         .fetch_one(&db)
         .await
         .unwrap();
-    assert_eq!(times.0, 1, "snapshot times are pruned with the snapshots");
+    assert_eq!(times.0, 1, "snapshots are pruned with their prices");
     assert_eq!(
         db::daily_auctions(&db, Region::Eu, 110, 20_000)
             .await
@@ -194,12 +194,9 @@ async fn sales_are_kept_with_their_snapshot_then_condensed() {
             seconds: 3_600,
             items,
         });
-        let listings = AuctionListings {
-            taken: at - 60,
-            listings: vec![u8::try_from(i).unwrap()],
-        };
         let turnover = Turnover {
-            listings: &listings,
+            taken_at: at - 60,
+            listings: vec![u8::try_from(i).unwrap()],
             sales: sales.as_ref(),
         };
         let snapshot = snapshot(i as u64, 10);
@@ -214,10 +211,8 @@ async fn sales_are_kept_with_their_snapshot_then_condensed() {
     );
     // A repeat of the last auctions keeps nothing new.
     let turnover = Turnover {
-        listings: &AuctionListings {
-            taken: first_day + DAY + 3_540,
-            listings: vec![9],
-        },
+        taken_at: first_day + DAY + 3_540,
+        listings: vec![9],
         sales: Some(&Sales {
             seconds: 3_600,
             items: vec![sold(2589, 99, 990)],
@@ -257,11 +252,13 @@ async fn sales_are_kept_with_their_snapshot_then_condensed() {
     db::condense_auctions(&db, Region::Eu, 110, first_day + 8 * DAY, 7)
         .await
         .unwrap();
-    let daily: Vec<(i64, u32, i64, i64)> =
-        sqlx::query_as("SELECT day, item, sold, value FROM auction_daily_sales ORDER BY day, item")
-            .fetch_all(&db)
-            .await
-            .unwrap();
+    let daily: Vec<(i64, u32, i64, i64)> = sqlx::query_as(
+        "SELECT day, item_id, sold, value FROM auction_day_sales
+         JOIN auction_days ON auction_days.id = auction_day_id ORDER BY day, item_id",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
     assert_eq!(
         daily,
         [

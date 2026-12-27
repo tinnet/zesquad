@@ -428,10 +428,13 @@ async fn the_overview_says_how_fresh_it_is_and_shows_more_when_asked() {
     assert!(toggle.contains(r#"href="/auctions?region=eu&amp;faction=alliance#list-biggest""#));
 
     // Narrowed to houses without any snapshot, there's no freshness to tell.
-    sqlx::query("DELETE FROM auction_snapshot_times WHERE region = 'eu' AND house IN (111, 113)")
-        .execute(&db)
-        .await
-        .unwrap();
+    for house in [111, 113] {
+        sqlx::query("DELETE FROM auction_snapshots WHERE auction_house_id = ?")
+            .bind(db::house_row(&db, Region::Eu, house).await)
+            .execute(&db)
+            .await
+            .unwrap();
+    }
     let (_, page) = app
         .get("/auctions?region=eu&ruleset=pve&faction=alliance")
         .await;
@@ -626,21 +629,17 @@ async fn an_item_has_a_page_with_its_price_as_candles() {
     let db = app.db().await;
     seed_overview(&db).await;
     // Only these sales in Horde PvP: an hour into yesterday, 7 of 2589.
+    let house = db::house_row(&db, Region::Eu, 113).await;
     for delete in [
-        "DELETE FROM auction_sales WHERE house = 113",
-        "DELETE FROM auction_daily_sales WHERE house = 113",
+        "DELETE FROM auction_sales WHERE auction_snapshot_id IN
+         (SELECT id FROM auction_snapshots WHERE auction_house_id = ?)",
+        "DELETE FROM auction_day_sales WHERE auction_day_id IN
+         (SELECT id FROM auction_days WHERE auction_house_id = ?)",
     ] {
-        sqlx::query(delete).execute(&db).await.unwrap();
+        sqlx::query(delete).bind(house).execute(&db).await.unwrap();
     }
     let yesterday = db::now().div_euclid(DAY) * DAY - DAY;
-    sqlx::query(
-        "INSERT INTO auction_sales (region, house, at, item, sold, value)
-         VALUES ('eu', 113, ?, 2589, 7, 3150)",
-    )
-    .bind(yesterday + 3_600)
-    .execute(&db)
-    .await
-    .unwrap();
+    db::sale(&db, 113, yesterday + 3_600, 2589, (7, 3_150, 0)).await;
     let candles = |page: &str| -> Vec<String> {
         page.split("<g class=\"bar ")
             .skip(1)
@@ -694,18 +693,19 @@ async fn an_item_has_a_page_with_its_price_as_candles() {
     );
 
     // Daily, the first day comes from its condensed prices once its snapshots are gone.
-    sqlx::query(
-        "DELETE FROM auction_snapshot_times WHERE region = 'eu' AND house = 113 AND at < ?",
-    )
-    .bind(yesterday)
-    .execute(&db)
-    .await
-    .unwrap();
+    sqlx::query("DELETE FROM auction_snapshots WHERE auction_house_id = ? AND taken_at < ?")
+        .bind(house)
+        .bind(db::time(yesterday))
+        .execute(&db)
+        .await
+        .unwrap();
     // Its median went as low as 80c and as high as 1s 30c in between.
     sqlx::query(
-        "UPDATE auction_daily SET low_price = 80, max_price = 130
-         WHERE region = 'eu' AND house = 113 AND day = ? AND item = 2589",
+        "UPDATE auction_day_prices SET low_price = 80, max_price = 130
+         WHERE item_id = 2589 AND auction_day_id =
+         (SELECT id FROM auction_days WHERE auction_house_id = ? AND day = ?)",
     )
+    .bind(house)
     .bind(yesterday.div_euclid(DAY) - 1)
     .execute(&db)
     .await
@@ -967,7 +967,7 @@ async fn a_thin_market_is_drawn_without_confidence() {
 
     // Only the 3 sold in the hour to 05:00 CET a day: too few buyers for its hours or its
     // moves to mean much. The moves are muted and say so; the hours aren't drawn.
-    sqlx::query("DELETE FROM auction_sales WHERE item = 2589 AND sold = 1")
+    sqlx::query("DELETE FROM auction_sales WHERE item_id = 2589 AND sold = 1")
         .execute(&db)
         .await
         .unwrap();
@@ -1739,9 +1739,7 @@ async fn the_auction_overview_is_ranked_once_until_its_data_changes() {
         ranked: changed,
         ..first.clone()
     };
-    db::store_ranking(&db, Region::Eu, &edited, now)
-        .await
-        .unwrap();
+    db::store_ranking(&db, Region::Eu, &edited).await.unwrap();
     let (_, page) = app.get("/auctions").await;
     assert!(
         gaps(&page).contains("PvE houses 10c 70c"),
@@ -1778,9 +1776,7 @@ async fn the_auction_overview_is_ranked_once_until_its_data_changes() {
             ..stored().await.unwrap()
         },
     ] {
-        db::store_ranking(&db, Region::Eu, &broken, now)
-            .await
-            .unwrap();
+        db::store_ranking(&db, Region::Eu, &broken).await.unwrap();
         assert!(db::refresh_ranking(&db, Region::Eu).await.unwrap());
     }
 }
@@ -2131,14 +2127,7 @@ async fn sales_are_estimated_from_auctions_gone_by_the_next_dump() {
     let (_, page) = app.get("/auctions?q=made-up").await;
     assert!(!page.contains("sold a day"), "{page}");
     for hour in 1..=5 {
-        sqlx::query(
-            "INSERT INTO auction_snapshot_times (region, house, at, items, compared)
-             VALUES ('eu', 110, ?, 0, 3600)",
-        )
-        .bind(db::now() - hour * 3_600)
-        .execute(&db)
-        .await
-        .unwrap();
+        db::compared(&db, 110, db::now() - hour * 3_600, None).await;
     }
 
     // A search says about how many sell a day: 8 in 6 hours is 32.
@@ -2500,11 +2489,11 @@ async fn a_crafted_items_page_prices_its_reagents() {
         (14342, "Mooncloth", serde_json::json!({})),
     ] {
         sqlx::query(
-            "INSERT INTO items (id, fetched_at, source, name, quality, json)
+            "INSERT INTO items (id, fetched_at, source, name, quality, document)
              VALUES (?, ?, 'forever', ?, 'COMMON', ?)",
         )
         .bind(id)
-        .bind(db::now())
+        .bind(db::time(db::now()))
         .bind(name)
         .bind(json.to_string())
         .execute(&db)

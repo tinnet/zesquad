@@ -295,16 +295,7 @@ pub async fn seed_listings(
             }),
     );
     let packed = zstd::bulk::compress(&sales::encode(&listings), 3).unwrap();
-    sqlx::query(
-        "INSERT OR REPLACE INTO auction_listings (region, house, taken, listings)
-         VALUES ('eu', ?, ?, ?)",
-    )
-    .bind(house)
-    .bind(taken)
-    .bind(packed)
-    .execute(db)
-    .await
-    .unwrap();
+    db::replace_listings(db, house, taken, packed).await;
 }
 
 /// Stores item details: id, name, trade goods subclass (if any) and the rest of the document.
@@ -314,11 +305,12 @@ pub async fn seed_items(
 ) {
     for (id, name, subclass, json) in items {
         sqlx::query(
-            "INSERT INTO items (id, fetched_at, source, name, quality, class_id, subclass_id, json)
+            "INSERT INTO items
+             (id, fetched_at, source, name, quality, class_id, subclass_id, document)
              VALUES (?, ?, 'forever', ?, 'COMMON', ?, ?, ?)",
         )
         .bind(id)
-        .bind(db::now())
+        .bind(db::time(db::now()))
         .bind(name)
         .bind(subclass.map(|_| 7))
         .bind(subclass)
@@ -404,26 +396,9 @@ pub async fn seed_hours(db: &sqlx::SqlitePool, today: i64) {
             .unwrap();
         let (item, house) = if cet == 5 { (3, 97) } else { (1, 39) };
         for (id, sold) in [(2589, item), (2318, house)] {
-            sqlx::query(
-                "INSERT INTO auction_sales (region, house, at, item, sold, value)
-                 VALUES ('eu', 113, ?, ?, ?, 1)",
-            )
-            .bind(at)
-            .bind(id)
-            .bind(sold)
-            .execute(db)
-            .await
-            .unwrap();
+            db::sale(db, 113, at, id, (sold, 1, 0)).await;
         }
-        sqlx::query(
-            "UPDATE auction_snapshot_times SET compared = 3600, sold = ?
-             WHERE region = 'eu' AND house = 113 AND at = ?",
-        )
-        .bind(item + house)
-        .bind(at)
-        .execute(db)
-        .await
-        .unwrap();
+        db::compared(db, 113, at, Some(item + house)).await;
     }
 }
 
@@ -481,13 +456,23 @@ pub async fn seed_overview(db: &sqlx::SqlitePool) {
     // EU Alliance PvE is a day behind: 4306 moved a lot there, but on an older day, so it
     // mustn't show among the last day's moves.
     let behind = today.div_euclid(DAY) - 2;
+    let house = db::house_row(db, Region::Eu, 111).await;
     for (day, median) in [(behind - 1, 10), (behind, 9_000)] {
+        let day = sqlx::query("INSERT INTO auction_days (auction_house_id, day) VALUES (?, ?)")
+            .bind(house)
+            .bind(day)
+            .execute(db)
+            .await
+            .unwrap()
+            .last_insert_rowid();
         sqlx::query(
-            "INSERT OR REPLACE INTO auction_daily
-             (region, house, day, item, min_price, median_price, max_price, quantity, snapshots)
-             VALUES ('eu', 111, ?, 4306, ?, ?, ?, 50, 24)",
+            "INSERT INTO auction_day_prices
+             (auction_day_id, item_id, min_price, median_price, low_price, max_price, quantity,
+              auctions, snapshots)
+             VALUES (?, 4306, ?, ?, ?, ?, 50, 0, 24)",
         )
         .bind(day)
+        .bind(median)
         .bind(median)
         .bind(median)
         .bind(median)
@@ -495,13 +480,12 @@ pub async fn seed_overview(db: &sqlx::SqlitePool) {
         .await
         .unwrap();
     }
-    sqlx::query(
-        "UPDATE auction_houses SET condensed_through = ? WHERE region = 'eu' AND house = 111",
-    )
-    .bind(behind)
-    .execute(db)
-    .await
-    .unwrap();
+    sqlx::query("UPDATE auction_houses SET condensed_through = ? WHERE id = ?")
+        .bind(behind)
+        .bind(house)
+        .execute(db)
+        .await
+        .unwrap();
     for (house, median) in [(111, 10), (114, 50)] {
         let snapshot = Snapshot {
             items: vec![price(2589, median, 60, 6)],
@@ -513,15 +497,7 @@ pub async fn seed_overview(db: &sqlx::SqlitePool) {
         // Six hours compared before it, 2589 selling 2 an hour on both sides: 48 a day.
         for hour in 1..=6 {
             let at = now - hour * 3_600;
-            sqlx::query(
-                "INSERT INTO auction_snapshot_times (region, house, at, items, compared)
-                 VALUES ('eu', ?, ?, 1, 3600)",
-            )
-            .bind(house)
-            .bind(at)
-            .execute(db)
-            .await
-            .unwrap();
+            db::compared(db, house, at, None).await;
             sold(db, house, at, 2589, 2).await;
         }
     }
@@ -529,18 +505,8 @@ pub async fn seed_overview(db: &sqlx::SqlitePool) {
 
 /// Records `n` of `item` sold in EU `house` in the comparison ending at `at`.
 pub async fn sold(db: &sqlx::SqlitePool, house: u32, at: i64, item: u32, n: u64) {
-    sqlx::query(
-        "INSERT INTO auction_sales (region, house, at, item, sold, value)
-         VALUES ('eu', ?, ?, ?, ?, ?)",
-    )
-    .bind(house)
-    .bind(at)
-    .bind(item)
-    .bind(i64::try_from(n).unwrap())
-    .bind(i64::try_from(n * 10).unwrap())
-    .execute(db)
-    .await
-    .unwrap();
+    let n = i64::try_from(n).unwrap();
+    db::sale(db, house, at, item, (n, n * 10, 0)).await;
 }
 
 /// An item page's tiles, in parts that a narrow tile breaks between rather than inside: the
@@ -665,47 +631,23 @@ pub async fn list_for_selling(
     high: u64,
 ) {
     sqlx::query(
-        "INSERT INTO items (id, fetched_at, source, name, quality, json)
+        "INSERT INTO items (id, fetched_at, source, name, quality, document)
          VALUES (?, ?, 'forever', ?, 'COMMON', '{}')",
     )
     .bind(item)
-    .bind(db::now())
+    .bind(db::time(db::now()))
     .bind(name)
     .execute(db)
     .await
     .unwrap();
     let packed =
         zstd::stream::encode_all(zesquad_core::sales::encode(listings).as_slice(), 0).unwrap();
-    sqlx::query(
-        "INSERT OR REPLACE INTO auction_listings (region, house, taken, listings)
-         VALUES ('eu', 110, ?, ?)",
-    )
-    .bind(db::now())
-    .bind(packed)
-    .execute(db)
-    .await
-    .unwrap();
+    db::replace_listings(db, 110, db::now(), packed).await;
     for hour in 1..=6 {
         let at = db::now() - hour * 3_600;
-        sqlx::query(
-            "INSERT OR IGNORE INTO auction_snapshot_times (region, house, at, items, compared, sold)
-             VALUES ('eu', 110, ?, 1, 3600, 2)",
-        )
-        .bind(at)
-        .execute(db)
-        .await
-        .unwrap();
-        sqlx::query(
-            "INSERT INTO auction_sales (region, house, at, item, sold, value, high)
-             VALUES ('eu', 110, ?, ?, 2, ?, ?)",
-        )
-        .bind(at)
-        .bind(item)
-        .bind(i64::try_from(2 * high).unwrap())
-        .bind(i64::try_from(high).unwrap())
-        .execute(db)
-        .await
-        .unwrap();
+        let high = i64::try_from(high).unwrap();
+        db::compared(db, 110, at, Some(2)).await;
+        db::sale(db, 110, at, item, (2, 2 * high, high)).await;
     }
 }
 
