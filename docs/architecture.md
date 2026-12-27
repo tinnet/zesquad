@@ -654,8 +654,9 @@ return to in a short-lived cookie (`zesquad_login`, path `/auth`) and redirects 
 throws the token away. A session is a random token in `zesquad_user` (HttpOnly,
 `SameSite=Lax`, `Secure` when the public URL is HTTPS); `sessions` keeps its SHA-256, so the
 database alone can't log anyone in. Sessions last 30 days and are extended when used in their
-second half (`login::load`, a middleware that also puts the user in the request). **Log out**
-ends both this session and the shared-password one. `/account` shows your BattleTag and lets you log out
+second half (`login::load`, a middleware that also puts the user in the request). The renewed
+cookie waits for the next page when the answer is one shared caches may keep (a card) or logs
+someone in or out. **Log out** ends both this session and the shared-password one. `/account` shows your BattleTag and lets you log out
 everywhere (every session of yours deleted) or delete your account (the `users` row, and
 through foreign keys everything hanging off it; squads you own are handed on, see below). `/privacy`, linked from every page, lists
 everything zesquad keeps.
