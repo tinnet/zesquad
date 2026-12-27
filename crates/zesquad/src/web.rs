@@ -183,7 +183,8 @@ impl SquadAccess {
         // old copy would still grant everyone an open squad's rights.
         if let (Some(_), Some(user), Visibility::Open) = (&state.login, user, squad.visibility) {
             if db::claim(&state.db, &squad.id, user.id).await? {
-                tracing::info!(user = user.id, squad = squad.id, "claimed a squad");
+                // Not which squad: its id is the link to it.
+                tracing::info!(user = user.id, "claimed a squad");
             }
             squad = db::squad(&state.db, id).await?.ok_or(AppError::NotFound)?;
         }
@@ -1967,7 +1968,7 @@ async fn join(
         return Ok(login_first(&state, &nav));
     };
     db::join(&state.db, &squad.id, user.id).await?;
-    tracing::info!(user = user.id, squad = squad.id, "joined a squad");
+    tracing::info!(user = user.id, "joined a squad");
     Ok(Redirect::to(&squad_path(&squad.id)).into_response())
 }
 
@@ -2022,7 +2023,7 @@ async fn leave(
 
 async fn delete_squad(State(state): State<AppState>, CanOwn(access): CanOwn) -> Result<Redirect> {
     db::delete_squad(&state.db, &access.squad.id).await?;
-    tracing::info!(squad = access.squad.id, "squad deleted");
+    tracing::info!("squad deleted");
     Ok(Redirect::to("/squads"))
 }
 

@@ -82,6 +82,8 @@ impl Discord {
         let response = request
             .send()
             .await
+            // reqwest's errors carry the URL, which here holds the webhook's token.
+            .map_err(reqwest::Error::without_url)
             .with_context(|| format!("posting to Discord {hook}"))?;
         let status = response.status();
         anyhow::ensure!(status.is_success(), "Discord {hook} answered {status}");
@@ -111,6 +113,7 @@ impl Discord {
         let response = request
             .send()
             .await
+            .map_err(reqwest::Error::without_url)
             .with_context(|| format!("editing a message of Discord {hook}"))?;
         let status = response.status();
         anyhow::ensure!(status.is_success(), "Discord {hook} answered {status}");
