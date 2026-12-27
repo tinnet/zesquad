@@ -491,8 +491,10 @@ While any character shown is still pending, the list of characters (`#roster-lis
 the summary and the rows, not the box for adding) polls itself every 3 seconds. `static/roster.js`
 decides what may replace what: a poll waits, and one already asked for is dropped, while a form is
 under way or a character's Details is open; a form's answer always comes in, and a second form is
-sent once the first is answered. Armory filters opened by hand, a name being typed and the
-keyboard's place in the list survive a poll.
+sent once the first is answered. Armory filters opened by hand and a name being typed survive
+both, and so do open Details when only tags changed. `static/keyboard.js` puts the keyboard back
+where it was after either, or beside what's gone; each row's id (`member-<id>`, and
+`colour-<tag>` on the settings page) tells it which row that was.
 
 Static files are served under `/static/<version>/` with a one-year cache in release builds, so a
 new version is never stuck behind old CSS.

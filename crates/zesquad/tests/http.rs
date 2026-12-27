@@ -2585,9 +2585,11 @@ async fn polling_leaves_the_box_for_adding_alone() {
         assert!(attributes.contains(attribute), "{attribute}: {attributes}");
     }
     assert!(rows.contains("hx-target=\"#roster\""), "{rows}");
-    // The script that keeps polls and forms out of each other's way is on the page.
+    // The scripts that keep polls and forms out of each other's way, and the keyboard where it
+    // was, are on the page.
     let (_, page) = app.get(&squad).await;
     assert!(page.contains("/roster.js\""), "{page}");
+    assert!(page.contains("/keyboard.js\""), "{page}");
     let (_, polled) = app.get(&format!("{squad}/roster")).await;
     assert!(polled.contains("<div id=\"roster-list\""), "{polled}");
 
@@ -3091,6 +3093,9 @@ async fn picking_and_resetting_tag_colours() {
         colours(&page).contains(">Reset<"),
         "a picked colour can be reset: {page}"
     );
+    // keyboard.js finds the row again by its id once the colours are swapped in.
+    assert!(colours(&page).contains("<li id=\"colour-raid\">"), "{page}");
+    assert!(page.contains("/keyboard.js\""), "{page}");
     assert!(
         !app.get(&other).await.1.contains("#3fc7eb"),
         "colours are per squad"
