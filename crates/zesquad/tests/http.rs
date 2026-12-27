@@ -4627,9 +4627,19 @@ async fn every_page_links_the_privacy_page() {
     assert!(front.contains("href=\"/privacy\""), "{front}");
     let (status, privacy) = app.get("/privacy").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(privacy.contains("account id") && privacy.contains("zesquad_recent"));
+    assert!(privacy.contains("account id"));
+    for cookie in ["user", "login", "recent", "theme", "house", "tz"] {
+        assert!(privacy.contains(&format!("zesquad_{cookie}<")), "{cookie}");
+    }
+    assert!(!privacy.contains("zesquad_session"), "{privacy}");
     // Without logging in there's no account to see.
     assert_eq!(app.get("/account").await.0, StatusCode::NOT_FOUND);
+
+    // Only a site with a shared password has a cookie for it.
+    let app = app_with(false, Some(PASSWORD)).await;
+    let cookie = session(&log_in(&app, PASSWORD, "/").await);
+    let r = app.get_with("/privacy", &cookie).await;
+    assert!(r.text().await.unwrap().contains("zesquad_session"));
 }
 
 #[tokio::test]
