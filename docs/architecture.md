@@ -140,7 +140,9 @@ through the houses:
   is asked for with `If-Modified-Since` set to the `Last-Modified` of the one stored last
   (`auction_houses.items_modified` / `commodities_modified`); when both answer 304 nothing is
   downloaded or stored. When only one changed, the other is fetched again to make a whole
-  snapshot. As a backstop, a snapshot whose fingerprint (from the auction ids) matches the last
+  snapshot. A dump that suddenly lists nothing, in a house that had auctions of its kind (items or
+  commodities), counts as a failed fetch: nothing of it is stored, so it can't look like the
+  whole house selling out. As a backstop, a snapshot whose fingerprint (from the auction ids) matches the last
   one isn't stored again.
 - Finished UTC days are condensed into `auction_daily`: lowest price, the median, lowest and
   highest of the snapshots' medians, average units and auctions, number of snapshots. (The
@@ -403,8 +405,8 @@ The next snapshot is compared with them:
   (commodities or items) in the packed format's version 2; version 1 is still read, as items.
 
 The time between dumps is their `Last-Modified`, not our fetch times. Dumps are only compared
-when both were new (neither fetched again just to complete the snapshot) and at most two hours
-apart; past that, `LONG` auctions could have expired too. Sales go in `auction_sales` by item,
+when both are new (neither is the last one, fetched again just to complete the snapshot) and at
+most two hours apart; past that, `LONG` auctions could have expired too. Sales go in `auction_sales` by item,
 with the snapshot, and the time compared in `auction_snapshot_times.compared`, so sales read as
 a rate per day over however much was compared. Finished days are condensed into
 `auction_daily_sales` and `auction_days` and the rows pruned with the snapshots.
@@ -414,9 +416,10 @@ six hours compared (`zesquad_core::market::MIN_COMPARED`); the overview has Most
 
 ### Raw dumps
 
-With `ZESQUAD_ARCHIVE_DIR`, every dump Battle.net says is new is also kept as it was sent, for
-uses nobody has thought of yet (the snapshots drop single auctions, bids and item variants). A
-dump only fetched again to complete a snapshot isn't kept twice. Each is written, before it's
+With `ZESQUAD_ARCHIVE_DIR`, every new dump is also kept as it was sent, for uses nobody has
+thought of yet (the snapshots drop single auctions, bids and item variants). A dump only fetched
+again to complete a snapshot isn't kept twice, unless its `Last-Modified` says Battle.net
+published it in between: then it's new too. Each is written, before it's
 read (so a dump we can't read is kept too), as zstd-compressed JSON at
 `{region}/{house}/{YYYY-MM-DD}/{Last-Modified as 20261120T202348Z}-{items|commodities}.json.zst`
 (`zesquad_core::archive`); the fetch time stands in when Battle.net sends no `Last-Modified`.

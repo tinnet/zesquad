@@ -174,6 +174,16 @@ pub fn compare(before: &[Listing], after: &[Listing], seconds: i64) -> Option<Sa
     })
 }
 
+/// Whether one kind of auction, items or commodities, was listed before and isn't at all now. A
+/// live house never sells out of either, so such a dump is a mistake, not a house sold out.
+#[must_use]
+pub fn emptied(before: &[Listing], after: &[Listing]) -> bool {
+    [false, true].into_iter().any(|commodity| {
+        let lists = |dump: &[Listing]| dump.iter().any(|l| l.commodity == commodity);
+        lists(before) && !lists(after)
+    })
+}
+
 /// `units` over `seconds` as a rate per day; `None` without any time.
 #[must_use]
 #[allow(clippy::cast_precision_loss)] // counts far below 2^52
@@ -306,6 +316,23 @@ mod tests {
             time_left,
             commodity: false,
         }
+    }
+
+    #[test]
+    fn a_kind_no_longer_listed_at_all_is_a_mistake() {
+        let gear = listing(1, 7, 1, 100, TimeLeft::Long);
+        let herb = Listing {
+            commodity: true,
+            ..listing(2, 8, 20, 5, TimeLeft::Long)
+        };
+        assert!(emptied(&[gear, herb], &[]));
+        assert!(emptied(&[gear, herb], &[gear]));
+        assert!(emptied(&[gear, herb], &[herb]));
+        assert!(!emptied(&[gear, herb], &[gear, herb]));
+        // Nothing listed yet, or never of that kind.
+        assert!(!emptied(&[], &[]));
+        assert!(!emptied(&[gear], &[gear]));
+        assert!(!emptied(&[], &[gear, herb]));
     }
 
     #[test]
