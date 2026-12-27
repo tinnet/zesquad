@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use laravel::config::config;
+use laravel::time::Span;
 use serde::Serialize;
 use zesquad_core::armory::{Profession, Profile};
 use zesquad_core::card::{self, SquadCard};
@@ -13,7 +14,7 @@ use super::member::Who;
 use super::{CHANGES_DAYS, Colours, Member, TagChip, digest};
 use crate::config::services::BattleNet;
 use crate::links;
-use crate::models::{Armory, ArmoryCharacter, Character, Lookup, Squad, TagColour, UnixTime};
+use crate::models::{Armory, Character, Squad};
 use crate::services::profiles::Profiles;
 
 /// The tag and order a roster is looked at with.
@@ -120,15 +121,15 @@ pub struct Roster {
 }
 
 impl Roster {
-    /// A squad's roster as `view` asks.
+    /// A squad's roster as `view` asks. Loaded with [`Squad::load_roster`].
     pub async fn of(
         squad: &Squad,
         editable: bool,
         view: RosterView,
         form: Outcome,
     ) -> laravel::Result<Self> {
-        let colours = Colours(TagColour::of(squad).await?);
-        let members = members(squad, &colours).await?;
+        let colours = Colours::of(squad);
+        let members = members(&squad.characters, &colours).await?;
 
         Ok(Self::new(&squad.id, members, &colours, view, form).editable(editable))
     }
@@ -267,69 +268,55 @@ impl Roster {
     }
 }
 
-/// The squad's characters in the order they were added.
-async fn members(squad: &Squad, colours: &Colours) -> laravel::Result<Vec<Member>> {
-    let week_ago = UnixTime::now().0 - CHANGES_DAYS * 86_400;
-    let mut tags = Character::tags_in(squad).await?;
-    let mut lookups = Character::lookups_in(squad).await?;
-    let levels = ArmoryCharacter::levels_since(squad, week_ago).await?;
-    let mut members = Vec::new();
-    for character in Character::of(squad).await? {
-        let id = character.id;
-        let lookup = lookups.remove(&id);
-        let member = member(character, lookup, tags.remove(&id), colours).await?;
-        members.push(member.since_level(levels.get(&id).copied()));
-    }
+/// These characters of a squad, loaded as [`Squad::load_roster`] does.
+async fn members(characters: &[Character], colours: &Colours) -> laravel::Result<Vec<Member>> {
+    let mut armories = laravel::resolve::<Profiles>()
+        .await?
+        .of(characters.iter().map(|character| &*character.armory))
+        .await?;
+    let members = characters.iter().map(|character| {
+        let armory = armories.remove(&character.armory_character_id);
 
-    Ok(members)
+        Member::of(character, armory.unwrap_or_default(), colours)
+    });
+
+    Ok(members.collect())
 }
 
 impl Member {
-    /// One of a squad's characters, for its page.
-    pub async fn of(squad: &Squad, character: &Character) -> laravel::Result<Self> {
-        let week_ago = UnixTime::now().0 - CHANGES_DAYS * 86_400;
-        let colours = Colours(TagColour::of(squad).await?);
-        let tags = Character::tags_in(squad).await?.remove(&character.id);
-        let lookup = Character::lookups_in(squad).await?.remove(&character.id);
-        let levels = ArmoryCharacter::levels_since(squad, week_ago).await?;
-        let member = member(character.clone(), lookup, tags, &colours).await?;
+    /// One of a squad's characters, for its page. The squad's `coloured_tags` have to be loaded,
+    /// and the character with [`Character::load_member`].
+    pub async fn alone(squad: &Squad, character: &Character) -> laravel::Result<Self> {
+        let characters = std::slice::from_ref(character);
+        let members = members(characters, &Colours::of(squad)).await?;
 
-        Ok(member.since_level(levels.get(&character.id).copied()))
+        members
+            .into_iter()
+            .next()
+            .ok_or_else(|| laravel::Error::msg("one character makes one member"))
     }
-}
 
-async fn member(
-    character: Character,
-    lookup: Option<Lookup>,
-    tags: Option<Vec<(String, String)>>,
-    colours: &Colours,
-) -> laravel::Result<Member> {
-    let status = lookup.as_ref().map_or(Status::Pending, Lookup::status);
-    let fetched_at = lookup.as_ref().and_then(|l| l.fetched_at);
-    let armory = match (lookup, fetched_at) {
-        (Some(lookup), Some(at)) => {
-            laravel::resolve::<Profiles>()
-                .await?
-                .of(ArmoryCharacter::from(&character), (at.0, lookup.status))
-                .await?
-        }
-        // Never fetched, so nothing stored.
-        _ => Armory::default(),
-    };
-    let region = config()
-        .section::<BattleNet>()
-        .is_enabled()
-        .then_some(*character.region);
+    fn of(character: &Character, armory: Armory, colours: &Colours) -> Self {
+        let known = &character.armory;
+        let week_ago = laravel::now().timestamp() - Span::new().hours(CHANGES_DAYS * 24);
+        let tags = character.tags.iter();
+        let region = config()
+            .section::<BattleNet>()
+            .is_enabled()
+            .then_some(*known.region);
 
-    Ok(Member::new(
-        character.into(),
-        status,
-        fetched_at,
-        armory,
-        tags.unwrap_or_default(),
-        colours,
-        region,
-    ))
+        Self::new(
+            character.into(),
+            *known.status,
+            known.fetched_at,
+            armory,
+            tags.map(|tag| (tag.label.clone(), tag.key.clone()))
+                .collect(),
+            colours,
+            region,
+        )
+        .since_level(known.level_at(week_ago.max(character.added_at)))
+    }
 }
 
 /// Every tag on `members`, alphabetically, spelled the way it first appears: the typed ones,
@@ -405,7 +392,7 @@ struct Example {
 
 impl Example {
     fn member(self, id: i64) -> Member {
-        let now = UnixTime::now();
+        let now = laravel::now().timestamp();
         let (name, surname) = self.name;
         let profile = Profile {
             level: Some(self.level),
@@ -413,7 +400,7 @@ impl Example {
             class: Some(self.is.1.into()),
             faction: Some("ALLIANCE".into()),
             guild: self.guild.map(Into::into),
-            last_login_ms: Some((now.0 - self.hours_ago * 3600) * 1000),
+            last_login_ms: Some(now.as_millisecond() - self.hours_ago * 3_600_000),
             talents: self.talents.map(|(tree, n)| (tree.into(), n)).into(),
             professions: self
                 .professions

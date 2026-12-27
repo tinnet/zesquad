@@ -3,7 +3,6 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
-use laravel::db;
 use serde::Serialize;
 use serde_json::{Value, json};
 use zesquad_core::archive::Utc;
@@ -14,7 +13,7 @@ use zesquad_core::items::icon_url;
 
 use super::CHANGES_DAYS;
 use super::member::item;
-use crate::models::{ArmoryCharacter, Render, Snapshots, UnixTime};
+use crate::models::{ArmoryCharacter, ArmoryRender, Character, History, Item};
 
 /// The most talent points a tree can hold: all 51 a level 60 character has.
 const TALENT_TREE_MAX: u64 = 51;
@@ -48,12 +47,6 @@ struct Slot {
     tip: Option<Value>,
 }
 
-#[derive(db::FromRow)]
-struct Icon {
-    id: i64,
-    icon: i64,
-}
-
 impl Sheet {
     /// `new` are the ids of items first worn lately.
     pub async fn of(
@@ -61,7 +54,9 @@ impl Sheet {
         profile: &Profile,
         new: &HashSet<u64>,
     ) -> laravel::Result<Self> {
-        let icons = icons(profile).await?;
+        // The icons found so far.
+        let worn: Vec<u64> = profile.gear.iter().filter_map(|i| i.id).collect();
+        let icons = Item::icons(&worn).await?;
         let document = character.document(Endpoint::Equipment).await?;
         let mut tips: HashMap<String, ItemTip> = document
             .map_or_else(Vec::new, |document| item_tips(&document))
@@ -101,28 +96,6 @@ impl Sheet {
             talent_tree_max: TALENT_TREE_MAX,
         })
     }
-}
-
-/// The icons found so far of what's worn, by item id.
-async fn icons(profile: &Profile) -> laravel::Result<HashMap<u64, u32>> {
-    let worn: Vec<i64> = profile
-        .gear
-        .iter()
-        .filter_map(|i| i64::try_from(i.id?).ok())
-        .collect();
-    if worn.is_empty() {
-        return Ok(HashMap::new());
-    }
-
-    let rows: Vec<Icon> =
-        db::query!("SELECT id, icon FROM items WHERE id IN ({...worn}) AND icon IS NOT NULL")
-            .select_as()
-            .await?;
-
-    Ok(rows
-        .into_iter()
-        .filter_map(|row| Some((row.id.try_into().ok()?, row.icon.try_into().ok()?)))
-        .collect())
 }
 
 fn tip_id(slot: &str) -> String {
@@ -222,11 +195,12 @@ struct Happening {
 }
 
 impl Story {
-    /// `added` is when the squad, called `squad`, added the character.
-    pub fn new(kept: &Snapshots, profile: &Profile, added: i64, squad: &str) -> Self {
-        let now = UnixTime::now().0;
+    /// Of a character loaded with [`Character::load_member`], in the squad called `squad`.
+    pub fn new(kept: &History, profile: &Profile, character: &Character, squad: &str) -> Self {
+        let now = laravel::now().timestamp().as_second();
+        let added = character.added_at.as_second();
         let entries = history::history(&kept.levels, &kept.equipment, &kept.professions, added);
-        let then = level_at(&kept.levels, added);
+        let then = character.armory.level_at(character.added_at);
         let summary = history::summarise(&entries);
         let levels = then
             .zip(profile.level)
@@ -320,18 +294,6 @@ fn shown(mut events: Vec<Happening>, joined: Happening) -> (Vec<Happening>, usiz
     (events, earlier)
 }
 
-/// The character's level at `at`: the last one seen before then, or else the first seen from
-/// then on (a character is added before its first fetch). Seconds are coarse: a refresh in the
-/// second it was added comes after, as in `ArmoryCharacter::levels_since`.
-fn level_at(levels: &[(i64, u64)], at: i64) -> Option<u64> {
-    levels
-        .iter()
-        .rev()
-        .find(|(seen, _)| *seen < at)
-        .or_else(|| levels.iter().find(|(seen, _)| *seen >= at))
-        .map(|(_, level)| *level)
-}
-
 /// "today", "yesterday", "27 Nov" in the same year, "27 Nov 2025" before.
 fn day(at: i64, now: i64) -> String {
     const MONTHS: [&str; 12] = [
@@ -357,9 +319,10 @@ pub struct Look {
 
 impl Look {
     /// `character` is the link of the character's page.
-    pub fn new(render: &Render, character: &str) -> Self {
+    pub fn new(render: &ArmoryRender, character: &str) -> Self {
         let level = render.level.map(|level| format!("Level {level}"));
-        let when = day(render.fetched_at.0, UnixTime::now().0);
+        let now = laravel::now().timestamp();
+        let when = day(render.fetched_at.as_second(), now.as_second());
 
         Self {
             url: format!("{character}/looks/{}.png", render.id),
@@ -372,22 +335,6 @@ impl Look {
     }
 }
 
-/// The renders of a character the squad may see, newest first: the ones kept since it added
-/// the character, and the newest, which is how the character looks now.
-pub async fn visible_renders(
-    character: &ArmoryCharacter,
-    added: UnixTime,
-) -> laravel::Result<Vec<Render>> {
-    let renders = character.renders().await?;
-
-    Ok(renders
-        .into_iter()
-        .enumerate()
-        .filter(|(i, render)| *i == 0 || render.fetched_at >= added)
-        .map(|(_, render)| render)
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -395,14 +342,10 @@ mod tests {
     #[test]
     fn a_long_history_is_cut_but_keeps_its_start_and_says_so() {
         let (start, now) = (1_000_000, 10_000_000);
-        let kept = Snapshots {
-            levels: (0..=80_u32)
-                .map(|n| (start + i64::from(n) * 3600, u64::from(n) + 1))
-                .collect(),
-            equipment: Vec::new(),
-            professions: Vec::new(),
-        };
-        let entries = history::history(&kept.levels, &[], &[], start);
+        let levels: Vec<(i64, u64)> = (0..=80_u32)
+            .map(|n| (start + i64::from(n) * 3600, u64::from(n) + 1))
+            .collect();
+        let entries = history::history(&levels, &[], &[], start);
         let all = entries.len() + 1;
         let joined = Happening {
             at: start,

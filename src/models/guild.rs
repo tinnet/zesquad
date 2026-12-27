@@ -1,144 +1,102 @@
-use laravel::{db, task};
-use serde::Deserialize;
+use laravel::db::{self, Condition};
+use laravel::model::{HasMany, create, model, row, update};
+use laravel::prelude::*;
+use laravel::time::Timestamp;
 use serde_json::Value;
 use zesquad_core::Region;
-use zesquad_core::guild::{self, Endpoint, Member, Slug};
-use zesquad_core::refresh::{Status, is_due};
+use zesquad_core::guild::{Endpoint, Slug};
+use zesquad_core::refresh::{self, Status};
 
-use super::UnixTime;
-
-/// Guilds whose page nobody opened for this long aren't refreshed.
-const INTEREST: i64 = 7 * 86_400;
-
-/// Which guild: its region and slug, as in its page's address.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize)]
-#[serde(try_from = "(String, String)")]
-pub struct GuildKey {
-    pub region: Region,
-    pub slug: Slug,
-}
-
-impl TryFrom<(String, String)> for GuildKey {
-    type Error = laravel::Error;
-
-    fn try_from((region, slug): (String, String)) -> laravel::Result<Self> {
-        Ok(Self {
-            region: region.parse()?,
-            slug: Slug::parse(&slug)?,
-        })
-    }
-}
+use super::{GuildDocument, Text};
 
 /// A guild someone opened the page of, and where fetching it stands.
-#[derive(Clone, Debug, Default, db::FromRow)]
+#[model]
 pub struct Guild {
-    status: String,
-    pub fetched_at: Option<UnixTime>,
-}
+    pub id: i64,
+    pub region: Text<Region>,
+    pub slug: Text<Slug>,
+    #[default]
+    pub status: Text<Status>,
+    /// Last time the Armory was asked about it, successfully or not.
+    pub fetched_at: Option<Timestamp>,
+    /// Why the last fetch failed.
+    pub error: Option<String>,
+    /// Last time someone opened its page, to the hour.
+    pub viewed_at: Timestamp,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 
-/// What a guild's stored documents add up to.
-#[derive(Debug, Default)]
-pub struct GuildData {
-    pub guild: guild::Guild,
-    pub members: Vec<Member>,
-    /// The Armory has answered for this guild (kept through a failed refresh).
-    pub answered: bool,
-}
-
-#[derive(db::FromRow)]
-struct Due {
-    region: String,
-    slug: String,
-    status: String,
-    fetched_at: Option<i64>,
-}
-
-#[derive(db::FromRow)]
-struct Document {
-    endpoint: String,
-    body: String,
+    #[has_many]
+    pub documents: HasMany<GuildDocument>,
 }
 
 impl Guild {
-    pub fn status(&self) -> Status {
-        Status::parse(&self.status)
+    /// The guild with this address.
+    pub fn at(region: Region, slug: &Slug) -> Condition {
+        Self::region.eq(Text(region)) & Self::slug.eq(Text(slug.clone()))
     }
 
-    /// A guild as stored, if anyone opened its page before.
-    pub async fn find(key: &GuildKey) -> laravel::Result<Option<Self>> {
-        let (region, slug) = key.columns();
+    /// Guilds whose page someone opened lately. The others aren't refreshed.
+    pub fn is_followed() -> Condition {
+        Self::viewed_at.ge(laravel::now().minus(7.days()))
+    }
 
-        db::query!(
-            "SELECT status, fetched_at FROM guilds WHERE region = {region} AND slug = {slug}"
-        )
-        .select_one_as()
-        .await
+    /// The guild with this address, if anyone opened its page before. The throttle and the page
+    /// share one look-up.
+    #[laravel::once]
+    pub async fn opened(region: Region, slug: Slug) -> laravel::Result<Option<Self>> {
+        Self::first_where(Self::at(region, &slug)).await
     }
 
     /// Starts following a guild: its first fetch is due at once.
-    pub async fn follow(key: &GuildKey) -> laravel::Result<()> {
-        let ((region, slug), now) = (key.columns(), UnixTime::now());
-
-        db::query!(
-            "INSERT INTO guilds (region, slug, viewed_at) VALUES ({region}, {slug}, {now})
-             ON CONFLICT DO NOTHING"
+    pub async fn follow(region: Region, slug: &Slug) -> laravel::Result<Self> {
+        Self::first_or_create(
+            Self::at(region, slug),
+            create!(Self {
+                viewed_at: laravel::now(),
+                ..
+            }),
         )
-        .insert()
         .await
-        .map(drop)
     }
 
     /// Notes that someone opened the guild's page, which keeps it refreshed. Written at most
     /// hourly, so polling and paging don't write on every request.
-    pub async fn viewed(key: &GuildKey) -> laravel::Result<()> {
-        let ((region, slug), now) = (key.columns(), UnixTime::now());
-        let an_hour_ago = now.0 - 3600;
+    pub async fn viewed(&mut self) -> laravel::Result<()> {
+        let now = laravel::now();
+        if self.viewed_at > now.minus(1.hours()).timestamp() {
+            return Ok(());
+        }
 
-        db::query!(
-            "UPDATE guilds SET viewed_at = {now}
-             WHERE region = {region} AND slug = {slug} AND viewed_at <= {an_hour_ago}"
-        )
-        .update()
-        .await
-        .map(drop)
+        update!(self { viewed_at: now }).await
     }
 
-    /// Guilds whose data is older than `interval` seconds, among those viewed lately, oldest
-    /// first. Rows with a region this version doesn't know are skipped.
-    pub async fn due(interval: i64) -> laravel::Result<Vec<GuildKey>> {
-        let now = UnixTime::now().0;
-        let viewed_since = now - INTEREST;
-        let rows: Vec<Due> = db::query!(
-            "SELECT region, slug, status, fetched_at FROM guilds
-             WHERE viewed_at >= {viewed_since}
-             ORDER BY fetched_at IS NOT NULL, fetched_at"
-        )
-        .select_as()
-        .await?;
+    /// Whether what's known of it is older than `interval` seconds.
+    pub fn is_due(&self, interval: i64) -> bool {
+        let now = laravel::now().timestamp().as_second();
 
-        Ok(rows
-            .into_iter()
-            .filter(|row| is_due(Status::parse(&row.status), row.fetched_at, now, interval))
-            .filter_map(|row| (row.region, row.slug).try_into().ok())
-            .collect())
+        refresh::is_due(
+            *self.status,
+            self.fetched_at.map(Timestamp::as_second),
+            now,
+            interval,
+        )
     }
 
     /// Records what the Armory said about it.
-    pub async fn found(key: &GuildKey, documents: &[(Endpoint, Value)]) -> laravel::Result<()> {
-        let (region, slug) = key.columns();
-
+    pub async fn found(&mut self, documents: Vec<(Endpoint, Value)>) -> laravel::Result<()> {
         db::transaction(async |_| {
-            Self::fetched(key, Status::Found, None).await?;
-            Self::forget_documents(key).await?;
-            for (endpoint, body) in documents {
-                let (endpoint, body) = (endpoint.as_str(), body.to_string());
-                db::query!(
-                    "INSERT INTO guild_documents (region, slug, endpoint, body)
-                     VALUES ({region}, {slug}, {endpoint}, {body})"
-                )
-                .insert()
-                .await?;
-            }
+            self.fetched(Status::Found).await?;
+            self.documents().delete().await?;
+            let guild = &*self;
+            GuildDocument::insert(documents.into_iter().map(|(endpoint, body)| {
+                row!(GuildDocument {
+                    guild,
+                    endpoint: Text(endpoint),
+                    body
+                })
+            }))
+            .await?;
 
             Ok(())
         })
@@ -146,79 +104,32 @@ impl Guild {
     }
 
     /// Records that the Armory doesn't know it.
-    pub async fn not_found(key: &GuildKey) -> laravel::Result<()> {
+    pub async fn not_found(&mut self) -> laravel::Result<()> {
         db::transaction(async |_| {
-            Self::fetched(key, Status::NotFound, None).await?;
+            self.fetched(Status::NotFound).await?;
+            self.documents().delete().await?;
 
-            Self::forget_documents(key).await
+            Ok(())
         })
         .await
     }
 
     /// Records that asking failed; the documents from the last good fetch stay.
-    pub async fn failed(key: &GuildKey, error: &str) -> laravel::Result<()> {
-        Self::fetched(key, Status::Failed, Some(error)).await
-    }
-
-    async fn fetched(key: &GuildKey, status: Status, error: Option<&str>) -> laravel::Result<()> {
-        let ((region, slug), now) = (key.columns(), UnixTime::now());
-        let status = status.as_str();
-
-        db::query!(
-            "UPDATE guilds SET status = {status}, fetched_at = {now}, error = {error}
-             WHERE region = {region} AND slug = {slug}"
-        )
-        .update()
+    pub async fn failed(&mut self, error: &laravel::Error) -> laravel::Result<()> {
+        update!(self {
+            status: Text(Status::Failed),
+            fetched_at: laravel::now(),
+            error: error.to_string(),
+        })
         .await
-        .map(drop)
     }
 
-    async fn forget_documents(key: &GuildKey) -> laravel::Result<()> {
-        let (region, slug) = key.columns();
-
-        db::query!("DELETE FROM guild_documents WHERE region = {region} AND slug = {slug}")
-            .delete()
-            .await
-            .map(drop)
-    }
-
-    /// Reads and parses its stored documents, off the async threads: a big roster is most of a
-    /// megabyte.
-    pub async fn load(key: &GuildKey) -> laravel::Result<GuildData> {
-        let (region, slug) = key.columns();
-        let documents: Vec<Document> = db::query!(
-            "SELECT endpoint, body FROM guild_documents WHERE region = {region} AND slug = {slug}"
-        )
-        .select_as()
-        .await?;
-
-        Ok(task::spawn_blocking(move || GuildData::parse(&documents)).await?)
-    }
-}
-
-impl GuildKey {
-    fn columns(&self) -> (&'static str, &str) {
-        (self.region.as_str(), self.slug.as_str())
-    }
-}
-
-impl GuildData {
-    fn parse(documents: &[Document]) -> Self {
-        let mut data = Self::default();
-        for document in documents {
-            let Ok(body) = serde_json::from_str::<Value>(&document.body) else {
-                continue;
-            };
-            match Endpoint::parse(&document.endpoint) {
-                Some(Endpoint::Guild) => {
-                    data.guild = guild::Guild::parse(&body);
-                    data.answered = true;
-                }
-                Some(Endpoint::Roster) => data.members = guild::roster(&body),
-                None => {}
-            }
-        }
-
-        data
+    async fn fetched(&mut self, status: Status) -> laravel::Result<()> {
+        update!(self {
+            status: Text(status),
+            fetched_at: laravel::now(),
+            error: None::<String>,
+        })
+        .await
     }
 }

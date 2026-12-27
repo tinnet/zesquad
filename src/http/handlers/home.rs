@@ -8,12 +8,12 @@ use laravel::view::Html;
 
 use crate::http::presenters::Roster;
 use crate::http::recent::RecentSquads;
-use crate::models::{Squad, User};
+use crate::models::User;
 
 pub async fn index(auth: Auth<User>, request: Request) -> laravel::Result<Response> {
     let user = auth.user().await?;
     let mine = match &user {
-        Some(user) => Squad::of_member(user).await?,
+        Some(user) => user.joined_squads().await?,
         None => Vec::new(),
     };
     let recent = RecentSquads::of(&request, &mine).await?;

@@ -1,31 +1,33 @@
 use laravel::db::Transaction;
 
-/// What Battle.net's Armory said about characters and guilds, kept as it said it.
+/// What Battle.net's Armory said about characters, kept as it said it.
 pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
-        .create("armory", |table| {
+        .create("armory_characters", |table| {
+            table.id();
             table.text("region");
-            table.text("char_key");
+            // Lower-case name-surname, see CharacterName::key.
+            table.text("key");
             table.text("status").default("pending");
-            table.big_integer("fetched_at").nullable();
+            table.timestamp("fetched_at").nullable();
             table.text("error").nullable();
+            table.timestamps();
 
-            table.primary(["region", "char_key"]);
+            table.unique(["region", "key"]);
         })
         .await?;
 
     tx.schema()
         .create("armory_documents", |table| {
-            table.text("region");
-            table.text("char_key");
-            table.text("endpoint");
-            table.text("body");
-
-            table.primary(["region", "char_key", "endpoint"]);
+            table.id();
             table
-                .foreign(["region", "char_key"])
-                .references("armory", ["region", "char_key"])
+                .foreign_id("armory_character_id")
+                .constrained()
                 .cascade_on_delete();
+            table.text("endpoint");
+            table.json("body");
+
+            table.unique(["armory_character_id", "endpoint"]);
         })
         .await?;
 
@@ -33,81 +35,87 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.schema()
         .create("armory_snapshots", |table| {
             table.id();
-            table.text("region");
-            table.text("char_key");
+            table
+                .foreign_id("armory_character_id")
+                .constrained()
+                .cascade_on_delete();
             table.text("endpoint");
-            table.big_integer("fetched_at");
-            table.text("body");
+            table.json("body");
+            table.timestamp("fetched_at");
 
-            table.index(["region", "char_key", "endpoint", "id"]);
+            table.index(["armory_character_id", "endpoint", "id"]);
+        })
+        .await?;
+
+    // The levels a character was seen at: rosters ask for them, and reading them out of the
+    // snapshots would mean parsing one for every login.
+    tx.schema()
+        .create("armory_levels", |table| {
+            table.id();
+            table
+                .foreign_id("armory_character_id")
+                .constrained()
+                .cascade_on_delete();
+            table.integer("level");
+            table.timestamp("seen_at");
+
+            table.index(["armory_character_id", "id"]);
         })
         .await?;
 
     tx.schema()
         .create("armory_renders", |table| {
             table.id();
-            table.text("region");
-            table.text("char_key");
-            table.big_integer("fetched_at");
-            table.big_integer("level").nullable();
-            table.binary("png");
+            table
+                .foreign_id("armory_character_id")
+                .constrained()
+                .cascade_on_delete();
+            table.integer("level").nullable();
+            table.timestamp("fetched_at");
 
-            table.index(["region", "char_key", "id"]);
+            table.index(["armory_character_id", "id"]);
+        })
+        .await?;
+
+    // Apart from the renders, so listing those doesn't read the pictures.
+    tx.schema()
+        .create("render_pictures", |table| {
+            table.id();
+            table
+                .foreign_id("armory_render_id")
+                .unique()
+                .constrained()
+                .cascade_on_delete();
+            table.binary("png");
         })
         .await?;
 
     // Characters whose new look Blizzard hasn't drawn yet, and the Discord cards that wait for it.
     tx.schema()
         .create("render_waits", |table| {
-            table.text("region");
-            table.text("char_key");
-            table.big_integer("since");
-            table.big_integer("until");
+            table.id();
+            table
+                .foreign_id("armory_character_id")
+                .unique()
+                .constrained()
+                .cascade_on_delete();
+            table.timestamp("since");
+            table.timestamp("until");
             table.text("last_modified").nullable();
-
-            table.primary(["region", "char_key"]);
         })
         .await?;
 
     tx.schema()
         .create("stale_cards", |table| {
             table.id();
-            table.text("region");
-            table.text("char_key");
+            table
+                .foreign_id("armory_character_id")
+                .index()
+                .constrained()
+                .cascade_on_delete();
             table.text("webhook");
             table.text("message_id");
-            table.text("body");
-
-            table.index(["region", "char_key"]);
-        })
-        .await?;
-
-    tx.schema()
-        .create("guilds", |table| {
-            table.text("region");
-            table.text("slug");
-            table.text("status").default("pending");
-            table.big_integer("fetched_at").nullable();
-            table.text("error").nullable();
-            // Guilds nobody opens any more stop being refreshed.
-            table.big_integer("viewed_at");
-
-            table.primary(["region", "slug"]);
-        })
-        .await?;
-
-    tx.schema()
-        .create("guild_documents", |table| {
-            table.text("region");
-            table.text("slug");
-            table.text("endpoint");
-            table.text("body");
-
-            table.primary(["region", "slug", "endpoint"]);
-            table
-                .foreign(["region", "slug"])
-                .references("guilds", ["region", "slug"])
-                .cascade_on_delete();
+            table.json("body");
         })
         .await
 }

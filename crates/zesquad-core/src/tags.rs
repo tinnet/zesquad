@@ -184,6 +184,15 @@ impl Colour {
     }
 }
 
+/// For reading it from the database.
+impl TryFrom<String> for Colour {
+    type Error = ColourError;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        Self::parse(&s)
+    }
+}
+
 impl fmt::Display for Colour {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)

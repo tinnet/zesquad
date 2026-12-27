@@ -1,11 +1,12 @@
 //! The squads a browser opened lately, kept in its `zesquad_recent` cookie.
 
 use laravel::cookie::Cookie;
+use laravel::model::Joined;
 use laravel::prelude::*;
 use zesquad_core::access::{Action, allows};
 use zesquad_core::recent::Recent;
 
-use crate::models::{Squad, SquadSummary};
+use crate::models::{Membership, Squad};
 
 pub const COOKIE: &str = "zesquad_recent";
 
@@ -28,17 +29,26 @@ pub fn remember(request: &Request, response: Response, recent: &Recent) -> Respo
     }
 }
 
-/// The squads a browser opened that you aren't in but can still see.
+/// The squads a browser opened that you aren't in but can still see, the latest first, with how
+/// many characters each has.
 pub struct RecentSquads {
-    pub squads: Vec<SquadSummary>,
+    pub squads: Vec<Squad>,
     /// What to write back when some of them are gone.
     changed: Option<Recent>,
 }
 
 impl RecentSquads {
-    pub async fn of(request: &Request, mine: &[SquadSummary]) -> laravel::Result<Self> {
+    pub async fn of(
+        request: &Request,
+        mine: &[Joined<Squad, Membership>],
+    ) -> laravel::Result<Self> {
         let mut recent = opened(request);
-        let mut squads = Squad::summaries(recent.ids()).await?;
+        let mut squads = Squad::query()
+            .filter(Squad::id.is_in(recent.ids()))
+            .in_order_of(Squad::id, recent.ids())
+            .with_count(Squad::characters)
+            .get()
+            .await?;
         let gone = squads.len() < recent.ids().len();
         recent.retain(|id| squads.iter().any(|s| s.id == id));
         squads.retain(|s| {

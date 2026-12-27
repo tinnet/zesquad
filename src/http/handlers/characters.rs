@@ -10,8 +10,8 @@ use zesquad_core::{CharacterName, parse_tags};
 
 use super::rosters;
 use crate::config::services::BattleNet;
-use crate::http::presenters::{Look, Member, Outcome, RowError, Sheet, Story, visible_renders};
-use crate::models::{ArmoryCharacter, Character, Squad, User};
+use crate::http::presenters::{Look, Member, Outcome, RowError, Sheet, Story};
+use crate::models::{Character, Squad, User};
 use crate::policies::SquadPolicy;
 use crate::services::armory::look_up_soon;
 use crate::services::discord::Discord;
@@ -62,14 +62,14 @@ pub async fn store(
                 if let Some(hook) = hook.filter(|_| !announce) {
                     let link = discord.squad_link(&squad.id);
                     let message = joined(&who, &squad.name, Some(&link));
-                    discord.send(hook, message.into(), None)?;
+                    discord.send(hook, message.into())?;
                 }
                 let outcome = Outcome {
                     added: Some(who),
                     ..Outcome::default()
                 };
 
-                return rosters::changed(&request, &auth, &squad, outcome).await;
+                return rosters::changed(&request, &auth, squad, outcome).await;
             }
             ("character", format!("{name} is already in this squad."))
         }
@@ -82,24 +82,26 @@ pub async fn store(
         ..Outcome::default()
     };
 
-    rosters::changed(&request, &auth, &squad, outcome).await
+    rosters::changed(&request, &auth, squad, outcome).await
 }
 
 /// A character's page. It shows only what happened since the squad added the character.
 pub async fn show(
     auth: Auth<User>,
-    squad: Squad,
+    mut squad: Squad,
     Params(PageParam { page }): Params<PageParam>,
 ) -> laravel::Result<View> {
     auth.authorize(SquadPolicy::view, &squad).await?;
 
-    let character = Character::on_page(&squad, &page).await?;
-    let known = ArmoryCharacter::from(&character);
-    let member = Member::of(&squad, &character).await?;
-    let kept = known.snapshots().await?;
-    let story = Story::new(&kept, &member.profile, character.added_at.0, &squad.name);
-    let sheet = Sheet::of(&known, &member.profile, &story.new_items).await?;
-    let renders = visible_renders(&known, character.added_at).await?;
+    let on_page = squad.characters().filter(Character::page_id.eq(&page));
+    let mut character = on_page.first_or_fail().await?;
+    character.load_member().await?;
+    squad.load(Squad::coloured_tags).await?;
+    let member = Member::alone(&squad, &character).await?;
+    let kept = character.armory.history().await?;
+    let story = Story::new(&kept, &member.profile, &character, &squad.name);
+    let sheet = Sheet::of(&character.armory, &member.profile, &story.new_items).await?;
+    let renders = character.visible_renders().get().await?;
 
     let path = member.link.clone().unwrap_or_default();
     let looks: Vec<Look> = renders.iter().map(|r| Look::new(r, &path)).collect();
@@ -139,8 +141,8 @@ pub async fn update(
     let typed = input.character.unwrap_or_default();
     let error = match typed.parse::<CharacterName>() {
         Ok(name) => {
-            let renamed = match Character::in_squad(&squad, id).await? {
-                Some(mut character) => character.rename(&name).await?,
+            let renamed = match squad.characters().find(id).await? {
+                Some(mut character) => character.rename(&squad, &name).await?,
                 None => true,
             };
             (!renamed).then(|| format!("{name} is already in this squad"))
@@ -160,7 +162,7 @@ pub async fn update(
         ..Outcome::default()
     };
 
-    rosters::changed(&request, &auth, &squad, outcome).await
+    rosters::changed(&request, &auth, squad, outcome).await
 }
 
 pub async fn destroy(
@@ -171,9 +173,9 @@ pub async fn destroy(
 ) -> laravel::Result<Response> {
     auth.authorize(SquadPolicy::edit, &squad).await?;
 
-    if let Some(character) = Character::in_squad(&squad, id).await? {
+    if let Some(character) = squad.characters().find(id).await? {
         character.delete().await?;
     }
 
-    rosters::changed(&request, &auth, &squad, Outcome::default()).await
+    rosters::changed(&request, &auth, squad, Outcome::default()).await
 }

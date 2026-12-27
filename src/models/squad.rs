@@ -1,14 +1,20 @@
-use laravel::db;
-use laravel::model::{create, model, update};
+use std::future::ready;
+
+use laravel::db::{self, Condition, col};
+use laravel::model::{
+    BelongsToMany, Draft, Faker, HasMany, Hooks, IntoCreate, Joined, Relation, create, factory,
+    joined, model, update,
+};
 use laravel::str;
+use laravel::time::Timestamp;
 use zesquad_core::access::{Role, Visibility};
 use zesquad_core::discord::Webhook;
-use zesquad_core::{Region, SquadName, items, squad_id};
+use zesquad_core::{Region, SquadName, squad_id};
 
-use super::{SquadMember, Text, UnixTime, User};
+use super::{ArmoryCharacter, ArmoryLevel, Character, Membership, Tag, Text, User};
 
 /// A named list of characters, reached by its random id.
-#[model]
+#[model(hooks)]
 pub struct Squad {
     pub id: String,
     pub name: String,
@@ -20,19 +26,72 @@ pub struct Squad {
     /// The path of the Discord webhook its news goes to.
     #[serde(skip)]
     pub discord_webhook: Option<String>,
-    pub created_at: UnixTime,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
+
+    #[has_many]
+    pub characters: HasMany<Character>,
+    #[has_many]
+    pub tags: HasMany<Tag>,
+    /// The tags someone picked a colour for.
+    #[has_many(filter = Tag::colour.is_not_null())]
+    pub coloured_tags: HasMany<Tag>,
+    #[belongs_to_many]
+    pub members: BelongsToMany<User, Membership>,
+    /// The members but for the owner.
+    #[belongs_to_many(filter = Membership::role.eq(Text(Role::Member)))]
+    pub joiners: BelongsToMany<User, Membership>,
 }
 
-/// A squad as a list shows it.
-#[derive(Debug, db::FromRow, serde::Serialize)]
-pub struct SquadSummary {
-    pub id: String,
-    pub name: String,
-    pub region: Text<Region>,
-    pub visibility: Text<Visibility>,
-    pub characters: i64,
-    /// Your role in it, for the squads you're in.
-    pub role: Option<Text<Role>>,
+/// Makes unlisted squads, with nobody in them.
+#[must_use = "a factory makes nothing before `create`"]
+#[factory(Squad)]
+pub struct SquadFactory;
+
+impl SquadFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Squad> {
+        create!(Squad {
+            name: fake.words(2),
+            region: Text(Region::Eu),
+            visibility: Text(Visibility::Unlisted),
+            invite_token: invite_token(),
+        })
+    }
+
+    pub fn named(self, name: &str) -> Self {
+        let name = name.to_owned();
+
+        self.state(move |squad, _| squad.name(&name))
+    }
+
+    pub fn owned_by(self, owner: &User) -> Self {
+        let owns = joined!(Membership {
+            role: Text(Role::Owner)
+        });
+
+        self.has(Squad::members, (owner, owns))
+    }
+
+    /// As squads were before accounts: nobody's, for anyone to edit.
+    pub fn open(self) -> Self {
+        self.visible(Visibility::Open)
+            .state(|squad, _| squad.invite_token(None::<String>))
+    }
+
+    pub fn visible(self, visibility: Visibility) -> Self {
+        self.state(move |squad, _| squad.visibility(Text(visibility)))
+    }
+}
+
+impl Hooks for Squad {
+    /// A squad's id is its link, so it's one nobody can guess.
+    fn creating(squad: &mut Draft<Self>) -> impl Future<Output = laravel::Result<()>> {
+        if squad.get(Self::id).is_none() {
+            squad.set(Self::id, squad_id::encode(str::uuid().as_u128()));
+        }
+
+        ready(Ok(()))
+    }
 }
 
 impl Squad {
@@ -51,17 +110,14 @@ impl Squad {
 
         db::transaction(async |_| {
             let squad = create!(Squad {
-                id: squad_id::encode(str::uuid().as_u128()),
                 name: name.as_str(),
                 region: Text(region),
                 visibility: Text(visibility),
                 invite_token: owner.map(|_| invite_token()),
-                discord_webhook: None,
-                created_at: UnixTime::now(),
             })
             .await?;
             if let Some(owner) = owner {
-                SquadMember::add(&squad.id, owner.id, Role::Owner).await?;
+                squad.set_owner(owner).await?;
             }
 
             Ok(squad)
@@ -71,23 +127,69 @@ impl Squad {
 
     /// Makes `user` the owner of an `open` squad (one from before accounts): it turns unlisted
     /// and gets an invite token. `false` when it isn't open (any more): someone was first.
-    pub async fn claim(id: &str, user: &User) -> laravel::Result<bool> {
+    pub async fn claim(&self, user: &User) -> laravel::Result<bool> {
+        let open = Self::query()
+            .filter(Self::id.eq(&self.id) & Self::visibility.eq(Text(Visibility::Open)));
+
         db::transaction(async |_| {
-            let token = invite_token();
-            let claimed = db::query!(
-                "UPDATE squads SET visibility = 'unlisted', invite_token = {token}
-                 WHERE id = {id} AND visibility = 'open'"
-            )
-            .update()
+            let claimed = update!(open {
+                visibility: Text(Visibility::Unlisted),
+                invite_token: invite_token(),
+            })
             .await?
                 == 1;
             if claimed {
-                SquadMember::add(id, user.id, Role::Owner).await?;
+                self.set_owner(user).await?;
             }
 
             Ok(claimed)
         })
         .await
+    }
+
+    async fn set_owner(&self, user: &User) -> laravel::Result<()> {
+        self.members()
+            .attach((
+                user,
+                joined!(Membership {
+                    role: Text(Role::Owner)
+                }),
+            ))
+            .await
+    }
+
+    /// Lets someone in as a member; nothing changes if they're in it already.
+    pub async fn admit(&self, user: &User) -> laravel::Result<()> {
+        match self.joiners().attach(user).await {
+            Err(error) if db::is_unique_violation(&error) => Ok(()),
+            attached => attached,
+        }
+    }
+
+    /// `user`'s place in it; `None` when they aren't in it. Asked once per request.
+    pub async fn role_of(&self, user: &User) -> laravel::Result<Option<Role>> {
+        role(self.id.clone(), user.id).await
+    }
+
+    /// Everyone in it: the owner, then the rest in the order they joined.
+    pub async fn people(&self) -> laravel::Result<Vec<Joined<User, Membership>>> {
+        self.members()
+            .joined()
+            .query(|members| {
+                members
+                    // "owner" comes after "member".
+                    .order_by(Membership::role.desc())
+                    .order_by(Membership::created_at)
+                    .order_by(Membership::id)
+            })
+            .get()
+            .await
+    }
+
+    /// Who'd get it if its owner left: whoever has been in it longest after them, or `None` when
+    /// nobody else is in it. Only for squads loaded by [`User::estate`].
+    pub fn heir(&self) -> Option<&Joined<User, Membership>> {
+        self.joiners.first()
     }
 
     /// Gives the squad a new invite token; the old one stops working.
@@ -99,9 +201,35 @@ impl Squad {
         .map(drop)
     }
 
+    /// Loads what its roster shows: its characters in the order they were added, each with its
+    /// tags and what's known about it, and the colours picked for tags.
+    pub async fn load_roster(&mut self) -> laravel::Result<()> {
+        self.load((
+            Self::characters
+                .query(|characters| {
+                    characters
+                        .order_by(Character::added_at)
+                        .order_by(Character::id)
+                })
+                .with((
+                    Character::tags.query(|tags| tags.order_by(Tag::key)),
+                    Character::armory.with(
+                        ArmoryCharacter::levels.query(|levels| levels.order_by(ArmoryLevel::id)),
+                    ),
+                )),
+            Self::coloured_tags,
+        ))
+        .await
+    }
+
     /// Where the squad's news goes on Discord, if anywhere.
     pub fn webhook(&self) -> Option<Webhook> {
         Webhook::from_path(self.discord_webhook.as_deref()?).ok()
+    }
+
+    /// From before accounts, and nobody's yet.
+    pub fn is_open(&self) -> bool {
+        *self.visibility == Visibility::Open
     }
 
     /// Link previews and titles may name it: not when it's private, in case one is ever made
@@ -110,70 +238,20 @@ impl Squad {
         *self.visibility == Visibility::Private
     }
 
-    /// The squads `user` is in, the latest joined first.
-    pub async fn of_member(user: &User) -> laravel::Result<Vec<SquadSummary>> {
-        db::query!(
-            "SELECT s.id, s.name, s.region, s.visibility, m.role,
-                    (SELECT COUNT(*) FROM characters c WHERE c.squad_id = s.id) AS characters
-             FROM squad_members m JOIN squads s ON s.id = m.squad_id
-             WHERE m.user_id = {user.id} ORDER BY m.joined_at DESC, s.name"
-        )
-        .select_as()
-        .await
+    /// The public squads with `search` in their name; all of them when it's empty.
+    pub fn listed(search: &str) -> Condition {
+        Self::visibility.eq(Text(Visibility::Public)) & Self::name.contains(search)
     }
+}
 
-    /// The squads with these ids that exist, in the order given.
-    pub async fn summaries(ids: &[String]) -> laravel::Result<Vec<SquadSummary>> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-
-        let mut found: Vec<SquadSummary> = db::query!(
-            "SELECT s.id, s.name, s.region, s.visibility, NULL AS role,
-                    (SELECT COUNT(*) FROM characters c WHERE c.squad_id = s.id) AS characters
-             FROM squads s WHERE s.id IN ({...ids})"
-        )
-        .select_as()
-        .await?;
-        found.sort_by_key(|s| ids.iter().position(|id| *id == s.id));
-
-        Ok(found)
-    }
-
-    /// How many public squads have a name with `search` in it (all of them when it's empty).
-    pub async fn count_public(search: &str) -> laravel::Result<i64> {
-        // `query!` takes a backslash in SQL quotes for MySQL's escape.
-        let (pattern, escape) = (items::contains_pattern(search), "\\");
-        let count: Option<i64> = db::query!(
-            "SELECT COUNT(*) FROM squads
-              WHERE visibility = 'public' AND name LIKE {pattern} ESCAPE {escape}"
-        )
-        .scalar()
+#[laravel::once]
+async fn role(squad_id: String, user_id: i64) -> laravel::Result<Option<Role>> {
+    let role: Option<Text<Role>> = db::table("squad_members")
+        .filter(col("squad_id").eq(squad_id) & col("user_id").eq(user_id))
+        .value("role")
         .await?;
 
-        Ok(count.unwrap_or_default())
-    }
-
-    /// The public squads [`Squad::count_public`] counts, by name: `limit` of them after
-    /// skipping `offset`.
-    pub async fn public(
-        search: &str,
-        limit: u32,
-        offset: u64,
-    ) -> laravel::Result<Vec<SquadSummary>> {
-        // `query!` takes a backslash in SQL quotes for MySQL's escape.
-        let (pattern, escape) = (items::contains_pattern(search), "\\");
-        let offset = i64::try_from(offset).unwrap_or(i64::MAX);
-
-        db::query!(
-            "SELECT s.id, s.name, s.region, s.visibility, NULL AS role,
-                     (SELECT COUNT(*) FROM characters c WHERE c.squad_id = s.id) AS characters
-              FROM squads s WHERE s.visibility = 'public' AND s.name LIKE {pattern} ESCAPE {escape}
-              ORDER BY s.name COLLATE NOCASE, s.id LIMIT {limit} OFFSET {offset}"
-        )
-        .select_as()
-        .await
-    }
+    Ok(role.map(|role| role.0))
 }
 
 /// As random as a session token, and as long.

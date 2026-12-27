@@ -4,13 +4,13 @@ use laravel::auth::Auth;
 use laravel::auth::social::{self, Provider};
 use laravel::config::Section;
 use laravel::http::StatusCode;
-use laravel::model::{create, update};
+use laravel::model::create;
 use laravel::prelude::*;
 use laravel::session::Session;
 use zesquad_core::redirect::safe_next;
 
 use crate::config::services::BattleNet;
-use crate::models::{UnixTime, User};
+use crate::models::User;
 use crate::services::site_password::SitePassword;
 
 fn battlenet() -> Provider {
@@ -95,21 +95,13 @@ fn refused(error: social::Error) -> laravel::Result<Response> {
 async fn remember(profile: &social::User) -> laravel::Result<User> {
     let battletag = profile.nickname.as_deref().unwrap_or_default();
 
-    if let Some(mut user) = User::first_where(User::bnet_id.eq(&profile.id)).await? {
-        update!(user {
-            battletag: battletag,
-            seen_at: UnixTime::now()
-        })
-        .await?;
-
-        return Ok(user);
-    }
-
-    create!(User {
-        bnet_id: &profile.id,
-        battletag: battletag,
-        created_at: UnixTime::now(),
-        seen_at: UnixTime::now(),
-    })
+    User::update_or_create(
+        User::bnet_id.eq(&profile.id),
+        create!(User {
+            battletag,
+            last_login_at: laravel::now(),
+            ..
+        }),
+    )
     .await
 }

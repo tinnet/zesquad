@@ -1,451 +1,670 @@
-//! The app's database, opened next to it, and the app's own code called on it.
+//! The database, for what no page shows or no form sets. This is the only file of the tests that
+//! knows tables, columns and how models are stored: a helper is named for what it means.
 
-use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex};
+use std::collections::BTreeMap;
 
+use laravel::db::{col, table};
+use laravel::model::{JoinRow, create, joined, update};
 use laravel::time::Timestamp;
-use zesquad::models::{AuctionHouse, Item, ItemCounts, PricePoint, Turnover};
+use zesquad::models::{
+    ArmoryCharacter, ArmoryRender, AuctionDay, AuctionDayPrice, AuctionHouse, AuctionListings,
+    AuctionPrice, AuctionRanking, AuctionSale, AuctionSnapshot, Character, Item, ItemCounts,
+    PricePoint, Squad, Tag, Text, Turnover, User,
+};
 use zesquad::services::rankings;
-use zesquad_core::auctions::{House, ItemPrices, Snapshot};
-use zesquad_core::sales::Sales;
+use zesquad_core::auctions::{ItemPrices, Snapshot};
+use zesquad_core::refresh::Status;
+use zesquad_core::sales::{Listing, Sales};
+use zesquad_core::{CharacterName, SquadName};
 
 use super::*;
 
+pub use zesquad_core::access::{Role, Visibility};
+
+/// The app's time, in seconds.
 pub fn now() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-        .cast_signed()
+    laravel::now().timestamp().as_second()
 }
 
-pub async fn open(path: &Path) -> sqlx::SqlitePool {
-    let options = sqlx::sqlite::SqliteConnectOptions::new()
-        .filename(path)
-        .foreign_keys(true)
-        .busy_timeout(Duration::from_secs(5));
-    sqlx::SqlitePool::connect_with(options).await.unwrap()
+// People
+
+/// Someone with an account, to act as.
+pub async fn user(battletag: &str) -> User {
+    User::factory().battletag(battletag).create().await.unwrap()
 }
 
-/// A squad as starting one stores it, and its id: `owner`'s and unlisted, or nobody's and open.
-pub async fn create_squad(
-    db: &sqlx::SqlitePool,
-    name: &zesquad_core::SquadName,
-    region: Region,
-    owner: Option<i64>,
-) -> sqlx::Result<String> {
-    let id = zesquad_core::squad_id::encode(laravel::str::uuid().as_u128());
-    let visibility = owner.map_or("open", |_| "unlisted");
-    sqlx::query(
-        "INSERT INTO squads (id, name, region, visibility, created_at) VALUES (?, ?, ?, ?, ?)",
-    )
-    .bind(&id)
-    .bind(name.as_str())
-    .bind(region.as_str())
-    .bind(visibility)
-    .bind(now())
-    .execute(db)
-    .await?;
-    if let Some(owner) = owner {
-        sqlx::query(
-            "INSERT INTO squad_members (squad_id, user_id, role, joined_at)
-             VALUES (?, ?, 'owner', ?)",
-        )
-        .bind(&id)
-        .bind(owner)
-        .bind(now())
-        .execute(db)
-        .await?;
-    }
-
-    Ok(id)
+pub async fn user_count() -> u64 {
+    User::query().count().await.unwrap()
 }
 
-/// The app whose database file `db` has open.
-fn app_of(db: &sqlx::SqlitePool) -> laravel::Application {
-    let options = db.connect_options();
-    let apps = APPS.lock().unwrap();
-    apps[options.get_filename()].clone()
-}
-
-/// The apps made by [`super::app`], by their database file: what's called with a pool runs in
-/// the one it belongs to.
-static APPS: LazyLock<Mutex<HashMap<PathBuf, laravel::Application>>> =
-    LazyLock::new(Mutex::default);
-
-pub fn register(path: PathBuf, app: laravel::Application) {
-    APPS.lock().unwrap().insert(path, app);
-}
-
-/// The followed house `id` of `region`.
-pub fn house(region: Region, id: u32) -> House {
-    zesquad_core::auctions::followed()
-        .find(|h| h.region == region && h.id == id)
+/// Sessions somebody is logged in with.
+pub async fn logins() -> u64 {
+    table("sessions")
+        .filter(col("user_id").is_not_null())
+        .count()
+        .await
         .unwrap()
 }
 
-/// `at` as the database keeps times.
-pub fn time(at: i64) -> String {
-    let at = Timestamp::from_second(at).unwrap();
-    format!("{at}").replace('Z', "+00:00")
+/// Whether the session table has this id.
+pub async fn has_session(id: &str) -> bool {
+    table("sessions")
+        .filter(col("id").eq(id))
+        .exists()
+        .await
+        .unwrap()
 }
 
-/// The row id of the followed house `id` of `region`.
-pub async fn house_row(db: &sqlx::SqlitePool, region: Region, id: u32) -> i64 {
-    auction_house(db, region, id).await.unwrap().id
+// Squads
+
+/// The squad at `path`, `/s/<id>`.
+async fn squad(path: &str) -> Squad {
+    let id = path.strip_prefix("/s/").unwrap();
+
+    Squad::find(id).await.unwrap().expect("a squad")
 }
 
-/// The id of EU `house`'s snapshot taken at `at`, stored without prices if there's none.
-pub async fn snapshot_at(db: &sqlx::SqlitePool, house: u32, at: i64) -> i64 {
-    let house = house_row(db, Region::Eu, house).await;
-    sqlx::query(
-        "INSERT OR IGNORE INTO auction_snapshots (auction_house_id, taken_at, items_count)
-         VALUES (?, ?, 1)",
-    )
-    .bind(house)
-    .bind(time(at))
-    .execute(db)
-    .await
-    .unwrap();
-    sqlx::query_scalar(
-        "SELECT id FROM auction_snapshots WHERE auction_house_id = ? AND taken_at = ?",
-    )
-    .bind(house)
-    .bind(time(at))
-    .fetch_one(db)
-    .await
-    .unwrap()
+/// Makes a squad from before accounts: nobody's, for anyone to edit. Returns its path.
+pub async fn open_squad(name: &str) -> String {
+    let squad = Squad::factory().named(name).open().create().await.unwrap();
+
+    path(&squad)
 }
 
-/// Notes that EU `house`'s snapshot at `at` was compared with one an hour before, and what the
-/// whole house sold in between.
-pub async fn compared(db: &sqlx::SqlitePool, house: u32, at: i64, sold: Option<i64>) {
-    let snapshot = snapshot_at(db, house, at).await;
-    sqlx::query("UPDATE auction_snapshots SET compared = 3600, sold = ? WHERE id = ?")
-        .bind(sold)
-        .bind(snapshot)
-        .execute(db)
+/// Like [`open_squad`], with this id.
+pub async fn open_squad_with_id(id: &str, name: &str) {
+    let id = id.to_owned();
+    Squad::factory()
+        .named(name)
+        .open()
+        .state(move |squad, _| squad.id(&id))
+        .create()
         .await
         .unwrap();
 }
 
-/// Records `(units, their value, the dearest)` of `item` sold in EU `house` up to its snapshot
-/// at `at`.
-pub async fn sale(
-    db: &sqlx::SqlitePool,
-    house: u32,
-    at: i64,
-    item: u32,
-    (sold, value, high): (i64, i64, i64),
-) {
-    let snapshot = snapshot_at(db, house, at).await;
-    sqlx::query(
-        "INSERT INTO auction_sales (auction_snapshot_id, item_id, sold, value, high)
-         VALUES (?, ?, ?, ?, ?)",
-    )
-    .bind(snapshot)
-    .bind(item)
-    .bind(sold)
-    .bind(value)
-    .bind(high)
-    .execute(db)
+/// Makes a public squad that's nobody's. Returns its path.
+pub async fn public_squad(name: &SquadName) -> String {
+    let squad = Squad::factory()
+        .named(name.as_str())
+        .visible(Visibility::Public)
+        .create()
+        .await
+        .unwrap();
+
+    path(&squad)
+}
+
+/// Makes `owner`'s squad, unlisted. Returns its path.
+pub async fn squad_of(owner: &User, name: &str) -> String {
+    let squad = Squad::factory()
+        .named(name)
+        .owned_by(owner)
+        .create()
+        .await
+        .unwrap();
+
+    path(&squad)
+}
+
+fn path(squad: &Squad) -> String {
+    zesquad::links::squad(&squad.id)
+}
+
+pub async fn squad_count() -> u64 {
+    Squad::query().count().await.unwrap()
+}
+
+pub async fn set_visibility(path: &str, visibility: Visibility) {
+    let mut squad = squad(path).await;
+
+    update!(squad {
+        visibility: Text(visibility)
+    })
     .await
     .unwrap();
 }
 
-/// Puts `listings`, packed, in place of EU `house`'s last ones.
-pub async fn replace_listings(db: &sqlx::SqlitePool, house: u32, taken: i64, listings: Vec<u8>) {
-    sqlx::query(
-        "INSERT OR REPLACE INTO auction_listings (auction_house_id, taken_at, listings)
-         VALUES (?, ?, ?)",
-    )
-    .bind(house_row(db, Region::Eu, house).await)
-    .bind(time(taken))
-    .bind(listings)
-    .execute(db)
+pub async fn visibility(path: &str) -> Visibility {
+    *squad(path).await.visibility
+}
+
+/// The secret in a squad's invite link.
+pub async fn invite_token(path: &str) -> Option<String> {
+    squad(path).await.invite_token
+}
+
+/// Puts `user` in a squad without an invite.
+pub async fn join(path: &str, user: &User) {
+    squad(path).await.admit(user).await.unwrap();
+}
+
+/// Everyone in a squad with their role: the owner, then in the order they joined.
+pub async fn members(path: &str) -> Vec<(String, Role)> {
+    let people = squad(path).await.people().await.unwrap();
+
+    people
+        .iter()
+        .map(|person| (person.battletag.clone(), *person.join.role))
+        .collect()
+}
+
+/// Puts a character in a squad whose Armory lookup hasn't started.
+pub async fn unfetched_character(path: &str, name: &CharacterName) {
+    Character::factory()
+        .named(name)
+        .for_(Character::squad, &squad(path).await)
+        .create()
+        .await
+        .unwrap();
+}
+
+/// Asks for a character's Armory data again, without starting the lookup.
+pub async fn want_refresh(path: &str, member: &str) {
+    let member: i64 = member.parse().unwrap();
+    let squad = squad(path).await;
+    let character = squad.characters().find_or_fail(member).await.unwrap();
+
+    update!(character.armory() {
+        status: Text(Status::Pending)
+    })
     .await
     .unwrap();
+}
+
+/// What a squad looks like: its name, webhook, characters with their tags, and tag colours.
+pub async fn squad_state(path: &str) -> String {
+    let mut squad = squad(path).await;
+    squad.load_roster().await.unwrap();
+    let characters: Vec<_> = squad
+        .characters
+        .iter()
+        .map(|character| {
+            let tags: Vec<_> = character.tags.iter().map(|tag| &tag.key).collect();
+
+            (character.full_name(), tags)
+        })
+        .collect();
+    let colours: Vec<_> = squad
+        .coloured_tags
+        .iter()
+        .map(|tag| (&tag.key, &tag.colour))
+        .collect();
+
+    format!(
+        "{} {:?} {characters:?} {colours:?}",
+        squad.name, squad.discord_webhook
+    )
+}
+
+/// Rows about squads: them, who's in them, their characters and those's tags.
+pub async fn squad_rows() -> u64 {
+    let mut rows = Squad::query().count().await.unwrap()
+        + Character::query().count().await.unwrap()
+        + Tag::query().count().await.unwrap();
+    // These join models, and have none of their own.
+    for name in ["squad_members", "character_tag"] {
+        rows += table(name).count().await.unwrap();
+    }
+
+    rows
+}
+
+// The Armory
+
+/// What's kept of the character Battle.net knows by `key`.
+async fn armory(key: &str) -> ArmoryCharacter {
+    ArmoryCharacter::query()
+        .filter(ArmoryCharacter::key.eq(key))
+        .first_or_fail()
+        .await
+        .unwrap()
+}
+
+/// How many versions of each of a character's documents are kept, by endpoint.
+pub async fn document_versions(character: &str) -> Vec<(String, i64)> {
+    let mut versions = BTreeMap::new();
+    for snapshot in armory(character).await.snapshots().get().await.unwrap() {
+        *versions.entry(snapshot.endpoint.to_string()).or_default() += 1;
+    }
+
+    versions.into_iter().collect()
+}
+
+/// The renders kept of a character, oldest first, with its level then.
+pub async fn looks(character: &str) -> Vec<(Option<u64>, Vec<u8>)> {
+    let renders = armory(character)
+        .await
+        .renders()
+        .with(ArmoryRender::picture)
+        .order_by(ArmoryRender::id)
+        .get()
+        .await
+        .unwrap();
+
+    renders
+        .iter()
+        .map(|render| (render.level, render.picture.png.clone()))
+        .collect()
+}
+
+/// As if no render was ever had.
+pub async fn forget_looks() {
+    ArmoryRender::query().delete().await.unwrap();
+}
+
+// Items
+
+/// Items whose details are known or looked up next.
+pub async fn items() -> Vec<u32> {
+    Item::query()
+        .order_by(Item::id)
+        .pluck(Item::id)
+        .await
+        .unwrap()
+}
+
+/// Stores an item as Forever's item data has it, as `document` where that's read. With a
+/// `subclass` it's a trade good.
+pub async fn know_item(id: u32, name: &str, subclass: Option<u32>, document: serde_json::Value) {
+    Item::factory()
+        .named(id, name)
+        .documented(document)
+        .state(move |item, _| item.class_id(subclass.map(|_| 7)).subclass_id(subclass))
+        .create()
+        .await
+        .unwrap();
+}
+
+pub async fn set_icon(item: u32, icon: u32) {
+    let mut item = Item::find(item).await.unwrap().expect("an item");
+
+    update!(item { icon }).await.unwrap();
+}
+
+pub async fn item_counts() -> ItemCounts {
+    Item::counts().await.unwrap()
+}
+
+pub async fn item_name(id: u32) -> Option<String> {
+    Item::find(id).await.unwrap()?.name
+}
+
+// Auction houses: snapshots
+
+fn time(at: i64) -> Timestamp {
+    Timestamp::from_second(at).unwrap()
+}
+
+/// The followed house `id` of `region`.
+async fn house(region: Region, id: u32) -> AuctionHouse {
+    AuctionHouse::of(auctions::house(region, id)).await.unwrap()
+}
+
+/// EU house `id`'s snapshot at `at`, made without prices if there's none.
+async fn snapshot(id: u32, at: i64) -> AuctionSnapshot {
+    let house = house(Region::Eu, id).await;
+
+    AuctionSnapshot::first_or_create(
+        AuctionSnapshot::auction_house_id.eq(house.id) & AuctionSnapshot::taken_at.eq(time(at)),
+        create!(AuctionSnapshot { items_count: 1, .. }),
+    )
+    .await
+    .unwrap()
 }
 
 /// Stores a snapshot as following the houses does; `true` when it was new.
-pub async fn store_auctions(
-    db: &sqlx::SqlitePool,
+pub async fn store_snapshot(region: Region, id: u32, at: i64, snapshot: &Snapshot) -> bool {
+    let mut house = house(region, id).await;
+
+    house.store(at, snapshot, None).await.unwrap()
+}
+
+/// [`store_snapshot`], with the packed listings of its dumps, made at `taken_at`, and what sold
+/// since the last ones.
+pub async fn store_compared_snapshot(
     region: Region,
     id: u32,
     at: i64,
     snapshot: &Snapshot,
-) -> laravel::Result<bool> {
-    store_auctions_with(db, region, id, at, snapshot, None).await
+    (taken_at, listings): (i64, Vec<u8>),
+    sales: Option<&Sales>,
+) -> bool {
+    let mut house = house(region, id).await;
+    let turnover = Turnover {
+        taken_at,
+        listings,
+        sales,
+    };
+
+    house.store(at, snapshot, Some(turnover)).await.unwrap()
 }
 
-/// [`store_auctions`], with what its dumps add for estimating sales.
-pub async fn store_auctions_with(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    id: u32,
-    at: i64,
-    snapshot: &Snapshot,
-    turnover: Option<Turnover<'_>>,
-) -> laravel::Result<bool> {
-    app_of(db)
-        .scope(async || {
-            let mut house = AuctionHouse::of(house(region, id)).await?;
-            house.store(at, snapshot, turnover).await
-        })
+/// When a house's latest snapshot with any items was taken.
+pub async fn latest_snapshot_at(region: Region, id: u32) -> Option<i64> {
+    let mut house = house(region, id).await;
+    house.load(AuctionHouse::latest_snapshot).await.unwrap();
+
+    house.latest_at()
+}
+
+pub async fn latest_snapshot(region: Region, id: u32) -> Option<(i64, Vec<ItemPrices>)> {
+    let house = house(region, id).await;
+    let latest = house.latest_snapshot().first().await.unwrap()?;
+
+    Some((latest.taken_at.as_second(), latest.prices().await.unwrap()))
+}
+
+/// `items`' prices in the snapshots since `since`.
+pub async fn price_series(region: Region, id: u32, items: &[u32], since: i64) -> Vec<PricePoint> {
+    let house = house(region, id).await;
+
+    house.series(items, since).await.unwrap()
+}
+
+/// Prices kept in all snapshots, and the snapshots there are.
+pub async fn snapshots_left() -> (u64, u64) {
+    let prices = table(AuctionPrice::TABLE).count().await.unwrap();
+    let snapshots = AuctionSnapshot::query().count().await.unwrap();
+
+    (prices, snapshots)
+}
+
+/// As if EU house `id` was never followed before `at`.
+pub async fn forget_snapshots_before(id: u32, at: i64) {
+    let house = house(Region::Eu, id).await;
+
+    house
+        .snapshots()
+        .filter(AuctionSnapshot::taken_at.lt(time(at)))
+        .delete()
         .await
+        .unwrap();
 }
 
-pub async fn last_listings(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    id: u32,
-) -> laravel::Result<Option<(i64, Vec<u8>)>> {
-    let last = app_of(db)
-        .scope(async || {
-            let house = AuctionHouse::of(house(region, id)).await?;
-            house.listings().first().await
-        })
-        .await?;
-    Ok(last.map(|l| (l.taken_at.as_second(), l.listings)))
-}
-
-pub async fn condense_auctions(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    id: u32,
-    now: i64,
-    keep_days: i64,
-) -> laravel::Result<()> {
-    app_of(db)
-        .scope(async || {
-            let mut house = AuctionHouse::of(house(region, id)).await?;
-            house.condense(now, keep_days).await
-        })
-        .await
-}
-
-pub async fn latest_snapshot_at(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    id: u32,
-) -> laravel::Result<Option<i64>> {
-    app_of(db)
-        .scope(async || {
-            let house = AuctionHouse::of(house(region, id)).await?;
-            let latest = house.latest_snapshot().first().await?;
-            Ok(latest.map(|latest| latest.taken_at.as_second()))
-        })
-        .await
-}
-
-pub async fn latest_auctions(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    id: u32,
-) -> laravel::Result<Option<(i64, Vec<ItemPrices>)>> {
-    app_of(db)
-        .scope(async || {
-            let house = AuctionHouse::of(house(region, id)).await?;
-            match house.latest_snapshot().first().await? {
-                Some(latest) => {
-                    let prices = latest.prices().await?;
-                    Ok(Some((latest.taken_at.as_second(), prices)))
-                }
-                None => Ok(None),
-            }
-        })
-        .await
-}
-
-pub async fn sales_since(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    id: u32,
-    items: Option<&[u32]>,
-    since: i64,
-) -> laravel::Result<Sales> {
-    let house = house(region, id);
-    app_of(db)
-        .scope(async || AuctionHouse::of(house).await?.sales(since, items).await)
-        .await
-}
-
-pub async fn price_series(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    id: u32,
-    items: &[u32],
-    since: i64,
-) -> laravel::Result<Vec<PricePoint>> {
-    app_of(db)
-        .scope(async || {
-            let house = AuctionHouse::of(house(region, id)).await?;
-            house.series(items, since).await
-        })
-        .await
-}
-
-async fn auction_house(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    id: u32,
-) -> laravel::Result<AuctionHouse> {
-    app_of(db)
-        .scope(async || AuctionHouse::of(house(region, id)).await)
-        .await
-}
-
-pub async fn auctions_checked_at(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    id: u32,
-) -> laravel::Result<Option<i64>> {
-    let checked_at = auction_house(db, region, id).await?.checked_at;
-    Ok(checked_at.map(Timestamp::as_second))
-}
-
-pub async fn auctions_failed(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    id: u32,
-    at: i64,
-    error: &str,
-) -> laravel::Result<()> {
-    let house = house_row(db, region, id).await;
-    sqlx::query("UPDATE auction_houses SET checked_at = ?, error = ? WHERE id = ?")
-        .bind(time(at))
-        .bind(error)
-        .bind(house)
-        .execute(db)
-        .await?;
-    Ok(())
-}
-
-/// The `Last-Modified` of a house's dumps in its last stored snapshot.
-#[derive(Debug, PartialEq, Eq)]
-pub struct DumpsModified {
-    pub items: Option<String>,
-    pub commodities: Option<String>,
-}
-
-pub async fn auctions_modified(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    id: u32,
-) -> laravel::Result<DumpsModified> {
-    let house = auction_house(db, region, id).await?;
-    Ok(DumpsModified {
-        items: house.items_modified,
-        commodities: house.commodities_modified,
-    })
-}
-
+/// How following a house is going.
 pub struct HouseStatus {
     pub checked_at: Option<i64>,
     pub error: Option<String>,
-    pub snapshots: i64,
+    /// The `Last-Modified` of its dumps, items and commodities, in its last stored snapshot.
+    pub modified: [Option<String>; 2],
+    pub snapshots: usize,
     pub first_at: Option<i64>,
-    pub last_items: i64,
+    /// Items in the latest snapshot.
+    pub last_items: u64,
 }
 
-pub async fn house_status(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    id: u32,
-) -> laravel::Result<HouseStatus> {
-    let status = auction_house(db, region, id).await?;
-    let snapshots: Vec<_> = app_of(db)
-        .scope(async || status.snapshots().get().await)
-        .await?;
-    let first = snapshots.iter().min_by_key(|s| s.taken_at);
-    let last = snapshots.iter().max_by_key(|s| s.taken_at);
-    Ok(HouseStatus {
-        checked_at: status.checked_at.map(Timestamp::as_second),
-        error: status.error,
-        snapshots: i64::try_from(snapshots.len()).unwrap(),
-        first_at: first.map(|s| s.taken_at.as_second()),
-        last_items: last.map_or(0, |s| s.items_count.cast_signed()),
+pub async fn house_status(region: Region, id: u32) -> HouseStatus {
+    let mut house = house(region, id).await;
+    house
+        .load(AuctionHouse::snapshots.query(|all| all.oldest(AuctionSnapshot::taken_at)))
+        .await
+        .unwrap();
+    let (first, last) = (house.snapshots.first(), house.snapshots.last());
+
+    HouseStatus {
+        checked_at: house.checked_at.map(Timestamp::as_second),
+        snapshots: house.snapshots.len(),
+        first_at: first.map(|snapshot| snapshot.taken_at.as_second()),
+        last_items: last.map_or(0, |snapshot| snapshot.items_count),
+        error: house.error,
+        modified: [house.items_modified, house.commodities_modified],
+    }
+}
+
+/// Records that asking for a house failed.
+pub async fn check_failed(region: Region, id: u32, at: i64, error: &str) {
+    let mut house = house(region, id).await;
+
+    update!(house {
+        checked_at: time(at),
+        error
     })
-}
-
-/// A condensed day, as stored.
-#[derive(Debug, PartialEq, Eq, sqlx::FromRow)]
-pub struct Day {
-    pub min_price: i64,
-    pub median_price: i64,
-    pub low_price: i64,
-    pub max_price: i64,
-    pub quantity: i64,
-    pub snapshots: i64,
-    pub auctions: i64,
-}
-
-pub async fn daily_auctions(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    id: u32,
-    day: i64,
-) -> sqlx::Result<Vec<Day>> {
-    sqlx::query_as(
-        "SELECT min_price, median_price, low_price, max_price, quantity, snapshots, auctions
-         FROM auction_day_prices JOIN auction_days ON auction_days.id = auction_day_id
-         WHERE auction_house_id = ? AND day = ? ORDER BY item_id",
-    )
-    .bind(house_row(db, region, id).await)
-    .bind(day)
-    .fetch_all(db)
     .await
+    .unwrap();
 }
 
-pub async fn item_counts(db: &sqlx::SqlitePool) -> laravel::Result<ItemCounts> {
-    app_of(db).scope(Item::counts).await
+// Auction houses: listings and sales
+
+/// When a house's kept listings were made, and them, packed.
+pub async fn packed_listings(region: Region, id: u32) -> Option<(i64, Vec<u8>)> {
+    let house = house(region, id).await;
+    let last = house.listings().first().await.unwrap()?;
+
+    Some((last.taken_at.as_second(), last.listings))
 }
 
-pub async fn item_name(db: &sqlx::SqlitePool, id: u32) -> laravel::Result<Option<String>> {
-    let item = app_of(db).scope(async || Item::find(id).await).await?;
-    Ok(item.and_then(|i| i.name))
+/// The listings kept of EU house `id`.
+pub async fn listings(id: u32) -> Vec<Listing> {
+    let house = house(Region::Eu, id).await;
+
+    match house.listings().first().await.unwrap() {
+        Some(last) => last.unpack().unwrap(),
+        None => Vec::new(),
+    }
 }
 
-/// A region's stored ranking, as in the database.
-#[derive(Clone, Debug, PartialEq, Eq, sqlx::FromRow)]
-pub struct StoredRanking {
-    pub version: i64,
-    pub source: String,
-    /// JSON.
-    pub ranked: String,
+/// Keeps `listings` as EU house `id`'s last dumps, made at `taken_at`.
+pub async fn keep_listings(id: u32, taken_at: i64, listings: &[Listing]) {
+    let house = house(Region::Eu, id).await;
+
+    AuctionListings::update_or_create(
+        AuctionListings::auction_house_id.eq(house.id),
+        create!(AuctionListings {
+            taken_at: time(taken_at),
+            listings: AuctionListings::pack(listings).unwrap(),
+            ..
+        }),
+    )
+    .await
+    .unwrap();
 }
 
-pub async fn ranking(
-    db: &sqlx::SqlitePool,
-    region: Region,
-) -> laravel::Result<Option<StoredRanking>> {
-    let ranking =
-        sqlx::query_as("SELECT version, source, ranked FROM auction_rankings WHERE region = ?")
-            .bind(region.as_str())
-            .fetch_optional(db)
-            .await?;
-    Ok(ranking)
+/// What sold in a house since `since`, of `items` or of everything.
+pub async fn sales_since(region: Region, id: u32, items: Option<&[u32]>, since: i64) -> Sales {
+    let house = house(region, id).await;
+
+    house.sales(since, items).await.unwrap()
 }
 
-pub async fn store_ranking(
-    db: &sqlx::SqlitePool,
-    region: Region,
-    ranking: &StoredRanking,
-) -> laravel::Result<()> {
-    sqlx::query("UPDATE auction_rankings SET version = ?, source = ?, ranked = ? WHERE region = ?")
-        .bind(ranking.version)
-        .bind(&ranking.source)
-        .bind(&ranking.ranked)
-        .bind(region.as_str())
-        .execute(db)
-        .await?;
-    Ok(())
+/// Records `n` of `item` sold for `value` in all in EU house `id`, in the hour up to `at`, none
+/// with a price of its own.
+pub async fn sold(id: u32, at: i64, item: u32, n: u64, value: u64) {
+    add_sale(id, at, item, (n, value, 0)).await;
+}
+
+/// Records `n` of `item` sold in EU house `id` in the hour up to `at`, the dearest for `high`.
+pub async fn sold_up_to(id: u32, at: i64, item: u32, n: u64, high: u64) {
+    add_sale(id, at, item, (n, n * high, high)).await;
+}
+
+async fn add_sale(id: u32, at: i64, item: u32, (sold, value, high): (u64, u64, u64)) {
+    let sale = joined!(AuctionSale { sold, value, high });
+
+    snapshot(id, at)
+        .await
+        .sold_items()
+        .attach((item, sale))
+        .await
+        .unwrap();
+}
+
+/// Forgets where `item` sold only `n` in an hour.
+pub async fn forget_sales_of(item: u32, n: u64) {
+    table(AuctionSale::TABLE)
+        .filter(AuctionSale::item_id.eq(item) & AuctionSale::sold.eq(n))
+        .delete()
+        .await
+        .unwrap();
+}
+
+/// Forgets everything that sold in EU house `id`.
+pub async fn forget_house_sales(id: u32) {
+    let mut house = house(Region::Eu, id).await;
+    house
+        .load((AuctionHouse::snapshots, AuctionHouse::days))
+        .await
+        .unwrap();
+
+    for snapshot in house.snapshots.iter() {
+        snapshot.sold_items().sync([0_u32; 0]).await.unwrap();
+    }
+    for day in house.days.iter() {
+        day.sold_items().sync([0_u32; 0]).await.unwrap();
+    }
+}
+
+/// Marks EU house `id`'s snapshot at `at`, making an empty one if there's none, as compared with
+/// one an hour before, in which the house sold `sold` units.
+pub async fn compared(id: u32, at: i64, sold: Option<u64>) {
+    let mut snapshot = snapshot(id, at).await;
+
+    update!(snapshot {
+        compared: 3_600,
+        sold
+    })
+    .await
+    .unwrap();
+}
+
+/// Sales kept by the hour.
+pub async fn hourly_sales_left() -> u64 {
+    table(AuctionSale::TABLE).count().await.unwrap()
+}
+
+// Auction houses: days
+
+/// Condenses a house's finished days and prunes what's older than `keep_days`.
+pub async fn condense(region: Region, id: u32, now: i64, keep_days: i64) {
+    let mut house = house(region, id).await;
+
+    house.condense(now, keep_days).await.unwrap();
+}
+
+/// EU house `id`'s `day` (since the epoch), made without prices if there's none.
+async fn day(id: u32, day: i64) -> AuctionDay {
+    let house = house(Region::Eu, id).await;
+
+    AuctionDay::first_or_create(
+        AuctionDay::auction_house_id.eq(house.id) & AuctionDay::day.eq(day),
+        create!(AuctionDay { .. }),
+    )
+    .await
+    .unwrap()
+}
+
+/// The prices condensed on `day` (days since the epoch), by item.
+pub async fn days(region: Region, id: u32, day: i64) -> Vec<AuctionDayPrice> {
+    let house = house(region, id).await;
+    let Some(day) = house
+        .days()
+        .with(AuctionDay::items.query(|items| items.order_by(Item::id)))
+        .filter(AuctionDay::day.eq(day))
+        .first()
+        .await
+        .unwrap()
+    else {
+        return Vec::new();
+    };
+
+    day.items.iter().map(|item| item.join.clone()).collect()
+}
+
+/// Every condensed day's sales: the day, the item, how many sold and for how much.
+pub async fn daily_sales() -> Vec<(i64, u32, u64, u64)> {
+    let days = AuctionDay::query()
+        .with(AuctionDay::sold_items.query(|items| items.order_by(Item::id)))
+        .order_by(AuctionDay::day)
+        .get()
+        .await
+        .unwrap();
+
+    days.iter()
+        .flat_map(|day| {
+            day.sold_items
+                .iter()
+                .map(|item| (day.day, item.id, item.join.sold, item.join.value))
+        })
+        .collect()
+}
+
+/// How many seconds of each condensed day were compared.
+pub async fn compared_days() -> Vec<(i64, i64)> {
+    let days = AuctionDay::query()
+        .order_by(AuctionDay::day)
+        .get()
+        .await
+        .unwrap();
+
+    days.iter()
+        .filter_map(|day| Some((day.day, day.compared?)))
+        .collect()
+}
+
+/// Stores a condensed day of `item` in EU house `id`, at one price all day.
+pub async fn condensed_day(id: u32, on: i64, item: u32, price: u64) {
+    let row = joined!(AuctionDayPrice {
+        min_price: price,
+        median_price: price,
+        low_price: price,
+        max_price: price,
+        quantity: 50,
+        auctions: 6,
+        snapshots: 24,
+    });
+
+    day(id, on).await.items().attach((item, row)).await.unwrap();
+}
+
+/// Says that EU house `id`'s days are condensed up to `day`, whether they are or not.
+pub async fn condensed_through(id: u32, day: i64) {
+    let mut house = house(Region::Eu, id).await;
+
+    update!(house {
+        condensed_through: day
+    })
+    .await
+    .unwrap();
+}
+
+/// Changes how low and high `item`'s median went on a condensed day in EU house `id`.
+pub async fn median_ranged(id: u32, on: i64, item: u32, low: u64, high: u64) {
+    let range = joined!(AuctionDayPrice {
+        low_price: low,
+        max_price: high,
+    });
+
+    day(id, on)
+        .await
+        .items()
+        .update_join_row(item, range)
+        .await
+        .unwrap();
+}
+
+// Rankings
+
+pub async fn ranking(region: Region) -> Option<AuctionRanking> {
+    AuctionRanking::first_where(AuctionRanking::region.eq(Text(region)))
+        .await
+        .unwrap()
+}
+
+/// Puts what `ranking` says in place of what's stored for its region.
+pub async fn store_ranking(ranking: &AuctionRanking) {
+    let mut stored = ranking.clone();
+    stored.refresh().await.unwrap();
+
+    update!(stored {
+        version: ranking.version,
+        source: &ranking.source,
+        ranked: &ranking.ranked,
+    })
+    .await
+    .unwrap();
 }
 
 /// Ranks `region`'s overview again if its data changed; whether it did.
-pub async fn refresh_ranking(db: &sqlx::SqlitePool, region: Region) -> laravel::Result<bool> {
-    app_of(db)
-        .scope(async || rankings::refresh(region).await)
-        .await
+pub async fn refresh_ranking(region: Region) -> bool {
+    rankings::refresh(region).await.unwrap()
 }

@@ -6,8 +6,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             table.id();
             table.text("bnet_id").unique();
             table.text("battletag");
-            table.big_integer("created_at");
-            table.big_integer("seen_at");
+            table.timestamp("last_login_at");
+            table.timestamps();
         })
         .await
 }

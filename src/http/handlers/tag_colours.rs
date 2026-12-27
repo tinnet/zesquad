@@ -9,7 +9,7 @@ use zesquad_core::tags::Colour;
 
 use super::squad_settings::{self, Problems};
 use crate::links;
-use crate::models::{Squad, TagColour, User};
+use crate::models::{self, Squad, User};
 use crate::policies::SquadPolicy;
 
 #[derive(Deserialize)]
@@ -39,10 +39,10 @@ pub async fn update(
         Ok(Some(tag)) => {
             let colour = Colour::parse(&input.colour.unwrap_or_default());
             match (input.reset, colour) {
-                (Some(_), _) => TagColour::reset(&squad, &tag).await?,
-                (None, Ok(colour)) => TagColour::pick(&squad, &tag, &colour).await?,
+                (Some(_), _) => models::Tag::reset(&squad, &tag).await?,
+                (None, Ok(colour)) => models::Tag::pick(&squad, &tag, colour).await?,
                 (None, Err(error)) => {
-                    return refused(&auth, &squad, &request, error.to_string()).await;
+                    return refused(&auth, squad, &request, error.to_string()).await;
                 }
             }
 
@@ -53,12 +53,12 @@ pub async fn update(
         }
     };
 
-    refused(&auth, &squad, &request, error).await
+    refused(&auth, squad, &request, error).await
 }
 
 async fn refused(
     auth: &Auth<User>,
-    squad: &Squad,
+    squad: Squad,
     request: &Request,
     error: String,
 ) -> laravel::Result<Response> {

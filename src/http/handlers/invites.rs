@@ -3,20 +3,20 @@
 use laravel::auth::Auth;
 use laravel::config::Section;
 use laravel::prelude::*;
-use zesquad_core::access::Role;
 
 use crate::config::services::BattleNet;
 use crate::links;
-use crate::models::{Squad, SquadMember, User};
+use crate::models::{Squad, User};
 use crate::policies::SquadPolicy;
 
 /// The squad behind an invite link, when logging in is on and the token is current.
 async fn invited(config: &BattleNet, token: &str) -> laravel::Result<Squad> {
     laravel::abort_if(!config.has_login(), 404)?;
 
-    Squad::first_where(Squad::invite_token.eq(token))
-        .await?
-        .ok_or_else(|| laravel::abort(404))
+    Squad::query()
+        .filter(Squad::invite_token.eq(token))
+        .first_or_fail()
+        .await
 }
 
 /// Log in first, then a page asking to join. Opening it never joins, so a chat app previewing
@@ -30,7 +30,7 @@ pub async fn show(
     let Some(user) = auth.user().await? else {
         return Ok(Redirect::to(links::login(&links::join(&token))).into_response());
     };
-    if SquadMember::role(&squad, &user).await?.is_some() {
+    if squad.role_of(&user).await?.is_some() {
         return Ok(Redirect::to(links::squad(&squad.id)).into_response());
     }
 
@@ -47,7 +47,7 @@ pub async fn store(
         return Ok(Redirect::to(links::login(&links::join(&token))));
     };
 
-    SquadMember::add(&squad.id, user.id, Role::Member).await?;
+    squad.admit(&user).await?;
     // The framework names the path in every log line, and this one's is a working invite.
     tracing::debug!(user = user.id, squad = squad.id, "joined a squad");
 

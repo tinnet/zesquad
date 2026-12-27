@@ -2,7 +2,7 @@ use laravel::auth::{Access, policy};
 use serde::Serialize;
 use zesquad_core::access::{Action, allows};
 
-use crate::models::{Squad, SquadMember, User};
+use crate::models::{Squad, User};
 
 /// Who may do what with a squad. The rule itself is `zesquad_core::access`: a squad you can't
 /// see is a 404, the same as one that doesn't exist; one you can see but not change this way is
@@ -78,7 +78,7 @@ impl SquadAccess {
     /// `user` is `None` for guests, and for everyone with logins off (see `Users`).
     pub async fn of(user: Option<&User>, squad: &Squad) -> laravel::Result<Self> {
         let role = match user {
-            Some(user) => SquadMember::role(squad, user).await?,
+            Some(user) => squad.role_of(user).await?,
             None => None,
         };
         let can = |action| allows(*squad.visibility, role, action);

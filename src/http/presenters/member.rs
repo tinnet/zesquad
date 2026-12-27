@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use laravel::time::Timestamp;
 use serde::Serialize;
 use serde_json::{Value, json};
 use zesquad_core::armory::{Item, Pet, Profession, Profile};
@@ -10,9 +11,9 @@ use zesquad_core::refresh::Status;
 use zesquad_core::tags::{self, Colour, TagGroup};
 use zesquad_core::{Region, Tag, card, roster};
 
-use super::{ago, digest};
+use super::{ago, digest, since};
 use crate::links;
-use crate::models::{Armory, Character, UnixTime};
+use crate::models::{Armory, Character, Squad};
 
 /// The squad's picked tag colours, falling back to the defaults.
 #[derive(Default)]
@@ -38,6 +39,17 @@ pub struct TagChip {
 }
 
 impl Colours {
+    /// The squad's, whose `coloured_tags` have to be loaded.
+    pub fn of(squad: &Squad) -> Self {
+        let picked = squad.coloured_tags.iter();
+
+        Self(
+            picked
+                .filter_map(|tag| Some((tag.key.clone(), tag.colour.as_ref()?.0.clone())))
+                .collect(),
+        )
+    }
+
     pub fn chip(&self, label: String, key: String, auto: bool) -> TagChip {
         let picked = self.0.get(&key).cloned();
         let is_picked = picked.is_some();
@@ -118,15 +130,13 @@ pub struct Who {
     pub link: Option<String>,
 }
 
-impl From<Character> for Who {
-    fn from(character: Character) -> Self {
+impl From<&Character> for Who {
+    fn from(character: &Character) -> Self {
         Self {
             id: character.id,
-            link: character
-                .page_id
-                .map(|page| links::character(&character.squad_id, &page)),
-            name: character.name,
-            surname: character.surname,
+            link: Some(links::character(&character.squad_id, &character.page_id)),
+            name: character.name.clone(),
+            surname: character.surname.clone(),
         }
     }
 }
@@ -137,13 +147,13 @@ impl Member {
     pub fn new(
         who: Who,
         status: Status,
-        fetched_at: Option<UnixTime>,
+        fetched_at: Option<Timestamp>,
         armory: Armory,
         typed: Vec<(String, String)>,
         colours: &Colours,
         region: Option<Region>,
     ) -> Self {
-        let now = UnixTime::now().0;
+        let now = laravel::now().timestamp().as_second();
         let profile = armory.profile;
         let auto = tags::auto_tag_groups(&profile);
         let groups: Vec<(String, TagGroup)> = auto
@@ -194,7 +204,7 @@ impl Member {
                 .clone()
                 .filter(|r| !r.eq_ignore_ascii_case("normal")),
             last_login: profile.last_login_ms.map(|ms| ago(now - ms / 1000)),
-            checked: fetched_at.map(|at| ago(now - at.0)),
+            checked: fetched_at.map(since),
             details: profile
                 .talents
                 .iter()

@@ -1,33 +1,32 @@
 use laravel::auth::Auth;
-use laravel::http::{Next, Request, Response, middleware};
-use laravel::routing::Params;
-use serde::Deserialize;
-use zesquad_core::access::Visibility;
+use laravel::http::{Next, StatusCode, middleware};
+use laravel::prelude::*;
 
 use crate::models::{Squad, User};
 
-#[derive(Deserialize)]
-pub struct SquadParam {
-    squad: String,
-}
-
-/// A squad from before accounts goes to the first person logged in to open it. This runs before
-/// the handler loads the squad, so if someone else got there first it isn't open there any more
-/// either. `request.model` would keep this copy for the handler, and an open squad's rights with
-/// it, so the squad is looked up without it.
+/// A squad from before accounts goes to the first person logged in to open it. The handler gets
+/// the squad as it's found here, so once one was claimed the browser sends its request again: an
+/// open squad's rights are gone, whoever it went to.
 #[middleware]
 pub async fn claim_open_squad(
     auth: Auth<User>,
-    Params(SquadParam { squad }): Params<SquadParam>,
     request: Request,
     next: Next,
 ) -> laravel::Result<Response> {
     if let Some(user) = auth.user().await? {
-        let is_open = Squad::find(&squad)
-            .await?
-            .is_some_and(|squad| *squad.visibility == Visibility::Open);
-        if is_open && Squad::claim(&squad, &user).await? {
-            tracing::info!(user = user.id, squad, "claimed a squad");
+        let squad = request.model::<Squad>("squad").await?;
+        if squad.is_open() {
+            if squad.claim(&user).await? {
+                tracing::info!(user = user.id, squad = squad.id, "claimed a squad");
+            }
+
+            let uri = request.uri();
+            let here = uri
+                .path_and_query()
+                .map_or(uri.path(), |here| here.as_str());
+            return Ok(Redirect::to(here)
+                .status(StatusCode::TEMPORARY_REDIRECT)
+                .into_response());
         }
     }
 

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use laravel::db;
-use laravel::model::{BelongsToMany, model, update};
+use laravel::model::{BelongsToMany, Faker, IntoCreate, create, factory, model, update};
 use laravel::time::Timestamp;
 use zesquad_core::items::{self, Material, Source};
 
@@ -39,6 +39,33 @@ pub struct Item {
     pub days: BelongsToMany<AuctionDay, AuctionDayPrice>,
     #[belongs_to_many]
     pub day_sales: BelongsToMany<AuctionDay, AuctionDaySale>,
+}
+
+/// Makes items Forever's item data has.
+#[must_use = "a factory makes nothing before `create`"]
+#[factory(Item)]
+pub struct ItemFactory;
+
+impl ItemFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Item> {
+        create!(Item {
+            id: fake.unique().number(1_000_000..=9_999_999_u32),
+            fetched_at: laravel::now(),
+            source: Source::Forever.as_str(),
+            name: fake.unique().word(),
+            quality: "COMMON",
+        })
+    }
+
+    pub fn named(self, id: u32, name: &str) -> Self {
+        let name = name.to_owned();
+
+        self.state(move |item, _| item.id(id).name(&name))
+    }
+
+    pub fn documented(self, document: serde_json::Value) -> Self {
+        self.state(move |item, _| item.document(&document))
+    }
 }
 
 /// An item whose name is known, without its document: for lists of them.
@@ -263,9 +290,11 @@ impl Item {
         Self::query().max(Self::fetched_at).await
     }
 
-    /// The icons known for `ids`, by item id; items without one are left out.
-    pub async fn icons(ids: &[u32]) -> laravel::Result<HashMap<u32, u32>> {
-        let icons: Vec<(u32, u32)> = Self::query()
+    /// The icons known for `ids` (the Armory's, which are longer), by item id; items without
+    /// one are left out.
+    pub async fn icons(ids: &[u64]) -> laravel::Result<HashMap<u64, u32>> {
+        let ids: Vec<u32> = ids.iter().filter_map(|&id| id.try_into().ok()).collect();
+        let icons: Vec<(u64, u32)> = Self::query()
             .filter(Self::id.is_in(ids) & Self::icon.is_not_null())
             .select_column(Self::id)
             .add_select([Self::icon])

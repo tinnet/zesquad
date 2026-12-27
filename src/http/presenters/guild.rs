@@ -1,3 +1,4 @@
+use laravel::time::Timestamp;
 use serde::Serialize;
 use zesquad_core::card::{self, GuildCard};
 use zesquad_core::guild::{self, Level, MAX_LEVEL, Member, Query, Sort};
@@ -6,7 +7,8 @@ use zesquad_core::{Region, paging, tags};
 
 use super::{ago, digest};
 use crate::links;
-use crate::models::{Guild, GuildData, GuildKey, UnixTime};
+use crate::models::Guild;
+use crate::services::guild_rosters::GuildData;
 
 /// A guild's page: what's known of it, and its roster once the Armory has sent one.
 #[derive(Serialize)]
@@ -107,9 +109,9 @@ struct Pager {
 }
 
 impl GuildPage {
-    pub fn new(key: &GuildKey, guild: &Guild, data: &GuildData, query: Query) -> Self {
-        let (region, slug) = (key.region, &key.slug);
-        let status = guild.status();
+    pub fn new(guild: &Guild, data: &GuildData, query: Query) -> Self {
+        let (region, slug) = (*guild.region, &*guild.slug);
+        let status = *guild.status;
         let title = data.guild.name.clone();
 
         Self {
@@ -128,11 +130,11 @@ impl GuildPage {
                 .filter(|r| *r != region)
                 .map(|r| (r.name(), links::guild(r, slug)))
                 .collect(),
-            card: guild_card(key, data).map(|shown| CardLink {
+            card: guild_card(guild, data).map(|shown| CardLink {
                 link: links::guild_card(region, slug, &digest(&card::guild(&shown))),
                 alt: format!("{}: {}", shown.name, shown.summary),
             }),
-            roster: (!data.members.is_empty()).then(|| Roster::new(key, &data.members, query)),
+            roster: (!data.members.is_empty()).then(|| Roster::new(guild, &data.members, query)),
         }
     }
 }
@@ -141,6 +143,9 @@ impl GuildPage {
 /// document's `member_count` until then.
 fn describe(region: Region, data: &GuildData, count: bool) -> String {
     let guild = &data.guild;
+    let founded = guild
+        .created_ms
+        .and_then(|ms| Timestamp::from_millisecond(ms).ok());
     let members = match data.members.len() {
         0 => guild.member_count,
         n => n.try_into().ok(),
@@ -155,16 +160,14 @@ fn describe(region: Region, data: &GuildData, count: bool) -> String {
             .achievement_points
             .filter(|points| *points > 0)
             .map(|points| format!("{points} achievement points")),
-        guild
-            .created_ms
-            .map(|ms| format!("founded {}", since(UnixTime(ms / 1000)))),
+        founded.map(|at| format!("founded {}", since(at))),
         Some(region.name().to_owned()),
     ])
 }
 
 /// A guild's link-preview card, once the Armory has sent its roster: "801 members · 421 at 60
 /// · 380 levelling" and its classes, most first.
-pub fn guild_card(key: &GuildKey, data: &GuildData) -> Option<GuildCard> {
+pub fn guild_card(guild: &Guild, data: &GuildData) -> Option<GuildCard> {
     if data.members.is_empty() {
         return None;
     }
@@ -183,7 +186,7 @@ pub fn guild_card(key: &GuildKey, data: &GuildData) -> Option<GuildCard> {
         faction: data.guild.faction.clone().unwrap_or_default(),
         place: joined([
             data.guild.faction.as_deref().map(title_case),
-            Some(key.region.name().to_owned()),
+            Some(guild.region.name().to_owned()),
         ]),
         summary: joined([
             Some(members(data.members.len())),
@@ -195,9 +198,12 @@ pub fn guild_card(key: &GuildKey, data: &GuildData) -> Option<GuildCard> {
 }
 
 impl Roster {
-    fn new(key: &GuildKey, everyone: &[Member], query: Query) -> Self {
+    fn new(guild: &Guild, everyone: &[Member], query: Query) -> Self {
         let shown = guild::page(everyone, &query);
-        let ask = Ask { key, query: &query };
+        let ask = Ask {
+            guild,
+            query: &query,
+        };
 
         Self {
             kept: ask.kept(),
@@ -217,7 +223,7 @@ impl Roster {
 
 /// What the page was asked for, to say it in words and link to the same with a change.
 struct Ask<'a> {
-    key: &'a GuildKey,
+    guild: &'a Guild,
     query: &'a Query,
 }
 
@@ -228,7 +234,7 @@ impl Ask<'_> {
         query.page = 1;
         change(&mut query);
 
-        links::guild_members(self.key.region, &self.key.slug, &query)
+        links::guild_members(*self.guild.region, &self.guild.slug, &query)
     }
 
     fn class_link(&self, class: Option<&str>) -> String {
@@ -459,8 +465,8 @@ fn members(n: usize) -> String {
     format!("{n} member{}", if n == 1 { "" } else { "s" })
 }
 
-fn since(at: UnixTime) -> String {
-    ago(UnixTime::now().0 - at.0)
+fn since(at: Timestamp) -> String {
+    ago(laravel::now().timestamp().as_second() - at.as_second())
 }
 
 fn joined<const N: usize>(parts: [Option<String>; N]) -> String {

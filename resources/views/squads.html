@@ -30,7 +30,7 @@
     {%- for s in mine %}
     <li class="row">
       <a href="/s/{{ s.id }}" class="grow">{{ s.name }}</a>
-      <span class="hint">{% if s.role == "owner" %}yours · {% endif %}{{ s.characters }} character{% if s.characters != 1 %}s{% endif %}</span>
+      <span class="hint">{% if s.join.role == "owner" %}yours · {% endif %}{{ s.characters_count }} character{% if s.characters_count != 1 %}s{% endif %}</span>
     </li>
     {%- endfor %}
   </ul>
@@ -44,7 +44,7 @@
     {%- for s in recent %}
     <li class="row">
       <a href="/s/{{ s.id }}" class="grow">{{ s.name }}</a>
-      <span class="hint">{{ s.characters }} character{% if s.characters != 1 %}s{% endif %}</span>
+      <span class="hint">{{ s.characters_count }} character{% if s.characters_count != 1 %}s{% endif %}</span>
       <form method="post" action="/recent/{{ s.id }}/forget">{{ csrf_field() }}
         <button type="submit" class="quiet" title="Take it off this list; the squad itself stays">Forget</button>
       </form>
@@ -142,7 +142,7 @@
     {%- for s in p.squads %}
     <li class="row">
       <a href="/s/{{ s.id }}" class="grow">{{ s.name }}</a>
-      <span class="hint">{{ s.characters }} character{% if s.characters != 1 %}s{% endif %} · {{ region_names[s.region] }}</span>
+      <span class="hint">{{ s.characters_count }} character{% if s.characters_count != 1 %}s{% endif %} · {{ region_names[s.region] }}</span>
     </li>
     {%- endfor %}
   </ul>

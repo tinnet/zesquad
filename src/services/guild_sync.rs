@@ -10,7 +10,7 @@ use tokio::sync::Mutex;
 use zesquad_core::guild::Endpoint;
 
 use crate::config::services::BattleNet as Config;
-use crate::models::{Guild, GuildKey};
+use crate::models::Guild;
 use crate::services::battlenet::{BattleNet, Lookup};
 
 pub struct GuildSync {
@@ -54,8 +54,13 @@ impl GuildSync {
         }
 
         let _pass = self.running.lock().await;
-        for guild in Guild::due(self.interval).await? {
-            self.refresh(&guild).await?;
+        let guilds = Guild::query()
+            .filter(Guild::is_followed())
+            .oldest(Guild::fetched_at)
+            .get()
+            .await?;
+        for mut guild in guilds.into_iter().filter(|g| g.is_due(self.interval)) {
+            self.refresh(&mut guild).await?;
             // Stays far below Battle.net's 100 requests per second.
             task::sleep(100.milliseconds()).await;
         }
@@ -63,26 +68,26 @@ impl GuildSync {
         Ok(())
     }
 
-    #[tracing::instrument(name = "guild refresh", skip_all, fields(region = %guild.region))]
-    async fn refresh(&self, guild: &GuildKey) -> laravel::Result<()> {
+    #[tracing::instrument(name = "guild refresh", skip_all, fields(region = %*guild.region))]
+    async fn refresh(&self, guild: &mut Guild) -> laravel::Result<()> {
         match self.fetch(guild).await {
-            Ok(Some(documents)) => Guild::found(guild, &documents).await,
-            Ok(None) => Guild::not_found(guild).await,
+            Ok(Some(documents)) => guild.found(documents).await,
+            Ok(None) => guild.not_found().await,
             Err(error) => {
-                tracing::warn!(guild = %guild.slug, %error, "guild fetch failed");
+                tracing::warn!(guild = %*guild.slug, %error, "guild fetch failed");
 
-                Guild::failed(guild, &error.to_string()).await
+                guild.failed(&error).await
             }
         }
     }
 
     /// The guild document decides whether the guild exists; a 404 on the roster leaves it out.
-    async fn fetch(&self, guild: &GuildKey) -> laravel::Result<Option<Vec<(Endpoint, Value)>>> {
+    async fn fetch(&self, guild: &Guild) -> laravel::Result<Option<Vec<(Endpoint, Value)>>> {
         let mut documents = Vec::new();
         for endpoint in Endpoint::ALL {
             match self
                 .battlenet
-                .guild(guild.region, &guild.slug, endpoint)
+                .guild(*guild.region, &guild.slug, endpoint)
                 .await?
             {
                 Lookup::Found(document) => documents.push((endpoint, document)),

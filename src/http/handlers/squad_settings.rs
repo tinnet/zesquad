@@ -6,9 +6,9 @@ use laravel::prelude::*;
 use laravel::view::View;
 use zesquad_core::access::{Role, Visibility};
 
-use crate::http::presenters::{Outcome, Roster, RosterView, ago};
+use crate::http::presenters::{Outcome, Roster, RosterView, since};
 use crate::links;
-use crate::models::{Squad, SquadMember, UnixTime, User};
+use crate::models::{Squad, User};
 use crate::policies::{SquadAccess, SquadPolicy};
 
 /// Why something on the page wasn't kept.
@@ -21,26 +21,29 @@ pub struct Problems {
 pub async fn edit(auth: Auth<User>, squad: Squad) -> laravel::Result<View> {
     auth.authorize(SquadPolicy::open_settings, &squad).await?;
 
-    page(&auth, &squad, Problems::default()).await
+    page(&auth, squad, Problems::default()).await
 }
 
-pub async fn page(auth: &Auth<User>, squad: &Squad, problems: Problems) -> laravel::Result<View> {
+pub async fn page(
+    auth: &Auth<User>,
+    mut squad: Squad,
+    problems: Problems,
+) -> laravel::Result<View> {
     let user = auth.user().await?;
-    let access = SquadAccess::of(user.as_ref(), squad).await?;
-    let now = UnixTime::now().0;
+    let access = SquadAccess::of(user.as_ref(), &squad).await?;
     let members: Vec<_> = if access.see_members {
-        SquadMember::of(squad).await?
+        squad.people().await?
     } else {
         Vec::new()
     }
     .into_iter()
     .map(|m| {
         data! {
-            user_id => m.user_id,
+            user_id => m.id,
             battletag => m.battletag,
-            owner => *m.role == Role::Owner,
-            you => user.as_ref().is_some_and(|user| user.id == m.user_id),
-            joined => ago(now - m.joined_at.0),
+            owner => *m.join.role == Role::Owner,
+            you => user.as_ref().is_some_and(|user| user.is(&m)),
+            joined => since(m.join.created_at),
         }
     })
     .collect();
@@ -50,7 +53,8 @@ pub async fn page(auth: &Auth<User>, squad: &Squad, problems: Problems) -> larav
         .filter(|_| access.see_members)
         .map(|token| links::join(token));
     let roster = if access.edit {
-        Some(Roster::of(squad, true, RosterView::default(), Outcome::default()).await?)
+        squad.load_roster().await?;
+        Some(Roster::of(&squad, true, RosterView::default(), Outcome::default()).await?)
     } else {
         None
     };
@@ -62,7 +66,8 @@ pub async fn page(auth: &Auth<User>, squad: &Squad, problems: Problems) -> larav
     Ok(view(
         "settings",
         data! {
-            squad,
+            // Not all of it: that has the loaded characters.
+            squad => data! { name => squad.name, visibility => squad.visibility },
             can => access,
             private => squad.is_private(),
             path => links::squad(&squad.id),

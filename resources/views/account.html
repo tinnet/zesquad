@@ -19,7 +19,7 @@
   <p>Squads you own:</p>
   <ul>
     {%- for s in owned %}
-    <li><a href="/s/{{ s.squad_id }}">{{ s.name }}</a>: {% if s.heir_battletag %}goes to <strong>{{ s.heir_battletag }}</strong>, who's been in it longest{% else %}<strong>deleted</strong>, with its characters, since nobody else is in it{% endif %}</li>
+    <li><a href="/s/{{ s.id }}">{{ s.name }}</a>: {% if s.joiners %}goes to <strong>{{ s.joiners[0].battletag }}</strong>, who's been in it longest{% else %}<strong>deleted</strong>, with its characters, since nobody else is in it{% endif %}</li>
     {%- endfor %}
   </ul>
   {%- endif %}

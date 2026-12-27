@@ -3,9 +3,12 @@
 use laravel::config::Section;
 use laravel::http::middleware::Throttle;
 use laravel::http::{Next, Request, Response, middleware};
+use laravel::routing::Params;
+use zesquad_core::Region;
+use zesquad_core::guild::Slug;
 
 use crate::config::limits::Limits;
-use crate::models::{Guild, GuildKey};
+use crate::models::{Guild, Text};
 
 /// Starting a login, with Battle.net or the shared password.
 #[middleware]
@@ -49,11 +52,12 @@ pub async fn throttle_changes(
 /// Opening the page of a guild nobody opened before. The others don't count.
 #[middleware]
 pub async fn throttle_new_guilds(
+    Params((region, slug)): Params<(Text<Region>, Text<Slug>)>,
     limits: Section<Limits>,
     request: Request,
     next: Next,
 ) -> laravel::Result<Response> {
-    if !is_new_guild(&request).await? {
+    if Guild::opened(region.0, slug.0).await?.is_some() {
         return Ok(next.run(request).await);
     }
 
@@ -61,15 +65,4 @@ pub async fn throttle_new_guilds(
         .bucket("new-guilds")
         .handle(request, next)
         .await
-}
-
-async fn is_new_guild(request: &Request) -> laravel::Result<bool> {
-    let key = request.route("region").zip(request.route("slug"));
-    let key = key
-        .and_then(|(region, slug)| GuildKey::try_from((region.to_owned(), slug.to_owned())).ok());
-
-    match key {
-        Some(key) => Ok(Guild::find(&key).await?.is_none()),
-        None => Ok(false),
-    }
 }

@@ -1,10 +1,11 @@
 use std::fmt::Display;
 use std::ops::Deref;
 
-use laravel::db::{Decode, Row, Value};
-use serde::{Serialize, Serializer};
+use laravel::db::{Decode, Nullable, Row, Value};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
-/// A column holding one of zesquad-core's types (a region, a role) as its text.
+/// A column or route parameter holding one of zesquad-core's types (a region, a role) as its
+/// text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Text<T>(pub T);
 
@@ -37,8 +38,25 @@ impl<T: Display> From<&Text<T>> for Value<'_> {
     }
 }
 
+impl<T: Display> Nullable for Text<T> {
+    fn null() -> Value<'static> {
+        String::null()
+    }
+}
+
 impl<T: Display> Serialize for Text<T> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_str(&self.0)
+    }
+}
+
+impl<'de, T> Deserialize<'de> for Text<T>
+where
+    T: TryFrom<String, Error: Display>,
+{
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+
+        T::try_from(text).map(Self).map_err(de::Error::custom)
     }
 }
