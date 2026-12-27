@@ -12,8 +12,8 @@ use super::home;
 use crate::models::User;
 use crate::services::site_password::SitePassword;
 
-/// Where the framework keeps the page to go to after logging in.
-const INTENDED: &str = "url.intended";
+/// The session's key for the page to come back to.
+const NEXT: &str = "login.next";
 
 fn battlenet() -> Provider {
     Provider::new("battlenet")
@@ -28,15 +28,17 @@ pub struct Start {
 /// Sends you to Battle.net's login, remembering where to come back to.
 #[laravel::auth::page(login)]
 pub async fn create(Query(start): Query<Start>, session: Session) -> laravel::Result<Redirect> {
-    if let Some(next) = start.next {
-        session.put(INTENDED, safe_next(Some(&next)));
+    match start.next {
+        Some(next) => session.put(NEXT, safe_next(Some(&next))),
+        None => session.forget(NEXT),
     }
 
     social::redirect(battlenet())
 }
 
-/// Where Battle.net sends you back.
-pub async fn store(auth: Auth<User>) -> laravel::Result<Response> {
+/// Where Battle.net sends you back: on to the page whose link you logged in with, or that asked
+/// for it.
+pub async fn store(auth: Auth<User>, session: Session) -> laravel::Result<Response> {
     let profile = match social::user(battlenet()).await {
         Ok(profile) => profile,
         Err(error) => return refused(error),
@@ -44,7 +46,11 @@ pub async fn store(auth: Auth<User>) -> laravel::Result<Response> {
     let user = remember(&profile).await?;
     auth.login(&user).await?;
 
-    Ok(Redirect::intended(home::index, ()).into_response())
+    Ok(match session.pull::<String>(NEXT) {
+        Some(next) => Redirect::to(next),
+        None => Redirect::intended(home::index, ()),
+    }
+    .into_response())
 }
 
 /// Logs out of everything: the Battle.net account and the shared password.

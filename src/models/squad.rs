@@ -1,6 +1,6 @@
 use std::future::ready;
 
-use laravel::db::{self, Condition, col};
+use laravel::db::{self, Condition};
 use laravel::model::{
     BelongsToMany, Draft, Faker, HasMany, Hooks, IntoCreate, Joined, Relation, create, factory,
     joined, model, update,
@@ -168,7 +168,16 @@ impl Squad {
 
     /// `user`'s place in it; `None` when they aren't in it. Asked once per request.
     pub async fn role_of(&self, user: &User) -> laravel::Result<Option<Role>> {
-        role(self.id.clone(), user.id).await
+        laravel::once_for((self.id.clone(), user.id), async |(squad, user)| {
+            let squad = Self::query()
+                .filter(Self::id.eq(squad))
+                .with(Self::members.query(|members| members.filter(User::id.eq(user))))
+                .first()
+                .await?;
+
+            Ok(squad.and_then(|squad| Some(*squad.members.first()?.join.role)))
+        })
+        .await
     }
 
     /// Everyone in it: the owner, then the rest in the order they joined.
@@ -242,16 +251,6 @@ impl Squad {
     pub fn listed(search: &str) -> Condition {
         Self::visibility.eq(Text(Visibility::Public)) & Self::name.contains(search)
     }
-}
-
-#[laravel::once]
-async fn role(squad_id: String, user_id: i64) -> laravel::Result<Option<Role>> {
-    let role: Option<Text<Role>> = db::table("squad_members")
-        .filter(col("squad_id").eq(squad_id) & col("user_id").eq(user_id))
-        .value("role")
-        .await?;
-
-    Ok(role.map(|role| role.0))
 }
 
 /// As random as a session token, and as long.
