@@ -7,6 +7,7 @@ use std::time::Duration;
 use laravel::config::Section;
 use laravel::container::singleton;
 use laravel::prelude::*;
+use laravel::queue;
 use laravel::time::Timestamp;
 use serde_json::Value;
 use zesquad_core::armory::{Endpoint, Profile};
@@ -39,9 +40,11 @@ async fn armory_sync(
 
 /// Queues every character that's due, and the joins whose wait is over.
 pub async fn queue_due(config: Section<Config>) -> laravel::Result<()> {
-    for character in ArmoryCharacter::due(config.refresh_secs()).await? {
-        RefreshCharacter { character }.dispatch().await?;
-    }
+    let due = ArmoryCharacter::due(config.refresh_secs()).await?;
+    let refreshes = due
+        .into_iter()
+        .map(|character| RefreshCharacter { character });
+    queue::bulk(refreshes).await?;
 
     announce_joins(None).await
 }

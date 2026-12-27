@@ -39,8 +39,7 @@ erDiagram
 ```
 
 - A squad has a region (`eu`, `us`, `tw`), picked when it's made and fixed after; its characters
-  are looked up there, with that region's host, namespace and locale. Squads from before
-  regions took their characters' region, or `SITE_REGION` when empty.
+  are looked up there, with that region's host, namespace and locale.
 - A character belongs to one squad; the same character in two squads is two rows.
 - `armory_characters` holds one row per `(region, key)`, shared by every squad with that character, so
   each character is fetched once. Rows for characters no squad has any more are kept but not

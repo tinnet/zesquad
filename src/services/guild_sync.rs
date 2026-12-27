@@ -4,6 +4,7 @@
 use laravel::config::Section;
 use laravel::container::singleton;
 use laravel::prelude::*;
+use laravel::queue;
 use serde_json::Value;
 use zesquad_core::guild::Endpoint;
 
@@ -29,11 +30,11 @@ pub async fn queue_due(config: Section<Config>) -> laravel::Result<()> {
         .get()
         .await?;
     let interval = config.refresh_secs();
-    for guild in guilds.into_iter().filter(|guild| guild.is_due(interval)) {
-        RefreshGuild { guild }.dispatch().await?;
-    }
+    let due = guilds.into_iter().filter(|guild| guild.is_due(interval));
 
-    Ok(())
+    queue::bulk(due.map(|guild| RefreshGuild { guild }))
+        .await
+        .map(drop)
 }
 
 /// Looks up a guild that was just opened for the first time, ahead of the routine refreshes.
