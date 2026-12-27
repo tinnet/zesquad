@@ -7001,6 +7001,39 @@ async fn nothing_is_suggested_when_everything_on_sale_is_dearer_than_buyers_pay(
     assert!(panel.contains("3 g 1 0 first in line"), "{panel}");
 }
 
+#[tokio::test]
+async fn the_ladder_of_an_item_nobody_bought_gives_no_waits() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // Ten at 1g and five at 1g 20s, and none sold in the six hours compared.
+    let now = zesquad::db::now();
+    seed_house(&db, 113, &[(14256, 10_000)]).await;
+    seed_listings(&db, 113, now, &[(14256, 12_000, 5)]).await;
+    compared(&db, 113, 6).await;
+
+    let (_, page) = app.get("/auctions/items/14256?region=eu&house=113").await;
+    let panel = selling_panel(&page);
+    assert!(
+        panel.contains("1 g 10 0 first in line ← Fast ← Fast 1 g 20 s 5 10 no telling: none sold"),
+        "{panel}"
+    );
+}
+
+/// Records the last `hours` hourly snapshots of EU `house` as compared, with nothing sold.
+async fn compared(db: &sqlx::SqlitePool, house: u32, hours: i64) {
+    for hour in 1..=hours {
+        sqlx::query(
+            "INSERT INTO auction_snapshot_times (region, house, at, items, compared, sold)
+             VALUES ('eu', ?, ?, 1, 3600, 0)",
+        )
+        .bind(house)
+        .bind(zesquad::db::now() - hour * 3_600)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+}
+
 /// Gold is grouped in thousands wherever an amount is shown, so a dear listing reads at a
 /// glance: the fixture's 15,000g auction on the item page, and a listing dearer still.
 #[tokio::test]
@@ -7095,6 +7128,32 @@ async fn an_items_tiles_say_what_they_are_and_why_one_is_missing() {
     assert!(
         stats.contains("24 hours −50% 7 days – no price from 7 days before"),
         "{stats}"
+    );
+}
+
+#[tokio::test]
+async fn less_than_one_sold_a_day_is_not_about_less_than_one() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // One sold in two days of hourly comparisons.
+    seed_house(&db, 113, &[(424_250, 100)]).await;
+    compared(&db, 113, 48).await;
+    let hour_ago = zesquad::db::now() - 3_600;
+    sold(&db, 113, hour_ago, 424_250, 1).await;
+
+    let (_, page) = app.get("/auctions/items/424250?region=eu&house=113").await;
+    assert!(
+        page.contains("<dt>Sold a day</dt><dd>&#60;1</dd>"),
+        "{page}"
+    );
+    // In a link's preview too.
+    let description = &page[page
+        .find(r#"<meta property="og:description" content=""#)
+        .unwrap()..];
+    let description = &description[..description.find("\">").unwrap()];
+    assert!(
+        description.ends_with(", &#60;1 sold a day."),
+        "{description}"
     );
 }
 

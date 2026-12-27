@@ -3378,15 +3378,17 @@ fn price_cell(
         line: (points.len() > 1)
             .then(|| sparkline(&points, since, now, SPARK_WIDTH, SPARK_HEIGHT, SPARK_PAD))
             .flatten(),
-        // `<1` is already a bound; an estimate of a number gets `≈`.
-        sold: per_day.map(|n| {
-            if n.starts_with('<') {
-                n
-            } else {
-                format!("≈{n}")
-            }
-        }),
+        sold: per_day.map(estimated),
     })
+}
+
+/// A [`sales::rate`] as the estimate it is: `≈3`, but `<1`, which is already a bound.
+fn estimated(rate: String) -> String {
+    if rate.starts_with('<') {
+        rate
+    } else {
+        format!("≈{rate}")
+    }
 }
 
 /// [`price_cell`] for what a craft sells for: led by `sells_for`, the price its profit is
@@ -4343,7 +4345,7 @@ fn item_stats(
         Stat {
             label: "Sold a day",
             money: None,
-            text: per_day.map_or_else(|| "–".to_owned(), |n| format!("≈{n}")),
+            text: per_day.map_or_else(|| "–".to_owned(), estimated),
             class: "",
             about: "",
             note: Vec::new(),
@@ -4493,6 +4495,8 @@ fn selling(
                     wait: per_hour.map_or_else(String::new, |r| {
                         if s.below == 0 {
                             "first in line".to_owned()
+                        } else if r <= 0.0 {
+                            "no telling: none sold".to_owned()
                         } else {
                             pricing::wait(s.below as f64 / r)
                         }
@@ -5633,10 +5637,7 @@ fn item_card_of(
             .find(|s| s.item == id)
             .map_or(0, |s| s.sold);
         if let Some(n) = sales::per_day(units, sold.seconds).map(sales::rate) {
-            facts.push(format!(
-                "{}{n} sold a day",
-                if n.starts_with('<') { "" } else { "≈" }
-            ));
+            facts.push(format!("{} sold a day", estimated(n)));
         }
     }
     if let Some((_, p)) = latest {
