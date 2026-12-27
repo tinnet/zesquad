@@ -15,8 +15,8 @@ use crate::config::limits::Limits;
 use crate::config::services::BattleNet;
 use crate::config::site::Site;
 use crate::http::middleware::{
-    Page, answer_health_checks, cache_assets, drop_cookies_when_public, follow_app_url,
-    plain_cookies, recognise_own_forms, require_password, share_page,
+    Page, answer_health_checks, cache_assets, drop_cookies_when_public, plain_cookies,
+    recognise_own_forms, require_password, share_page,
 };
 use crate::models::Users;
 use crate::services::battlenet_login::BattleNetLogin;
@@ -57,7 +57,6 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, config| {
             middleware
                 .trust_proxies(&config.section::<Site>().trusted_proxies)
-                .prepend(follow_app_url)
                 .prepend(answer_health_checks)
                 .replace(plain_cookies())
                 .append(recognise_own_forms)
