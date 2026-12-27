@@ -1,43 +1,23 @@
 {% extends "layouts.app" %}
 {% block title %}Squads · zesquad{% endblock %}
 
-{#- Links to the pages around this one, swapping `target` in with htmx; nothing when
-    everything fits on one page. -#}
-{%- macro pager(p, target) -%}
-{%- if p %}
-<nav class="pager" aria-label="Pages">
-  {%- if p.previous %}
-  <a href="{{ p.previous }}" rel="prev" hx-get="{{ p.previous }}" hx-select="{{ target }}" hx-target="{{ target }}" hx-swap="outerHTML" hx-push-url="true">← Previous</a>
-  {%- else %}
-  <span></span>
-  {%- endif %}
-  <span class="hint">Page {{ p.number }} of {{ p.count }}</span>
-  {%- if p.next %}
-  <a href="{{ p.next }}" rel="next" hx-get="{{ p.next }}" hx-select="{{ target }}" hx-target="{{ target }}" hx-swap="outerHTML" hx-push-url="true">Next →</a>
-  {%- else %}
-  <span></span>
-  {%- endif %}
-</nav>
-{%- endif %}
-{%- endmacro -%}
-
-{% block content %}
+{%- block content %}
 {%- if has_own %}
 <section class="recent" id="your-squads">
   <h1>Your squads</h1>
-  {%- if mine %}
+  {%- if mine and mine.data %}
   <ul class="plain recent-list">
-    {%- for s in mine %}
+    {%- for s in mine.data %}
     <li class="row">
       <a href="/s/{{ s.id }}" class="grow">{{ s.name }}</a>
       <span class="hint">{% if s.join.role == "owner" %}yours · {% endif %}{{ s.characters_count }} character{% if s.characters_count != 1 %}s{% endif %}</span>
     </li>
     {%- endfor %}
   </ul>
-  {{- pager(mine_pages, "#your-squads") }}
+  {%- with pages = mine, target = "#your-squads" %}{% include "pager" %}{% endwith %}
   {%- endif %}
   {%- if recent %}
-  {%- if mine %}
+  {%- if mine and mine.data %}
   <h2 class="list-title">Also opened in this browser</h2>
   {%- endif %}
   <ul class="plain recent-list">
@@ -45,13 +25,13 @@
     <li class="row">
       <a href="/s/{{ s.id }}" class="grow">{{ s.name }}</a>
       <span class="hint">{{ s.characters_count }} character{% if s.characters_count != 1 %}s{% endif %}</span>
-      <form method="post" action="/recent/{{ s.id }}/forget">{{ csrf_field() }}
+      <form method="post" action="/recent/{{ s.id }}">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
         <button type="submit" class="quiet" title="Take it off this list; the squad itself stays">Forget</button>
       </form>
     </li>
     {%- endfor %}
   </ul>
-  {%- if not mine %}
+  {%- if not (mine and mine.data) %}
   <p class="hint">Squads you opened in this browser.</p>
   {%- endif %}
   {%- endif %}
@@ -80,23 +60,24 @@
   {%- if page.login and not page.user %}
   <p><a href="{{ "/auth/login?next=" ~ page.here|urlencode }}" class="button">Log in with Battle.net to start a squad</a></p>
   {%- else %}
+  {%- set picked_region = old("region", default_region) %}
   <form method="post" action="/squads" class="row">{{ csrf_field() }}
     <label class="grow">
       <span class="visually-hidden">Squad name</span>
-      <input name="name" value="{{ name_input }}" placeholder="Squad name, e.g. Thursday raiders" required maxlength="64"{% if not has_own %} autofocus{% endif %}>
+      <input name="name" value="{{ old("name", "") }}" placeholder="Squad name, e.g. Thursday raiders" required maxlength="64"{% if not has_own %} autofocus{% endif %}>
     </label>
     <label>
       <span class="visually-hidden">Region</span>
       <select name="region" title="Characters are looked up in this region">
-        {%- for r in regions %}
-        <option value="{{ r.id }}"{% if r.picked %} selected{% endif %}>{{ r.name }}</option>
+        {%- for id, name in regions|items %}
+        <option value="{{ id }}"{% if id == picked_region %} selected{% endif %}>{{ name }}</option>
         {%- endfor %}
       </select>
     </label>
     <button type="submit">Create squad</button>
   </form>
   {%- endif %}
-  {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if errors %}<p class="error" role="alert">{{ error("name") or error("region") }}</p>{% endif %}
 </section>
 
 {%- if not has_own %}
@@ -114,40 +95,39 @@
 </section>
 {%- endif %}
 
-{%- set p = public %}
-{%- if p %}
+{%- if public %}
 <section class="recent public-squads">
   <h2>Public squads</h2>
   <form method="get" action="/squads" class="add row" role="search"
     hx-get="/squads" hx-select="#public-list" hx-target="#public-list" hx-swap="outerHTML" hx-push-url="true"
     hx-trigger="input changed delay:300ms from:find input[name=q], submit">
-    {%- if mine_page > 1 %}
-    <input type="hidden" name="mine" value="{{ mine_page }}">
+    {%- if mine and mine.current_page > 1 %}
+    <input type="hidden" name="mine" value="{{ mine.current_page }}">
     {%- endif %}
     <label class="grow">
       <span class="visually-hidden">Search public squads</span>
-      <input type="search" name="q" value="{{ p.search }}" placeholder="Search public squads by name" autocomplete="off">
+      <input type="search" name="q" value="{{ search }}" placeholder="Search public squads by name" autocomplete="off">
     </label>
     <button type="submit">Search</button>
   </form>
   <div id="public-list">
-  {%- if not p.squads %}
-  {%- if not p.search %}
+  {%- if not public.data %}
+  {%- if not search %}
   <p class="empty">No public squads yet. A squad's owner can list it here: on the squad's page, under "Who can see it", pick <strong>Everyone</strong>.</p>
   {%- else %}
-  <p class="empty">No public squad has a name like “{{ p.search }}”.</p>
+  <p class="empty">No public squad has a name like “{{ search }}”.</p>
   {%- endif %}
   {%- else %}
   <ul class="plain recent-list">
-    {%- for s in p.squads %}
+    {%- for s in public.data %}
     <li class="row">
       <a href="/s/{{ s.id }}" class="grow">{{ s.name }}</a>
-      <span class="hint">{{ s.characters_count }} character{% if s.characters_count != 1 %}s{% endif %} · {{ region_names[s.region] }}</span>
+      <span class="hint">{{ s.characters_count }} character{% if s.characters_count != 1 %}s{% endif %} · {{ regions[s.region] }}</span>
     </li>
     {%- endfor %}
   </ul>
-  {{- pager(p.pages, "#public-list") }}
-  <p class="hint">{% if not p.search %}{{ p.total }} squad{% if p.total != 1 %}s{% endif %} whose owners chose to list them{% else %}{{ p.total }} matching “{{ p.search }}”{% endif %}. Anyone can look; members edit.</p>
+  {%- with pages = public, target = "#public-list" %}{% include "pager" %}{% endwith %}
+  <p class="hint">{% if not search %}{{ public.total }} squad{% if public.total != 1 %}s{% endif %} whose owners chose to list them{% else %}{{ public.total }} matching “{{ search }}”{% endif %}. Anyone can look; members edit.</p>
   {%- endif %}
   </div>
 </section>

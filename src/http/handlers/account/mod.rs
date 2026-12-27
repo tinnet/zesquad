@@ -1,9 +1,12 @@
 //! Your own account.
 
+pub mod sessions;
+
 use laravel::auth::{Auth, Authenticated};
 use laravel::prelude::*;
 use laravel::view::View;
 
+use super::home;
 use crate::http::presenters::since;
 use crate::models::User;
 
@@ -24,5 +27,5 @@ pub async fn destroy(
     auth.logout_current_device().await?;
     tracing::info!(user = id, "account deleted");
 
-    Ok(Redirect::to("/"))
+    Ok(redirect!(home::index))
 }

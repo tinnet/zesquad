@@ -9,21 +9,17 @@ use crate::policies::SquadPolicy;
 
 #[derive(Deserialize)]
 pub struct LookParams {
-    page: String,
     look: String,
 }
 
 pub async fn show(
     auth: Auth<User>,
     squad: Squad,
+    character: Character,
     Params(params): Params<LookParams>,
 ) -> laravel::Result<Response> {
     auth.authorize(SquadPolicy::view, &squad).await?;
 
-    let on_page = squad
-        .characters()
-        .filter(Character::page_id.eq(&params.page));
-    let character = on_page.first_or_fail().await?;
     let look: i64 = params
         .look
         .strip_suffix(".png")

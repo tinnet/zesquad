@@ -1,0 +1,17 @@
+{#- Links to the pages around this one of the paginator `pages`, swapping `target` in with htmx;
+    nothing when everything fits on one page. #}
+{%- if pages.last_page > 1 %}
+<nav class="pager" aria-label="Pages" hx-select="{{ target }}" hx-target="{{ target }}" hx-swap="outerHTML" hx-push-url="true">
+  {%- if pages.prev_page_url %}
+  <a href="{{ pages.prev_page_url }}" rel="prev" hx-get="{{ pages.prev_page_url }}">← Previous</a>
+  {%- else %}
+  <span></span>
+  {%- endif %}
+  <span class="hint">Page {{ pages.current_page }} of {{ pages.last_page }}</span>
+  {%- if pages.next_page_url %}
+  <a href="{{ pages.next_page_url }}" rel="next" hx-get="{{ pages.next_page_url }}">Next →</a>
+  {%- else %}
+  <span></span>
+  {%- endif %}
+</nav>
+{%- endif %}

@@ -32,42 +32,6 @@ impl RosterView {
             sort: Sort::parse(sort),
         }
     }
-
-    pub fn link(&self, squad: &Squad) -> String {
-        links::roster(&squad.id, self.filter.as_deref(), self.sort)
-    }
-}
-
-/// The state of the roster's forms after a change. An error (bad input) is shown in the
-/// roster, keeping what was typed.
-#[derive(Default, Serialize)]
-pub struct Outcome {
-    pub error: Option<String>,
-    /// Which of the add form's fields the error is about: `character` or `tags`.
-    pub error_on: &'static str,
-    /// What went wrong on one character's row, shown there.
-    pub row_error: Option<RowError>,
-    /// The character just added, to say so by the form.
-    pub added: Option<String>,
-    pub character_input: String,
-    pub tags_input: String,
-}
-
-/// A form on one character's row that didn't fully work: which character, why, and what was
-/// typed to try again with.
-#[derive(Serialize)]
-pub struct RowError {
-    pub id: i64,
-    /// Which of the row's forms: `tags` or `name`.
-    pub field: &'static str,
-    pub message: String,
-    pub input: String,
-}
-
-impl Outcome {
-    pub fn failed(&self) -> bool {
-        self.error.is_some() || self.row_error.is_some()
-    }
 }
 
 #[derive(Serialize)]
@@ -89,7 +53,7 @@ struct Group {
 // Each is a question the view asks.
 #[allow(clippy::struct_excessive_bools)]
 pub struct Roster {
-    /// The squad's page, which every form posts below.
+    /// The squad's page, which every form's action is below.
     base: String,
     pub members: Vec<Member>,
     /// Characters in the squad, before the tag filter.
@@ -98,7 +62,6 @@ pub struct Roster {
     pub summary: String,
     /// Key of the tag being filtered on.
     filter: Option<String>,
-    sort: &'static str,
     /// `?tag=…&sort=…` for the current filter and sort, empty for neither.
     query: String,
     /// `&sort=…` to put after a tag's link, empty for the default.
@@ -117,30 +80,18 @@ pub struct Roster {
     armory_enabled: bool,
     /// Forms and links to change things are shown; the front page's example has none.
     editable: bool,
-    form: Outcome,
 }
 
 impl Roster {
     /// A squad's roster as `view` asks. Loaded with [`Squad::load_roster`].
-    pub async fn of(
-        squad: &Squad,
-        editable: bool,
-        view: RosterView,
-        form: Outcome,
-    ) -> laravel::Result<Self> {
+    pub async fn of(squad: &Squad, editable: bool, view: RosterView) -> laravel::Result<Self> {
         let colours = Colours::of(squad);
         let members = members(&squad.characters, &colours).await?;
 
-        Ok(Self::new(&squad.id, members, &colours, view, form).editable(editable))
+        Ok(Self::new(&squad.id, members, &colours, view).editable(editable))
     }
 
-    fn new(
-        squad_id: &str,
-        mut members: Vec<Member>,
-        colours: &Colours,
-        view: RosterView,
-        form: Outcome,
-    ) -> Self {
+    fn new(squad_id: &str, mut members: Vec<Member>, colours: &Colours, view: RosterView) -> Self {
         let RosterView { filter, sort } = view;
         let armory_enabled = config().section::<BattleNet>().is_enabled();
         let (typed_tags, groups) = tags_of(&members, colours);
@@ -155,7 +106,6 @@ impl Roster {
             base: links::squad(squad_id),
             total,
             summary: summarise(&members, total),
-            sort: sort.as_str(),
             query: links::roster_query(filter.as_deref(), sort),
             sort_suffix: if sort == Sort::default() {
                 String::new()
@@ -187,7 +137,6 @@ impl Roster {
             editable: false,
             filter,
             members,
-            form,
         }
     }
 
@@ -236,7 +185,6 @@ impl Roster {
             members,
             &Colours::default(),
             RosterView::default(),
-            Outcome::default(),
         )
     }
 
@@ -391,7 +339,7 @@ struct Example {
 }
 
 impl Example {
-    fn member(self, id: i64) -> Member {
+    fn member(self, id: u8) -> Member {
         let now = laravel::now().timestamp();
         let (name, surname) = self.name;
         let profile = Profile {
@@ -414,7 +362,7 @@ impl Example {
             ..Profile::default()
         };
         let who = Who {
-            id,
+            id: id.to_string(),
             name: name.into(),
             surname: surname.into(),
             link: None,

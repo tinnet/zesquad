@@ -6,29 +6,14 @@ use laravel::prelude::*;
 use laravel::view::View;
 use zesquad_core::access::{Role, Visibility};
 
-use crate::http::presenters::{Outcome, Roster, RosterView, since};
+use crate::http::presenters::{Roster, RosterView, since};
 use crate::links;
 use crate::models::{Squad, User};
 use crate::policies::{SquadAccess, SquadPolicy};
 
-/// Why something on the page wasn't kept.
-#[derive(Default)]
-pub struct Problems {
-    pub discord: Option<String>,
-    pub colour: Option<String>,
-}
-
-pub async fn edit(auth: Auth<User>, squad: Squad) -> laravel::Result<View> {
+pub async fn edit(auth: Auth<User>, mut squad: Squad) -> laravel::Result<View> {
     auth.authorize(SquadPolicy::open_settings, &squad).await?;
 
-    page(&auth, squad, Problems::default()).await
-}
-
-pub async fn page(
-    auth: &Auth<User>,
-    mut squad: Squad,
-    problems: Problems,
-) -> laravel::Result<View> {
     let user = auth.user().await?;
     let access = SquadAccess::of(user.as_ref(), &squad).await?;
     let members: Vec<_> = if access.see_members {
@@ -54,7 +39,7 @@ pub async fn page(
         .map(|token| links::join(token));
     let roster = if access.edit {
         squad.load_roster().await?;
-        Some(Roster::of(&squad, true, RosterView::default(), Outcome::default()).await?)
+        Some(Roster::of(&squad, true, RosterView::default()).await?)
     } else {
         None
     };
@@ -77,8 +62,6 @@ pub async fn page(
             choices,
             // The end of the webhook's id, to recognise it by; never the token.
             webhook_hint => squad.webhook().map(|hook| hook.hint()),
-            discord_error => problems.discord,
-            colour_error => problems.colour,
         },
     ))
 }

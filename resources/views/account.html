@@ -8,8 +8,8 @@
 
   <h2>Sessions</h2>
   <p>Logged in somewhere you shouldn't be? This logs you out on every device, this one too.</p>
-  <form method="post" action="/account/sessions/delete">
-    {{ csrf_field() }}
+  <form method="post" action="/account/sessions">
+    {{ csrf_field() }}<input type="hidden" name="_method" value="delete">
     <button type="submit" class="quiet">Log out everywhere</button>
   </form>
 
@@ -23,8 +23,8 @@
     {%- endfor %}
   </ul>
   {%- endif %}
-  <form method="post" action="/account/delete" onsubmit="return confirm('Delete your zesquad account?')">
-    {{ csrf_field() }}
+  <form method="post" action="/account" onsubmit="return confirm('Delete your zesquad account?')">
+    {{ csrf_field() }}<input type="hidden" name="_method" value="delete">
     <button type="submit" class="quiet danger">Delete my account</button>
   </form>
 </section>

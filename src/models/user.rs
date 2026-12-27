@@ -6,7 +6,7 @@ use laravel::container::singleton;
 use laravel::db::{self, col};
 use laravel::hash::PasswordHash;
 use laravel::model::{
-    BelongsToMany, Faker, IntoCreate, Joined, Relation, create, factory, joined, model,
+    BelongsToMany, Faker, IntoCreate, JoinedQuery, Relation, create, factory, joined, model,
 };
 use laravel::time::Timestamp;
 use zesquad_core::access::Role;
@@ -75,17 +75,13 @@ impl Authenticatable for User {
 
 impl User {
     /// The squads they're in with how many characters each has, the latest joined first.
-    pub async fn joined_squads(&self) -> laravel::Result<Vec<Joined<Squad, Membership>>> {
-        self.squads()
-            .joined()
-            .query(|squads| {
-                squads
-                    .with_count(Squad::characters)
-                    .order_by(Membership::created_at.desc())
-                    .order_by(Squad::name)
-            })
-            .get()
-            .await
+    pub fn joined_squads(&self) -> JoinedQuery<Squad, Membership> {
+        self.squads().joined().query(|squads| {
+            squads
+                .with_count(Squad::characters)
+                .order_by(Membership::created_at.desc())
+                .order_by(Squad::name)
+        })
     }
 
     /// The squads they own, each with who'd get it if they left ([`Squad::heir`]).

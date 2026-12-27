@@ -13,14 +13,14 @@ use crate::models::User;
 pub async fn index(auth: Auth<User>, request: Request) -> laravel::Result<Response> {
     let user = auth.user().await?;
     let mine = match &user {
-        Some(user) => user.joined_squads().await?,
-        None => Vec::new(),
+        Some(user) => user.squads().query().count().await?,
+        None => 0,
     };
-    let recent = RecentSquads::of(&request, &mine).await?;
+    let recent = RecentSquads::of(&request, user.as_ref()).await?;
     let page = view(
         "index",
         data! {
-            your_squads => mine.len() + recent.squads.len(),
+            your_squads => mine + recent.squads.len() as u64,
         },
     )
     .with_html("example", example()?);

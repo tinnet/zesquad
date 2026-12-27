@@ -2,16 +2,18 @@
 
 use laravel::auth::Auth;
 use laravel::auth::social::{self, Provider};
-use laravel::config::Section;
 use laravel::http::StatusCode;
 use laravel::model::create;
 use laravel::prelude::*;
 use laravel::session::Session;
 use zesquad_core::redirect::safe_next;
 
-use crate::config::services::BattleNet;
+use super::home;
 use crate::models::User;
 use crate::services::site_password::SitePassword;
+
+/// Where the framework keeps the page to go to after logging in.
+const INTENDED: &str = "url.intended";
 
 fn battlenet() -> Provider {
     Provider::new("battlenet")
@@ -19,38 +21,30 @@ fn battlenet() -> Provider {
 
 #[laravel::query]
 pub struct Start {
+    /// The page to come back to, when a link here names one.
     next: Option<String>,
 }
 
 /// Sends you to Battle.net's login, remembering where to come back to.
-pub async fn create(
-    Query(start): Query<Start>,
-    config: Section<BattleNet>,
-    session: Session,
-) -> laravel::Result<Redirect> {
-    laravel::abort_if(!config.has_login(), 404)?;
-    session.put("login.next", safe_next(start.next.as_deref()));
+#[laravel::auth::page(login)]
+pub async fn create(Query(start): Query<Start>, session: Session) -> laravel::Result<Redirect> {
+    if let Some(next) = start.next {
+        session.put(INTENDED, safe_next(Some(&next)));
+    }
 
     social::redirect(battlenet())
 }
 
 /// Where Battle.net sends you back.
-pub async fn store(
-    config: Section<BattleNet>,
-    auth: Auth<User>,
-    session: Session,
-) -> laravel::Result<Response> {
-    laravel::abort_if(!config.has_login(), 404)?;
+pub async fn store(auth: Auth<User>) -> laravel::Result<Response> {
     let profile = match social::user(battlenet()).await {
         Ok(profile) => profile,
         Err(error) => return refused(error),
     };
     let user = remember(&profile).await?;
-    let next: Option<String> = session.pull("login.next");
-
     auth.login(&user).await?;
 
-    Ok(Redirect::to(safe_next(next.as_deref())).into_response())
+    Ok(Redirect::intended(home::index, ()).into_response())
 }
 
 /// Logs out of everything: the Battle.net account and the shared password.

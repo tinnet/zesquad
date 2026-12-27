@@ -35,9 +35,9 @@
     {% if not roster.editable %}
     <span class="chip tag{{ c.class }}" style="{{ c.style }}">{{ c.label }}</span>
     {% else %}
-    <form method="post" action="{{ base }}/characters/{{ m.id }}/tags/{{ c.slug }}/delete" class="chip tag{{ c.class }}" style="{{ c.style }}"
-      hx-post="{{ base }}/characters/{{ m.id }}/tags/{{ c.slug }}/delete" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button">{{ csrf_field() }}
-      <input type="hidden" name="filter" value="{{ roster.filter|default("", true) }}"><input type="hidden" name="sort" value="{{ roster.sort }}">
+    <form method="post" action="{{ base }}/characters/{{ m.id }}/tags/{{ c.slug }}" class="chip tag{{ c.class }}" style="{{ c.style }}"
+      hx-post="{{ base }}/characters/{{ m.id }}/tags/{{ c.slug }}" hx-disabled-elt="find button">{{ csrf_field() }}
+      <input type="hidden" name="_method" value="delete">
       <a href="{{ roster.base }}?tag={{ c.slug }}{{ roster.sort_suffix }}">{{ c.label }}</a>
       <button type="submit" class="x" aria-label="Remove tag {{ c.label }}">×</button>
     </form>
@@ -53,8 +53,9 @@
 
   {%- set details = m.details %}
   {% if roster.editable or m.has_details or details or m.armory_link %}
-  {%- set row_error = roster.form.row_error if roster.form.row_error and roster.form.row_error.id == m.id else none %}
-  <details class="more"{% if row_error %} open{% endif %}>
+  {%- set name_error = error("character", form="name-" ~ m.id) %}
+  {%- set tags_error = error("tags", form="tags-" ~ m.id) %}
+  <details class="more"{% if name_error or tags_error %} open{% endif %}>
     <summary><span>Details</span><span class="visually-hidden"> for {{ m.name }} {{ m.surname }}</span></summary>
     <div class="more-body">
       {%- set ruleset = m.ruleset %}
@@ -91,44 +92,41 @@
 
       {% if roster.editable %}
       {%- if m.unresolved %}
-      {%- set name_error = row_error if row_error and row_error.field == "name" else none %}
-      <form method="post" action="{{ base }}/characters/{{ m.id }}/name" class="fix-name row"
-        hx-post="{{ base }}/characters/{{ m.id }}/name" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button">{{ csrf_field() }}
-        <input type="hidden" name="filter" value="{{ roster.filter|default("", true) }}"><input type="hidden" name="sort" value="{{ roster.sort }}">
+      <form method="post" action="{{ base }}/characters/{{ m.id }}" class="fix-name row"
+        hx-post="{{ base }}/characters/{{ m.id }}" hx-disabled-elt="find button">{{ csrf_field() }}
+        <input type="hidden" name="_method" value="put"><input type="hidden" name="_form" value="name-{{ m.id }}">
         <label class="grow"><span class="fix-label">Fix the name; the tags stay</span>
           <input name="character" placeholder="Name-Surname" autocomplete="off" required
-            value="{% if name_error %}{{ name_error.input }}{% else %}{{ m.name }}-{{ m.surname }}{% endif %}"
+            value="{% if name_error %}{{ old("character", "") }}{% else %}{{ m.name }}-{{ m.surname }}{% endif %}"
             {%- if name_error %} aria-invalid="true" aria-describedby="name-error-{{ m.id }}" autofocus{% endif %}>
         </label>
         <button type="submit" class="quiet">Look up</button>
       </form>
       {%- if name_error %}
-      <p class="error" role="alert" id="name-error-{{ m.id }}">{{ name_error.message }}</p>
+      <p class="error" role="alert" id="name-error-{{ m.id }}">{{ name_error }}</p>
       {%- endif %}
       {%- endif %}
-      {%- set tags_error = row_error if row_error and row_error.field == "tags" else none %}
       <div class="manage">
         <form method="post" action="{{ base }}/characters/{{ m.id }}/tags" class="add-tag"
-          hx-post="{{ base }}/characters/{{ m.id }}/tags" hx-target="#roster" hx-swap="outerHTML">{{ csrf_field() }}
-          <input type="hidden" name="filter" value="{{ roster.filter|default("", true) }}"><input type="hidden" name="sort" value="{{ roster.sort }}">
+          hx-post="{{ base }}/characters/{{ m.id }}/tags">{{ csrf_field() }}
+          <input type="hidden" name="_form" value="tags-{{ m.id }}">
           <input name="tags" placeholder="Add tags, comma-separated" aria-label="Add tags to {{ m.name }}" autocomplete="off" required
-            {%- if tags_error %} value="{{ tags_error.input }}" aria-invalid="true" aria-describedby="tags-error-{{ m.id }}" autofocus{% endif %}>
+            {%- if tags_error %} value="{{ session("rejected_tags") }}" aria-invalid="true" aria-describedby="tags-error-{{ m.id }}" autofocus{% endif %}>
           {%- if tags_error %}
-          <p class="error" role="alert" id="tags-error-{{ m.id }}">{{ tags_error.message }}</p>
+          <p class="error" role="alert" id="tags-error-{{ m.id }}">{{ tags_error }}</p>
           {%- endif %}
         </form>
         <div class="actions">
           {% if roster.armory_enabled %}
-          <form method="post" action="{{ base }}/characters/{{ m.id }}/refresh"
-            hx-post="{{ base }}/characters/{{ m.id }}/refresh" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button">{{ csrf_field() }}
-            <input type="hidden" name="filter" value="{{ roster.filter|default("", true) }}"><input type="hidden" name="sort" value="{{ roster.sort }}">
+          <form method="post" action="{{ base }}/characters/{{ m.id }}/lookups"
+            hx-post="{{ base }}/characters/{{ m.id }}/lookups" hx-disabled-elt="find button">{{ csrf_field() }}
             <button type="submit" class="quiet" title="{% if m.checked %}checked {{ m.checked }}{% endif %}">Refresh</button>
           </form>
           {% endif %}
-          <form method="post" action="{{ base }}/characters/{{ m.id }}/delete"
-            hx-post="{{ base }}/characters/{{ m.id }}/delete" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button"
+          <form method="post" action="{{ base }}/characters/{{ m.id }}"
+            hx-post="{{ base }}/characters/{{ m.id }}" hx-disabled-elt="find button"
             hx-confirm="Remove {{ m.name }} {{ m.surname }} from the squad?">{{ csrf_field() }}
-            <input type="hidden" name="filter" value="{{ roster.filter|default("", true) }}"><input type="hidden" name="sort" value="{{ roster.sort }}">
+            <input type="hidden" name="_method" value="delete">
             <button type="submit" class="quiet danger">Remove</button>
           </form>
         </div>

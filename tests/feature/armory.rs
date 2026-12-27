@@ -195,7 +195,7 @@ async fn a_squad_posts_joins_and_level_ups_to_discord(app: Application) {
     assert_eq!(services.discord_messages().len(), 3);
 
     // Stopping.
-    app.post(format!("{squad}/discord/delete"))
+    app.delete(format!("{squad}/webhook"))
         .await
         .assert_redirect();
     app.get(&settings).await.assert_see("Post to Discord");
@@ -227,7 +227,7 @@ async fn every_version_of_a_characters_documents_is_kept(app: Application) {
     ];
     assert_eq!(db::document_versions(KNOWN).await, expected);
     // They outlive the character.
-    app.post(format!("{squad}/characters/{member}/delete"))
+    app.delete(format!("{squad}/characters/{member}"))
         .await
         .assert_redirect();
     assert_eq!(db::document_versions(KNOWN).await, expected);

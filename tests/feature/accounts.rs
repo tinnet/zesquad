@@ -52,7 +52,11 @@ async fn the_right_password_logs_in_and_back_to_where_you_were(app: Application)
 #[laravel::test(app = with_password)]
 async fn a_wrong_password_or_cookie_gets_nowhere(app: Application) {
     let r = log_in(&app, "Correct horse", "/").await;
-    r.assert_unauthorized().assert_see("not the password");
+    r.assert_redirect_to("/login?next=%2F");
+    app.get("/login?next=%2F")
+        .with_cookies_from(&r)
+        .await
+        .assert_see("not the password");
     // Every visitor gets a session; this one doesn't let anyone in.
     r.assert_cookie_present("zesquad_session");
     app.get("/").with_cookies_from(&r).await.assert_found();
@@ -86,7 +90,8 @@ async fn without_a_password_login_still_only_redirects_within_the_site(app: Appl
 async fn htmx_requests_without_a_session_are_sent_to_the_login_page(app: Application) {
     // Back to the page htmx was on, not the form's endpoint or the polled fragment.
     let r = app
-        .htmx("/s/abc/characters")
+        .post("/s/abc/characters")
+        .header("hx-request", "true")
         .header("HX-Current-URL", format!("{PUBLIC_URL}/s/abc?tag=raid"))
         .form([("character", "Aldric-Thornwood")])
         .await;
@@ -101,7 +106,8 @@ async fn htmx_requests_without_a_session_are_sent_to_the_login_page(app: Applica
 
     // Without the header, the front page: the endpoint itself isn't a page.
     let r = app
-        .htmx("/s/abc/characters")
+        .post("/s/abc/characters")
+        .header("hx-request", "true")
         .form([("character", "Aldric-Thornwood")])
         .await;
     r.assert_header("hx-redirect", "/login?next=%2F");
@@ -219,8 +225,11 @@ async fn your_account_shows_what_is_kept_and_can_go(app: Application) {
     let _services = Services::fake();
     // Not logged in: log in first, then come back.
     let r = app.get("/account").await;
-    r.assert_found()
-        .assert_redirect_to("/auth/login?next=%2Faccount");
+    r.assert_redirect_to("/auth/login");
+    let started = app.get("/auth/login").with_cookies_from(&r).await;
+    let state = sent_to_battle_net(&started);
+    let r = come_back(&app, &started, &state).await;
+    r.assert_redirect_to("/account");
 
     let phone = log_in_with_battle_net(&app, "/").await;
     let laptop = log_in_with_battle_net(&app, "/").await;
@@ -232,7 +241,7 @@ async fn your_account_shows_what_is_kept_and_can_go(app: Application) {
 
     // Log out everywhere ends both sessions, keeps the account.
     let r = app
-        .post("/account/sessions/delete")
+        .delete("/account/sessions")
         .with_cookies_from(&phone)
         .await;
     r.assert_found();
@@ -246,10 +255,7 @@ async fn your_account_shows_what_is_kept_and_can_go(app: Application) {
 
     // Deleting the account leaves nothing about you.
     let session = log_in_with_battle_net(&app, "/").await;
-    let r = app
-        .post("/account/delete")
-        .with_cookies_from(&session)
-        .await;
+    let r = app.delete("/account").with_cookies_from(&session).await;
     r.assert_found();
     for session in [session, r] {
         session.assert_cookie_present("zesquad_session");
@@ -260,7 +266,7 @@ async fn your_account_shows_what_is_kept_and_can_go(app: Application) {
     }
     assert_eq!((db::user_count().await, db::logins().await), (0, 0));
     // Without a session, the account actions only send you to log in.
-    let r = app.post("/account/delete").await;
+    let r = app.delete("/account").await;
     assert!(r.location().starts_with("/auth/login"));
 }
 
@@ -360,8 +366,7 @@ async fn logging_out_ends_both_the_password_and_the_battle_net_session(app: Appl
             .with_cookies_from(&session)
             .await;
         let r = app.get("/account").with_cookies_from(&r).await;
-        r.assert_found()
-            .assert_redirect_to("/auth/login?next=%2Faccount");
+        r.assert_redirect_to("/auth/login");
     }
 }
 
@@ -397,7 +402,7 @@ async fn deleting_your_account_hands_your_squads_on(app: Application) {
     );
     assert!(!page.contains("Friendly alts"), "{page}");
 
-    let r = app.post("/account/delete").acting_as(&owner).await;
+    let r = app.delete("/account").acting_as(&owner).await;
     r.assert_found();
     app.get(&alone).acting_as(&friend).await.assert_not_found();
     let page = app

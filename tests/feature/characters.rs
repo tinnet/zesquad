@@ -78,12 +78,10 @@ async fn a_character_has_a_page(app: Application) {
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
     let page = app.page_after_work(&squad, "Level 26").await;
-    let member = member_id(&page, 0);
-    // The roster links to it, by an id that isn't the character's number.
+    // The roster links to it, by an id nobody can count up from.
     let path = character_page(&page, 0);
     let page_id = path.rsplit('/').next().unwrap();
     assert_eq!(page_id.len(), 16, "{path}");
-    assert_ne!(page_id, member);
 
     let page = app.page(&path).await;
     for shown in [
@@ -122,7 +120,7 @@ async fn a_character_has_a_page(app: Application) {
         "Hands",
         "rare",
     ));
-    app.refresh(&squad, &member).await;
+    app.refresh(&squad, page_id).await;
     app.page_after_work(&squad, "Level 27").await;
     let page = app.page(&path).await;
     for shown in [
@@ -137,7 +135,7 @@ async fn a_character_has_a_page(app: Application) {
     for path in [
         format!("{other}/c/{page_id}"),
         format!("{other}/c/{page_id}/looks/{look}"),
-        format!("{squad}/c/{member}"),
+        format!("{squad}/c/1"),
         format!("{squad}/c/0000000000000000"),
         format!("{path}/looks/999999.png"),
         format!("{path}/looks/x"),
@@ -422,16 +420,11 @@ async fn polling_waits_while_someone_is_typing(app: Application) {
 #[laravel::test]
 async fn a_form_post_returns_to_the_same_filter(app: Application) {
     let squad = app.squad("Raiders").await;
-    let r = app
-        .post(format!("{squad}/characters"))
-        .form([
-            ("character", "Aldric-Thornwood"),
-            ("tags", "Main tank"),
-            ("filter", "Main TANK"),
-        ])
-        .await;
-    r.assert_found()
-        .assert_redirect_to(format!("{squad}?tag=main%20tank"));
+    let filtered = format!("{squad}?tag=main%20tank");
+    app.add(&squad, "Aldric-Thornwood", "Main tank")
+        .from(&filtered)
+        .await
+        .assert_redirect_to(&filtered);
 }
 
 #[laravel::test(app = with_armory)]
@@ -486,20 +479,17 @@ async fn the_roster_sorts_and_sums_up(app: Application) {
 
     // A form posted from that view comes back to it, on its own and through htmx.
     let id = member_id(&page, 0);
-    let view = [("filter", "raid"), ("sort", "name")];
-    let r = app
-        .post(format!("{squad}/characters/{id}/refresh"))
-        .form(view)
-        .await;
-    r.assert_found()
-        .assert_redirect_to(format!("{squad}?tag=raid&sort=name"));
+    let view = format!("{squad}?tag=raid&sort=name");
+    app.post(format!("{squad}/characters/{id}/lookups"))
+        .from(&view)
+        .await
+        .assert_redirect_to(&view);
     let roster = app
-        .htmx(&format!("{squad}/characters/{id}/tags"))
-        .form([("tags", "alt"), view[0], view[1]])
+        .htmx(&view, &format!("{squad}/characters/{id}/tags"))
+        .form([("tags", "alt")])
         .await
         .text();
     assert_eq!(member_names(&roster), ["Aldric", "Zora"]);
-    assert!(roster.contains("name=\"sort\" value=\"name\""), "{roster}");
 }
 
 #[laravel::test(app = with_armory)]
@@ -527,12 +517,11 @@ async fn bad_input_is_explained_and_kept(app: Application) {
     let squad = app.squad("Raiders").await;
 
     let roster = app
-        .htmx(&format!("{squad}/characters"))
+        .htmx(&squad, &format!("{squad}/characters"))
         .form([("character", "Aldric"), ("tags", "raid")])
         .await
         .assert_ok()
         .text();
-    assert!(roster.starts_with("<section id=\"roster\""), "{roster}");
     assert!(
         roster.contains("id=\"add-error\">Check “Aldric”: enter the character as Name-Surname.<"),
         "{roster}"
@@ -547,7 +536,7 @@ async fn bad_input_is_explained_and_kept(app: Application) {
         "{roster}"
     );
     let roster = app
-        .htmx(&format!("{squad}/characters"))
+        .htmx(&squad, &format!("{squad}/characters"))
         .form([("character", "Aldric-Thornwood"), ("tags", &"x".repeat(33))])
         .await
         .text();
@@ -561,13 +550,17 @@ async fn bad_input_is_explained_and_kept(app: Application) {
         "the tags field this time: {roster}"
     );
 
-    let r = app.add(&squad, "A-Thornwood", "").await;
-    r.assert_unprocessable();
-    assert!(r.text().contains("2 to 24 letters"));
+    let page = app
+        .add(&squad, "A-Thornwood", "")
+        .from(&squad)
+        .follow_redirects()
+        .await
+        .text();
+    assert!(page.contains("2 to 24 letters"), "{page}");
 
     app.add(&squad, "Aldric-Thornwood", "").await;
     let roster = app
-        .htmx(&format!("{squad}/characters"))
+        .htmx(&squad, &format!("{squad}/characters"))
         .form([("character", "aldric thornwood")])
         .await
         .text();
@@ -600,7 +593,7 @@ async fn tagging_and_untagging(app: Application) {
     let id = member_id(&app.page(&squad).await, 0);
 
     let roster = app
-        .htmx(&format!("{squad}/characters/{id}/tags"))
+        .htmx(&squad, &format!("{squad}/characters/{id}/tags"))
         .form([("tags", "Healer, raid")])
         .await
         .text();
@@ -610,7 +603,8 @@ async fn tagging_and_untagging(app: Application) {
     );
 
     let roster = app
-        .htmx(&format!("{squad}/characters/{id}/tags/healer/delete"))
+        .htmx(&squad, &format!("{squad}/characters/{id}/tags/healer"))
+        .form([("_method", "delete")])
         .await
         .text();
     assert!(
@@ -678,10 +672,10 @@ async fn armory_data_tags_characters_automatically(app: Application) {
     );
     assert!(chip(&page, "Combat").is_none(), "{members}");
     assert!(
-        !page.contains("/tags/rogue/delete"),
+        !page.contains("/tags/rogue\""),
         "automatic tags can't be removed"
     );
-    assert!(page.contains("/tags/raid/delete"), "typed ones can");
+    assert!(page.contains("/tags/raid\""), "typed ones can");
 
     let filtered = app.page(&format!("{squad}?tag=Skinning")).await;
     assert!(
@@ -746,7 +740,7 @@ async fn adding_a_character_says_so_by_the_form(app: Application) {
     let _services = Services::fake();
     let squad = app.squad("Raiders").await;
     let roster = app
-        .htmx(&format!("{squad}/characters"))
+        .htmx(&squad, &format!("{squad}/characters"))
         .form([("character", "aldric-thornwood"), ("tags", "")])
         .await
         .text();
@@ -789,7 +783,7 @@ async fn picking_and_resetting_tag_colours(app: Application) {
 
     // Without htmx: a plain post and a redirect back to them.
     let r = app
-        .post(format!("{squad}/tags/raid/colour"))
+        .put(format!("{squad}/tags/raid"))
         .form([("colour", "#3FC7EB")])
         .await;
     r.assert_found()
@@ -821,7 +815,7 @@ async fn picking_and_resetting_tag_colours(app: Application) {
             .unwrap()
             .contains(mage)
     );
-    app.post(format!("{squad}/tags/mage/colour"))
+    app.put(format!("{squad}/tags/mage"))
         .form([("colour", "#000000")])
         .await;
     assert!(
@@ -829,7 +823,7 @@ async fn picking_and_resetting_tag_colours(app: Application) {
             .unwrap()
             .contains("--tag: #000000; --tag-text: #ffffff")
     );
-    app.post(format!("{squad}/tags/mage/colour"))
+    app.put(format!("{squad}/tags/mage"))
         .form([("colour", "#000000"), ("reset", "1")])
         .await;
     assert!(
@@ -839,7 +833,7 @@ async fn picking_and_resetting_tag_colours(app: Application) {
     );
 
     // Resetting a tag that isn't a class leaves it uncoloured.
-    app.post(format!("{squad}/tags/raid/colour"))
+    app.put(format!("{squad}/tags/raid"))
         .form([("reset", "1")])
         .await;
     assert!(
@@ -854,15 +848,11 @@ async fn a_bad_tag_colour_is_explained(app: Application) {
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "raid").await;
 
-    // A bad colour is explained on the settings page; through htmx, with a 200 to be swapped in.
-    let r = app
-        .post(format!("{squad}/tags/raid/colour"))
-        .form([("colour", "red")])
-        .await;
-    r.assert_unprocessable();
+    // On the settings page, which htmx follows the redirect to.
+    let settings = format!("{squad}/settings");
     let page = app
-        .htmx(&format!("{squad}/tags/raid/colour"))
-        .form([("colour", "red")])
+        .htmx(&settings, &format!("{squad}/tags/raid"))
+        .form([("_method", "put"), ("colour", "red")])
         .await
         .assert_ok()
         .text();
@@ -872,7 +862,7 @@ async fn a_bad_tag_colour_is_explained(app: Application) {
     );
     for colour in ["red", "#000000"] {
         let r = app
-            .post(format!("{squad}/tags/%20/colour"))
+            .put(format!("{squad}/tags/%20"))
             .form([("colour", colour)])
             .await;
         r.assert_not_found();
@@ -886,8 +876,11 @@ async fn a_bad_tag_is_explained_on_its_row_and_the_good_ones_kept(app: Applicati
     let id = member_id(&app.page(&squad).await, 0);
     let long = "x".repeat(33);
     let roster = app
-        .htmx(&format!("{squad}/characters/{id}/tags"))
-        .form([("tags", &format!("raid, {long}"))])
+        .htmx(&squad, &format!("{squad}/characters/{id}/tags"))
+        .form([
+            ("_form", &format!("tags-{id}")),
+            ("tags", &format!("raid, {long}")),
+        ])
         .await
         .assert_ok()
         .text();
@@ -912,11 +905,15 @@ async fn a_bad_tag_is_explained_on_its_row_and_the_good_ones_kept(app: Applicati
         "not above the roster: {roster}"
     );
     // Without htmx, the page comes back with the same.
-    let r = app
-        .post(format!("{squad}/characters/{id}/tags"))
-        .form([("tags", &long)])
-        .await;
-    r.assert_unprocessable();
+    let page = app
+        .submit(&squad, &format!("{squad}/characters/{id}/tags"))
+        .form([("_form", &format!("tags-{id}")), ("tags", &long)])
+        .await
+        .text();
+    assert!(
+        page.contains("Not added: tags are at most 32 characters.<"),
+        "{page}"
+    );
 }
 
 #[laravel::test(app = with_armory)]
@@ -934,15 +931,21 @@ async fn a_misspelled_name_is_fixed_and_keeps_its_tags(app: Application) {
     let id = member_id(&page, n);
     let link = character_page(&page, n);
     assert!(
-        page.contains(&format!("action=\"{squad}/characters/{id}/name\"")),
+        page.contains(&format!(
+            "action=\"{squad}/characters/{id}\" class=\"fix-name"
+        )),
         "{page}"
     );
     assert!(page.contains("value=\"Aldric-Thornwod\""), "{page}");
 
     // A name that isn't one, or one the squad has, is explained by the form, as typed.
     let roster = app
-        .htmx(&format!("{squad}/characters/{id}/name"))
-        .form([("character", "Aldric")])
+        .htmx(&squad, &format!("{squad}/characters/{id}"))
+        .form([
+            ("_method", "put"),
+            ("_form", &*format!("name-{id}")),
+            ("character", "Aldric"),
+        ])
         .await
         .text();
     assert!(
@@ -951,8 +954,12 @@ async fn a_misspelled_name_is_fixed_and_keeps_its_tags(app: Application) {
     );
     assert!(roster.contains("value=\"Aldric\""), "{roster}");
     let roster = app
-        .htmx(&format!("{squad}/characters/{id}/name"))
-        .form([("character", "bryn-ashvale")])
+        .htmx(&squad, &format!("{squad}/characters/{id}"))
+        .form([
+            ("_method", "put"),
+            ("_form", &*format!("name-{id}")),
+            ("character", "bryn-ashvale"),
+        ])
         .await
         .text();
     assert!(
@@ -961,7 +968,7 @@ async fn a_misspelled_name_is_fixed_and_keeps_its_tags(app: Application) {
     );
 
     let r = app
-        .post(format!("{squad}/characters/{id}/name"))
+        .put(format!("{squad}/characters/{id}"))
         .form([("character", "aldric-thornwood")])
         .await;
     r.assert_found();
@@ -986,9 +993,15 @@ async fn removing_a_character(app: Application) {
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
     let id = member_id(&app.page(&squad).await, 0);
-    let r = app.post(format!("{squad}/characters/{id}/delete")).await;
+    let r = app.delete(format!("{squad}/characters/{id}")).await;
     r.assert_found();
     assert!(app.page(&squad).await.contains("No characters yet"));
+    // Someone who still sees it gets the page as it is now.
+    app.delete(format!("{squad}/characters/{id}"))
+        .header("hx-request", "true")
+        .await
+        .assert_ok()
+        .assert_header("hx-refresh", "true");
 }
 
 #[laravel::test]
@@ -997,7 +1010,7 @@ async fn squads_dont_touch_each_others_characters(app: Application) {
     let theirs = app.squad("Theirs").await;
     app.add(&theirs, "Aldric-Thornwood", "").await;
     let id = member_id(&app.page(&theirs).await, 0);
-    app.post(format!("{ours}/characters/{id}/delete")).await;
+    app.delete(format!("{ours}/characters/{id}")).await;
     app.post(format!("{ours}/characters/{id}/tags"))
         .form([("tags", "hacked")])
         .await;

@@ -1,12 +1,11 @@
 //! The squads a browser opened lately, kept in its `zesquad_recent` cookie.
 
 use laravel::cookie::Cookie;
-use laravel::model::Joined;
 use laravel::prelude::*;
 use zesquad_core::access::{Action, allows};
 use zesquad_core::recent::Recent;
 
-use crate::models::{Membership, Squad};
+use crate::models::{Squad, User};
 
 pub const COOKIE: &str = "zesquad_recent";
 
@@ -38,21 +37,22 @@ pub struct RecentSquads {
 }
 
 impl RecentSquads {
-    pub async fn of(
-        request: &Request,
-        mine: &[Joined<Squad, Membership>],
-    ) -> laravel::Result<Self> {
+    pub async fn of(request: &Request, user: Option<&User>) -> laravel::Result<Self> {
         let mut recent = opened(request);
         let mut squads = Squad::query()
             .filter(Squad::id.is_in(recent.ids()))
             .in_order_of(Squad::id, recent.ids())
-            .with_count(Squad::characters)
-            .get()
-            .await?;
+            .with_count(Squad::characters);
+        if let Some(user) = user {
+            squads = squads.with_count_where(Squad::members, User::id.eq(user.id));
+        }
+        let mut squads = squads.get().await?;
         let gone = squads.len() < recent.ids().len();
         recent.retain(|id| squads.iter().any(|s| s.id == id));
         squads.retain(|s| {
-            !mine.iter().any(|m| m.id == s.id) && allows(*s.visibility, None, Action::View)
+            let is_mine = user.is_some() && s.members.count() > 0;
+
+            !is_mine && allows(*s.visibility, None, Action::View)
         });
 
         Ok(Self {

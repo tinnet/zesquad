@@ -10,10 +10,6 @@ pub fn squad(id: &str) -> String {
     format!("/s/{id}")
 }
 
-pub fn settings(squad_id: &str) -> String {
-    format!("{}/settings", squad(squad_id))
-}
-
 /// A squad's character's page.
 pub fn character(squad_id: &str, page_id: &str) -> String {
     format!("{}/c/{}", squad(squad_id), urlencode(page_id))
@@ -33,17 +29,6 @@ pub fn roster_query(filter: Option<&str>, sort: Sort) -> String {
     ];
 
     query(parts.into_iter().flatten())
-}
-
-/// The squads page with these pages and search; what's the default is left out.
-pub fn squads(mine: u32, page: u32, search: &str) -> String {
-    let parts = [
-        (mine > 1).then(|| format!("mine={mine}")),
-        (!search.is_empty()).then(|| format!("q={}", urlencode(search))),
-        (page > 1).then(|| format!("page={page}")),
-    ];
-
-    format!("/squads{}", query(parts.into_iter().flatten()))
 }
 
 pub fn guild(region: Region, slug: &Slug) -> String {

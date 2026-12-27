@@ -6,8 +6,7 @@ use laravel::auth::Auth;
 use laravel::prelude::*;
 use zesquad_core::card;
 
-use super::characters::PageParam;
-use super::site_card::CardQuery;
+use crate::http::handlers::site_card::CardQuery;
 use crate::http::presenters::Member;
 use crate::links;
 use crate::models::{Character, Squad, User};
@@ -18,22 +17,20 @@ use crate::services::cards::{self, Cards, png_size};
 pub async fn show(
     auth: Auth<User>,
     mut squad: Squad,
-    Params(PageParam { page }): Params<PageParam>,
+    mut character: Character,
     Query(query): Query<CardQuery>,
     cards: Inject<Cards>,
 ) -> laravel::Result<Response> {
     auth.authorize(SquadPolicy::view, &squad).await?;
     laravel::abort_if(squad.is_private(), 404)?;
 
-    let on_page = squad.characters().filter(Character::page_id.eq(&page));
-    let mut character = on_page.first_or_fail().await?;
     character.load_member().await?;
     squad.load(Squad::coloured_tags).await?;
     let member = Member::alone(&squad, &character).await?;
     let newest = character.visible_renders().first().await?;
     let version = member.card_version(&squad.name, newest.as_ref().map(|render| render.id));
     if query.v.as_ref() != Some(&version) {
-        let path = links::character(&squad.id, &page);
+        let path = links::character(&squad.id, &character.page_id);
         return Ok(cards::moved(format!("{path}/card.png?v={version}")));
     }
 
@@ -45,7 +42,7 @@ pub async fn show(
 
     cards
         .respond(
-            &format!("character/{}/{page}/{version}", squad.id),
+            &format!("character/{}/{}/{version}", squad.id, character.page_id),
             || card::character(&member.card(&squad.name, size)),
             picture,
         )

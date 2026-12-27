@@ -3,6 +3,7 @@
 use laravel::auth::Auth;
 use laravel::prelude::*;
 
+use crate::http::handlers::squads;
 use crate::models::{Squad, User};
 use crate::policies::SquadPolicy;
 
@@ -14,5 +15,5 @@ pub async fn destroy(auth: Auth<User>, squad: Squad) -> laravel::Result<Redirect
         squad.joiners().detach(&user).await?;
     }
 
-    Ok(Redirect::to("/squads"))
+    Ok(redirect!(squads::index))
 }

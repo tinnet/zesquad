@@ -9,7 +9,7 @@ use laravel::time::Timestamp;
 
 pub use guild::{GuildPage, guild_card};
 pub use member::{Colours, Member, TagChip};
-pub use roster::{Outcome, Roster, RosterView, RowError};
+pub use roster::{Roster, RosterView};
 pub use sheet::{Look, Sheet, Since, Story};
 
 /// How far back "this week" and "new" look, in days.

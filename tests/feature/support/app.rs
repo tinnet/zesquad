@@ -93,9 +93,14 @@ pub trait SquadRequests: MakesHttpRequests {
             .text()
     }
 
-    /// Posts like htmx does, which gets the part of the page to swap in.
-    fn htmx(&self, path: &str) -> TestRequest {
-        self.post(path).header("hx-request", "true")
+    /// Sends a form of `page` like htmx does, which follows the redirect back to it.
+    fn htmx(&self, page: &str, path: &str) -> TestRequest {
+        self.submit(page, path).header("hx-request", "true")
+    }
+
+    /// Sends a form of `page` like a browser does, to get the page it leads to.
+    fn submit(&self, page: &str, path: &str) -> TestRequest {
+        self.post(path).from(page).follow_redirects()
     }
 
     /// Starts a squad and returns its path, `/s/<id>`.
@@ -114,12 +119,13 @@ pub trait SquadRequests: MakesHttpRequests {
 
     fn add(&self, squad: &str, character: &str, tags: &str) -> TestRequest {
         self.post(format!("{squad}/characters"))
+            .from(squad)
             .form([("character", character), ("tags", tags)])
     }
 
     /// Asks for new Armory data and waits for it, and for anything posted about it.
     async fn refresh(&self, squad: &str, member: &str) {
-        self.post(format!("{squad}/characters/{member}/refresh"))
+        self.post(format!("{squad}/characters/{member}/lookups"))
             .await
             .assert_redirect();
         background_work().await;
@@ -127,7 +133,7 @@ pub trait SquadRequests: MakesHttpRequests {
 
     /// Sets the squad's Discord channel up.
     async fn connect_discord(&self, squad: &str) {
-        self.post(format!("{squad}/discord"))
+        self.post(format!("{squad}/webhook"))
             .form([("webhook", webhook_url())])
             .await
             .assert_redirect();
@@ -167,13 +173,15 @@ impl SentBy for TestRequest {
 }
 
 pub trait RedirectTarget {
-    /// The path or URL a redirect leads to.
+    /// Where a redirect leads: a path, or another site's URL.
     fn location(&self) -> String;
 }
 
 impl RedirectTarget for TestResponse {
     #[track_caller]
     fn location(&self) -> String {
-        self.assert_found().header("location").unwrap().to_owned()
+        let to = self.assert_found().header("location").unwrap();
+
+        to.strip_prefix(PUBLIC_URL).unwrap_or(to).to_owned()
     }
 }

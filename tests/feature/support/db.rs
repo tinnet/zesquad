@@ -162,9 +162,9 @@ pub async fn unfetched_character(path: &str, name: &CharacterName) {
 
 /// Asks for a character's Armory data again, without starting the lookup.
 pub async fn want_refresh(path: &str, member: &str) {
-    let member: i64 = member.parse().unwrap();
     let squad = squad(path).await;
-    let character = squad.characters().find_or_fail(member).await.unwrap();
+    let member = squad.characters().filter(Character::page_id.eq(member));
+    let character = member.first_or_fail().await.unwrap();
 
     update!(character.armory() {
         status: Text(Status::Pending)

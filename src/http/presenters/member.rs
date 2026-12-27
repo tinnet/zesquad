@@ -73,7 +73,7 @@ impl Colours {
 /// A squad's character as its row in the roster and its page show it.
 #[derive(Serialize)]
 pub struct Member {
-    pub id: i64,
+    pub id: String,
     pub name: String,
     pub surname: String,
     /// Its page; the front page's made-up characters have none.
@@ -124,7 +124,8 @@ pub struct Member {
 
 /// Which character a row is about, as its squad knows it.
 pub struct Who {
-    pub id: i64,
+    /// The id in its page's URL.
+    pub id: String,
     pub name: String,
     pub surname: String,
     pub link: Option<String>,
@@ -133,7 +134,7 @@ pub struct Who {
 impl From<&Character> for Who {
     fn from(character: &Character) -> Self {
         Self {
-            id: character.id,
+            id: character.page_id.clone(),
             link: Some(links::character(&character.squad_id, &character.page_id)),
             name: character.name.clone(),
             surname: character.surname.clone(),

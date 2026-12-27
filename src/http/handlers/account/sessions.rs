@@ -3,6 +3,7 @@
 use laravel::auth::{Auth, Authenticated};
 use laravel::prelude::*;
 
+use crate::http::handlers::home;
 use crate::models::User;
 
 /// Logs you out everywhere.
@@ -10,5 +11,5 @@ pub async fn destroy(user: Authenticated<User>, auth: Auth<User>) -> laravel::Re
     user.end_sessions().await?;
     auth.logout_current_device().await?;
 
-    Ok(Redirect::to("/"))
+    Ok(redirect!(home::index))
 }

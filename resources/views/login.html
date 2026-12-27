@@ -13,6 +13,6 @@
     </label>
     <button type="submit">Log in</button>
   </form>
-  {% if wrong %}<p class="error" role="alert">That's not the password.</p>{% endif %}
+  {% if error("password") %}<p class="error" role="alert">{{ error("password") }}</p>{% endif %}
 </section>
 {% endblock %}

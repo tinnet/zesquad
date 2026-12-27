@@ -1,17 +1,15 @@
 use laravel::prelude::*;
+use laravel::routing::resource;
 
-use crate::http::handlers::{
-    account, account_sessions, character_lookups, character_tags, characters, invites, login,
-    password, recent_squads, squad_members, squad_membership, squad_settings, squad_visibility,
-    squad_webhook, squads, tag_colours, theme, version,
+use crate::config::limits::Limits;
+use crate::http::handlers::squads::{
+    self, characters, invite, members, membership, settings, tags, visibility, webhook,
 };
-use crate::http::middleware::{
-    claim_open_squad, require_login, require_password, throttle_changes, throttle_logins,
-    throttle_new_squads,
-};
+use crate::http::handlers::{login, password, recent, theme, version};
+use crate::http::middleware::{claim_open_squad, require_password};
 
 /// With a shared password set, everything here needs it but what opts out.
-pub fn routes(route: &mut Router) {
+pub fn routes(route: &mut Router, limits: &Limits) {
     route
         .without_middleware::<require_password>()
         .group(|route| {
@@ -21,70 +19,44 @@ pub fn routes(route: &mut Router) {
             route.get("/login", password::create);
             route
                 .post("/login", password::store)
-                .middleware(throttle_logins);
+                .middleware(limits.throttle_logins());
             route.post("/logout", login::destroy);
         });
 
     route
-        .get("/auth/login", login::create)
-        .middleware(throttle_logins);
-    route.get("/auth/callback", login::store);
-
-    route.middleware(require_login).group(|route| {
-        route.get("/account", account::show);
-        route.middleware(throttle_changes).group(|route| {
-            route.post("/account/delete", account::destroy);
-            route.post("/account/sessions/delete", account_sessions::destroy);
-        });
-    });
-
-    squad_routes(route);
-    route.fallback(async || laravel::abort(404));
-}
-
-/// Squads and their characters. Every handler below `/s/{squad}` starts by asking `SquadPolicy`.
-fn squad_routes(route: &mut Router) {
-    route
         .post("/squads", squads::store)
-        .middleware(throttle_new_squads);
+        .middleware(limits.throttle_new_squads());
     route
-        .post("/recent/{id}/forget", recent_squads::destroy)
-        .middleware(throttle_changes);
-
-    route.get("/join/{token}", invites::show);
-    route
-        .post("/join/{token}", invites::store)
-        .middleware(throttle_changes);
-
+        .delete("/recent/{id}", recent::destroy)
+        .middleware(limits.throttle_changes());
     route
         .prefix("/s/{squad}")
         .middleware(claim_open_squad)
         .group(|route| {
-            route.get("/settings", squad_settings::edit);
+            route.get("/settings", settings::edit);
         });
-
     route
         .prefix("/s/{squad}")
-        .middleware((throttle_changes, claim_open_squad))
-        .group(|route| {
-            route.post("/name", squads::update);
-            route.post("/delete", squads::destroy);
-            route.post("/visibility", squad_visibility::update);
-            route.post("/invite/reset", invites::update);
-            route.post("/members/{member}/delete", squad_members::destroy);
-            route.post("/leave", squad_membership::destroy);
-            route.post("/discord", squad_webhook::store);
-            route.post("/discord/delete", squad_webhook::destroy);
-            route.post("/tags/{tag}/colour", tag_colours::update);
+        .middleware((limits.throttle_changes(), claim_open_squad))
+        .scope_bindings()
+        .group(squad_forms);
 
-            route.post("/characters", characters::store);
-            route.post("/characters/{character}/name", characters::update);
-            route.post("/characters/{character}/delete", characters::destroy);
-            route.post("/characters/{character}/refresh", character_lookups::store);
-            route.post("/characters/{character}/tags", character_tags::store);
-            route.post(
-                "/characters/{character}/tags/{tag}/delete",
-                character_tags::destroy,
-            );
-        });
+    route.fallback(async || laravel::abort(404));
+}
+
+/// What a squad's forms do. Each asks `SquadPolicy` first: the ones with input on its type, the
+/// others in their handler.
+fn squad_forms(route: &mut Router) {
+    route.put("/", squads::update);
+    route.delete("/", squads::destroy);
+    resource!(visibility).single();
+    resource!(invite).single();
+    route.delete("/members/{user}", members::destroy);
+    resource!(membership).single();
+    resource!(webhook).single();
+    resource!(tags);
+
+    resource!(characters::{store, update, destroy});
+    resource!(characters::lookups);
+    resource!(characters::tags);
 }

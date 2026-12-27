@@ -159,11 +159,9 @@ impl Character {
         .await
     }
 
-    pub async fn untag(&self, key: &str) -> laravel::Result<()> {
+    pub async fn untag(&self, tag: &Tag) -> laravel::Result<()> {
         db::transaction(async |_| {
-            if let Some(tag) = self.tags().query().filter(Tag::key.eq(key)).first().await? {
-                self.tags().detach(&tag).await?;
-            }
+            self.tags().detach(tag).await?;
 
             Tag::forget_unused(&self.squad_id).await
         })

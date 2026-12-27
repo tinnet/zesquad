@@ -356,7 +356,7 @@ async fn repeated_logins_and_changes_are_slowed_down(app: Application) {
         r.assert_found();
     }
     let r = app
-        .htmx(&format!("{squad}/characters"))
+        .htmx(&squad, &format!("{squad}/characters"))
         .form([("character", "Bryn-Ashvale")])
         .acting_as(&me)
         .await;

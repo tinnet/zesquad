@@ -13,6 +13,8 @@ use crate::models::User;
 /// What the layout needs from every request: who's logged in, how to log in or out, and where
 /// this page is.
 #[derive(Clone, Serialize)]
+// Each is a question the layout asks.
+#[allow(clippy::struct_excessive_bools)]
 pub struct Page {
     pub user: Option<User>,
     /// Logging in with Battle.net is on.
@@ -28,6 +30,8 @@ pub struct Page {
     /// Forms work: there's a session. Not on error pages of requests that never got to one,
     /// such as a POST to nowhere.
     pub forms: bool,
+    /// There's a session, which may hold what a form did.
+    pub session: bool,
     /// The `scheme://host` the browser used, for full links; `None` when it looks wrong.
     pub origin: Option<String>,
 }
@@ -43,6 +47,7 @@ impl Default for Page {
             here: "/".to_owned(),
             theme: Theme::Auto.as_str(),
             forms: false,
+            session: false,
             origin: None,
         }
     }
@@ -58,6 +63,7 @@ impl Page {
             here,
             theme: theme.map_or(Theme::Auto, |t| Theme::parse(&t)).as_str(),
             forms: true,
+            session: request.session().is_ok(),
             origin: origin(request),
             ..Self::default()
         }

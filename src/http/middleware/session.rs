@@ -3,10 +3,11 @@ use std::future::ready;
 use laravel::auth::{Authenticate, RequestGuard};
 use laravel::container::singleton;
 use laravel::cookie::EncryptCookies;
-use laravel::http::{Next, Request, Response, middleware};
+use laravel::http::{MiddlewareGroup, Next, Request, Response, middleware};
 use laravel::session::StartSession;
 use zesquad_core::theme;
 
+use super::{require_password, share_page};
 use crate::http::handlers::auctions::HOUSE_COOKIE;
 use crate::http::recent;
 use crate::models::User;
@@ -15,6 +16,16 @@ use crate::models::User;
 /// secret, and browsers already have them.
 pub fn plain_cookies() -> EncryptCookies {
     EncryptCookies::except([theme::COOKIE, "zesquad_tz", recent::COOKIE, HOUSE_COOKIE])
+}
+
+/// What pages run that people only read. They don't start a session, only go on with one: the
+/// `web` group would write one to the database for every link preview and crawler.
+pub fn visitors() -> MiddlewareGroup {
+    MiddlewareGroup::new()
+        .with(plain_cookies())
+        .with(resume_session)
+        .with(require_password)
+        .with(share_page)
 }
 
 /// Goes on with a visitor's session, and starts none for those without one, whose forms pass by

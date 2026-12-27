@@ -4,8 +4,8 @@ use laravel::auth::Auth;
 use laravel::prelude::*;
 use zesquad_core::card;
 
-use super::site_card::CardQuery;
-use crate::http::presenters::{Outcome, Roster, RosterView};
+use crate::http::handlers::site_card::CardQuery;
+use crate::http::presenters::{Roster, RosterView};
 use crate::links;
 use crate::models::{Squad, User};
 use crate::policies::SquadPolicy;
@@ -22,7 +22,7 @@ pub async fn show(
     laravel::abort_if(squad.is_private(), 404)?;
 
     squad.load_roster().await?;
-    let roster = Roster::of(&squad, false, RosterView::default(), Outcome::default()).await?;
+    let roster = Roster::of(&squad, false, RosterView::default()).await?;
     let version = roster.card_version(&squad);
     if query.v.as_ref() != Some(&version) {
         return Ok(cards::moved(format!(

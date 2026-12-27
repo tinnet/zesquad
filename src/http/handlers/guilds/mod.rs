@@ -1,6 +1,7 @@
 //! Guild pages.
 
-use laravel::config::Section;
+pub mod card;
+
 use laravel::http::StatusCode;
 use laravel::prelude::*;
 use laravel::view::View;
@@ -8,7 +9,6 @@ use zesquad_core::Region;
 use zesquad_core::guild::{self, Slug};
 use zesquad_core::refresh::Status;
 
-use crate::config::services::BattleNet;
 use crate::http::presenters::GuildPage;
 use crate::models::{Guild, Text};
 use crate::services::guild_rosters::GuildRosters;
@@ -30,11 +30,8 @@ pub struct GuildQuery {
 pub async fn show(
     Params((region, slug)): Params<(Text<Region>, Text<Slug>)>,
     Query(query): Query<GuildQuery>,
-    battlenet: Section<BattleNet>,
     rosters: Inject<GuildRosters>,
 ) -> laravel::Result<(StatusCode, View)> {
-    laravel::abort_if(!battlenet.is_enabled(), 404)?;
-
     let guild = if let Some(mut guild) = Guild::opened(*region, slug.0.clone()).await? {
         guild.viewed().await?;
         guild

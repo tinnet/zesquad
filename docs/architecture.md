@@ -471,7 +471,7 @@ The roster can be sorted (`?sort=` level, name or last played; `zesquad_core::ro
 filtering: numbers highest first, characters without one last, ties by name. Characters the
 Armory hasn't answered for (pending, not found, failed before ever answering) go after the
 rest, in that order among themselves: mostly alts it hasn't published yet. Adding one says so
-by the form, through htmx.
+by the form.
 
 Each row says how many levels the character gained in the last week (`web::CHANGES_DAYS`),
 counted from the last summary snapshot before then, or the first after the squad added it if
@@ -480,8 +480,8 @@ working them out reads every equipment snapshot, too much for a roster polled ev
 seconds. Level is the
 default. Item levels aren't sorted by or shown at all: the Armory stopped giving them, and
 the ones from older profiles would be stale (see `battlenet-api.md`). A line above it counts
-the members shown, how many share the highest level, and the factions. Every roster form posts the filter and sort it came
-from, so the page comes back the same.
+the members shown, how many share the highest level, and the factions. Every roster form leads
+back to the page it was sent from, so filter and sort stay.
 
 A tag's colour is the one picked for it in the squad, else its default: class tags default to
 the classic client's class colours (`RAID_CLASS_COLORS`), others to none. Chip text is black or
@@ -492,9 +492,11 @@ them, `#tag-colours`; htmx follows that and swaps just that part in.
 
 ## Web
 
-Every action is a plain HTML form POST that redirects back (so it works without JavaScript).
-With htmx, the same forms post with `HX-Request` and get the re-rendered roster section back,
-which replaces the old one; validation errors come back the same way, with what was typed kept.
+Every action is a plain HTML form that redirects back (so it works without JavaScript), sent as
+`PUT` or `DELETE` with a hidden `_method`. Input types say who may send them and check each field
+with zesquad-core's parsers (`http/rules.rs`); what's wrong is flashed to the session with what
+was typed, and shown by the form after the redirect. With htmx, the roster's forms follow the
+same redirect and swap just the roster in from the page (`hx-select`).
 While any character is still pending, the roster polls itself every 3 seconds, skipping a tick
 while someone is typing into it or has a character's Details open, since the swap would undo
 either.
@@ -690,8 +692,8 @@ accounts off, squads are made `open` and stay that way. Nobody has a role then, 
 while accounts were on keep their visibility but can't be changed until accounts are back: a
 private one stays a 404, an unlisted one read-only. Turning logins off never exposes a squad.
 
-Every squad handler starts by asking `SquadPolicy` (`view`, `edit`, `configure`, …), which looks
-up your role and applies the rule. A squad you can't see is a 404, the
+Every squad handler, or the type of its input, starts by asking `SquadPolicy` (`view`, `edit`,
+`configure`, …), which looks up your role and applies the rule. A squad you can't see is a 404, the
 same as one that doesn't exist. One you can see but not change is a 403; for htmx it's a 200
 with `HX-Refresh` instead, since htmx doesn't swap a 403, and the reload shows the page as you
 may see it. Members change the roster; renaming and the Discord channel are the owner's. Anyone

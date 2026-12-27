@@ -10,13 +10,17 @@
 
   {%- if can.configure %}
   <h2>Name</h2>
-  <form method="post" action="{{ path }}/name" class="row">{{ csrf_field() }}
+  <form method="post" action="{{ path }}" class="row">{{ csrf_field() }}<input type="hidden" name="_method" value="put">
     <label class="grow">
       <span class="visually-hidden">Squad name</span>
-      <input name="name" value="{{ squad.name }}" required maxlength="64">
+      <input name="name" value="{{ old("name", squad.name) }}" required maxlength="64"
+        {%- if error("name") %} aria-invalid="true" aria-describedby="name-error"{% endif %}>
     </label>
     <button type="submit">Rename</button>
   </form>
+  {%- if error("name") %}
+  <p class="error" role="alert" id="name-error">{{ error("name") }}</p>
+  {%- endif %}
   {%- endif %}
 
   {%- if roster %}
@@ -26,7 +30,7 @@
   <p class="hint">Tags get colours once characters have some.</p>
   {%- else %}
   <p class="hint">Chips and filters show tags in these colours. Class tags start in the game's class colours.</p>
-  {% if colour_error %}<p class="error" role="alert">{{ colour_error }}</p>{% endif %}
+  {% if error("colour") %}<p class="error" role="alert">{{ error("colour") }}</p>{% endif %}
   {%- set typed = roster.typed_tags %}
   {%- if typed %}
   <h3>Your tags</h3>
@@ -58,7 +62,7 @@
     </label>
     <button type="button" class="quiet" data-copy="invite-link" hidden>Copy</button>
     {%- if can.own %}
-    <form method="post" action="{{ path }}/invite/reset" onsubmit="return confirm('Make a new invite link? The old one stops working.')">{{ csrf_field() }}
+    <form method="post" action="{{ path }}/invite" onsubmit="return confirm('Make a new invite link? The old one stops working.')">{{ csrf_field() }}<input type="hidden" name="_method" value="put">
       <button type="submit" class="quiet" title="Make a new invite link; the old one stops working">Reset</button>
     </form>
     {%- endif %}
@@ -68,7 +72,7 @@
 
   {%- if can.own %}
   <h2>Who can see it</h2>
-  <form method="post" action="{{ path }}/visibility">{{ csrf_field() }}
+  <form method="post" action="{{ path }}/visibility">{{ csrf_field() }}<input type="hidden" name="_method" value="put">
     <fieldset class="plain">
       <legend class="visually-hidden">Who can see this squad</legend>
       {%- for v in choices %}
@@ -94,11 +98,11 @@
       <span class="grow"><strong>{{ m.battletag }}</strong>{% if m.owner %} · owner{% endif %}{% if m.you %} · you{% endif %}</span>
       <span class="hint">joined {{ m.joined }}</span>
       {%- if not m.owner and can.own %}
-      <form method="post" action="{{ path }}/members/{{ m.user_id }}/delete" onsubmit="return confirm('Take this member out of the squad? The invite link changes too, so they can\'t rejoin with the old one.')">{{ csrf_field() }}
+      <form method="post" action="{{ path }}/members/{{ m.user_id }}" onsubmit="return confirm('Take this member out of the squad? The invite link changes too, so they can\'t rejoin with the old one.')">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
         <button type="submit" class="quiet danger">Remove</button>
       </form>
       {%- elif not m.owner and m.you %}
-      <form method="post" action="{{ path }}/leave" onsubmit="return confirm('Leave this squad?')">{{ csrf_field() }}
+      <form method="post" action="{{ path }}/membership" onsubmit="return confirm('Leave this squad?')">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
         <button type="submit" class="quiet danger">Leave</button>
       </form>
       {%- endif %}
@@ -113,7 +117,7 @@
   <h2>Posting to Discord</h2>
   <div class="row">
     <p class="grow">New characters and level-ups go to a Discord channel (webhook {{ webhook_hint }}).</p>
-    <form method="post" action="{{ path }}/discord/delete">{{ csrf_field() }}
+    <form method="post" action="{{ path }}/webhook">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
       <button type="submit" class="quiet danger">Stop posting</button>
     </form>
   </div>
@@ -123,21 +127,21 @@
     Post new characters and level-ups to a channel in your Discord server: in the channel's
     settings, open Integrations, then Webhooks, make a new webhook and copy its URL.
   </p>
-  <form method="post" action="{{ path }}/discord" class="row">{{ csrf_field() }}
+  <form method="post" action="{{ path }}/webhook" class="row">{{ csrf_field() }}
     <label class="grow">
       <span class="visually-hidden">Discord webhook URL</span>
-      <input name="webhook" type="url" placeholder="https://discord.com/api/webhooks/…" required autocomplete="off">
+      <input name="webhook" type="url" value="{{ old("webhook", "") }}" placeholder="https://discord.com/api/webhooks/…" required autocomplete="off">
     </label>
     <button type="submit">Start posting</button>
   </form>
   {%- endif %}
-  {% if discord_error %}<p class="error" role="alert">{{ discord_error }}</p>{% endif %}
+  {% if error("webhook") %}<p class="error" role="alert">{{ error("webhook") }}</p>{% endif %}
   {%- endif %}
 
   {%- if can.own %}
   <h2 class="danger-zone">Delete squad</h2>
   <p class="hint">Its characters, tags, colours and members go with it, for everyone. This can't be undone.</p>
-  <form method="post" action="{{ path }}/delete" onsubmit="return confirm('Delete this squad for everyone?')">{{ csrf_field() }}
+  <form method="post" action="{{ path }}" onsubmit="return confirm('Delete this squad for everyone?')">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
     <button type="submit" class="quiet danger">Delete squad</button>
   </form>
   {%- endif %}

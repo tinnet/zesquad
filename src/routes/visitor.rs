@@ -1,27 +1,12 @@
-use laravel::http::MiddlewareGroup;
 use laravel::prelude::*;
 
-use crate::http::handlers::{
-    auctions, character_card, character_looks, characters, guild_card, guilds, home, rosters,
-    site_card, squad_card, squads,
-};
-use crate::http::middleware::{
-    claim_open_squad, plain_cookies, require_password, resume_session, share_page,
-    throttle_new_guilds,
-};
+use crate::http::handlers::squads::{self, characters};
+use crate::http::handlers::{auctions, home, site_card};
+use crate::http::middleware::{claim_open_squad, visitors};
 
-/// Pages people only read. They don't start a session, only go on with one: the `web` group
-/// would write one to the database for every link preview and crawler.
+/// Pages people only read.
 pub fn routes(route: &mut Router) {
-    route
-        .middleware(
-            MiddlewareGroup::new()
-                .with(plain_cookies())
-                .with(resume_session)
-                .with(require_password)
-                .with(share_page),
-        )
-        .group(pages);
+    route.middleware(visitors()).group(pages);
 }
 
 fn pages(route: &mut Router) {
@@ -33,19 +18,15 @@ fn pages(route: &mut Router) {
     route
         .prefix("/s/{squad}")
         .middleware(claim_open_squad)
+        .scope_bindings()
         .group(|route| {
             route.get("/", squads::show);
-            route.get("/card.png", squad_card::show);
-            route.get("/roster", rosters::show);
-            route.get("/c/{page}", characters::show);
-            route.get("/c/{page}/card.png", character_card::show);
-            route.get("/c/{page}/looks/{look}", character_looks::show);
+            route.get("/card.png", squads::card::show);
+            route.get("/roster", squads::roster::show);
+            route.get("/c/{character}", characters::show);
+            route.get("/c/{character}/card.png", characters::card::show);
+            route.get("/c/{character}/looks/{look}", characters::looks::show);
         });
-
-    route
-        .get("/g/{region}/{slug}", guilds::show)
-        .middleware(throttle_new_guilds);
-    route.get("/g/{region}/{slug}/card.png", guild_card::show);
 
     route.get("/auctions", auctions::index);
     route.get("/auctions/cooldowns", auctions::cooldowns::index);

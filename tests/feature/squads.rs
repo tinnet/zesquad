@@ -1,5 +1,6 @@
 use crate::support::*;
 use db::{Role, Visibility};
+use laravel::http::Method;
 
 #[laravel::test]
 async fn creating_a_squad_leads_to_its_page(app: Application) {
@@ -26,9 +27,12 @@ async fn squads_with_an_old_uuid_link_still_open(app: Application) {
 
 #[laravel::test]
 async fn a_squad_needs_a_name(app: Application) {
-    let r = app.post("/squads").form([("name", "   ")]).await;
-    r.assert_unprocessable();
-    assert!(r.text().contains("give the squad a name"));
+    let page = app
+        .submit("/squads", "/squads")
+        .form([("name", "   ")])
+        .await
+        .text();
+    assert!(page.contains("give the squad a name"), "{page}");
 }
 
 #[laravel::test]
@@ -66,7 +70,7 @@ async fn the_squads_page_lists_squads_you_opened(app: Application) {
     // Forgetting takes it off the list and leaves the squad alone.
     let alts_id = alts.strip_prefix("/s/").unwrap();
     let r = app
-        .post(format!("/recent/{alts_id}/forget"))
+        .delete(format!("/recent/{alts_id}"))
         .with_cookies_from(&r)
         .await;
     r.assert_found().assert_redirect_to("/squads");
@@ -80,7 +84,7 @@ async fn the_squads_page_lists_squads_you_opened(app: Application) {
     // Forgetting the last one clears the cookie.
     let raiders_id = raiders.strip_prefix("/s/").unwrap();
     let r = app
-        .post(format!("/recent/{raiders_id}/forget"))
+        .delete(format!("/recent/{raiders_id}"))
         .with_cookies_from(&r)
         .await;
     r.assert_cookie_expired("zesquad_recent");
@@ -133,11 +137,7 @@ async fn a_squad_page_shows_its_full_link_to_copy(app: Application) {
         "{page}"
     );
     app.add(&squad, "Aldric-Thornwood", "").await;
-    assert!(
-        app.page(&squad)
-            .await
-            .contains("<section id=\"roster\" class=\"has-members\"")
-    );
+    assert!(app.page(&squad).await.contains(" class=\"has-members\""));
 
     // Behind a proxy, the link is the one the browser used.
     for scheme in ["https", "http"] {
@@ -209,10 +209,7 @@ async fn renaming_a_squad(app: Application) {
         page.contains(&format!("href=\"{squad}/settings\"")),
         "{page}"
     );
-    let r = app
-        .post(format!("{squad}/name"))
-        .form([("name", "New name")])
-        .await;
+    let r = app.put(&squad).form([("name", "New name")]).await;
     r.assert_found()
         .assert_redirect_to(format!("{squad}/settings"));
     assert!(
@@ -224,13 +221,32 @@ async fn renaming_a_squad(app: Application) {
 }
 
 #[laravel::test]
+async fn a_bad_new_name_is_explained_and_changes_nothing(app: Application) {
+    let squad = app.squad("Raiders").await;
+    let settings = format!("{squad}/settings");
+    let long = "x".repeat(65);
+    let page = app
+        .submit(&settings, &squad)
+        .form([("_method", "put"), ("name", &long)])
+        .await
+        .text();
+    assert!(
+        page.contains("id=\"name-error\">squad names are at most 64 characters<"),
+        "{page}"
+    );
+    assert!(page.contains(&format!("value=\"{long}\"")), "{page}");
+    assert!(page.contains("<h1>Raiders · settings</h1>"), "{page}");
+    // The next look at the page is clean again.
+    assert!(!app.page(&settings).await.contains("name-error"));
+}
+
+#[laravel::test]
 async fn a_squad_needs_a_known_region(app: Application) {
-    let r = app
-        .post("/squads")
+    let page = app
+        .submit("/squads", "/squads")
         .form([("name", "Raiders"), ("region", "kr")])
-        .await;
-    r.assert_unprocessable();
-    let page = r.text();
+        .await
+        .text();
     assert!(page.contains("unknown region"), "{page}");
     assert!(page.contains(r#"value="Raiders""#), "{page}");
 }
@@ -250,12 +266,11 @@ async fn only_working_discord_webhooks_are_kept(app: Application) {
             "Discord didn&#039;t take a message",
         ),
     ] {
-        let r = app
-            .post(format!("{squad}/discord"))
+        let page = app
+            .submit(&format!("{squad}/settings"), &format!("{squad}/webhook"))
             .form([("webhook", url)])
-            .await;
-        r.assert_unprocessable();
-        let page = r.text();
+            .await
+            .text();
         assert!(page.contains(says), "{url}: {page}");
         assert!(page.contains("Post to Discord"), "{page}");
     }
@@ -312,20 +327,37 @@ async fn without_accounts_squads_are_open_and_nobodys(app: Application) {
 
 /// Every way to change a squad, with a form for it. The character `id` must be in the squad for
 /// members' requests to pass.
-fn squad_posts(id: &str) -> Vec<(String, Vec<(&'static str, &'static str)>)> {
+type Form = Vec<(&'static str, &'static str)>;
+
+fn squad_changes(id: &str) -> Vec<(Method, String, Form)> {
+    let character = format!("/characters/{id}");
+
     vec![
-        ("/name".into(), vec![("name", "Renamed")]),
+        (Method::PUT, String::new(), vec![("name", "Renamed")]),
         (
-            "/discord".into(),
+            Method::POST,
+            "/webhook".into(),
             vec![("webhook", "https://discord.com/api/webhooks/1/x")],
         ),
-        ("/discord/delete".into(), vec![]),
-        ("/characters".into(), vec![("character", "Bryn-Ashvale")]),
-        (format!("/characters/{id}/tags"), vec![("tags", "tank")]),
-        (format!("/characters/{id}/tags/raid/delete"), vec![]),
-        ("/tags/raid/colour".into(), vec![("colour", "#ff0000")]),
-        (format!("/characters/{id}/refresh"), vec![]),
-        (format!("/characters/{id}/delete"), vec![]),
+        (Method::DELETE, "/webhook".into(), vec![]),
+        (
+            Method::POST,
+            "/characters".into(),
+            vec![("character", "Bryn-Ashvale")],
+        ),
+        (
+            Method::POST,
+            format!("{character}/tags"),
+            vec![("tags", "tank")],
+        ),
+        (Method::DELETE, format!("{character}/tags/raid"), vec![]),
+        (
+            Method::PUT,
+            "/tags/raid".into(),
+            vec![("colour", "#ff0000")],
+        ),
+        (Method::POST, format!("{character}/lookups"), vec![]),
+        (Method::DELETE, character, vec![]),
     ]
 }
 
@@ -374,13 +406,18 @@ async fn only_members_change_a_squad(app: Application) {
             .assert_ok()
             .text();
         assert!(!partial.contains("method=\"post\""), "{partial}");
-        for (path, form) in squad_posts(&id) {
-            let r = app.post(format!("{squad}{path}")).form(&form).by(who).await;
+        for (method, path, form) in squad_changes(&id) {
+            let r = app
+                .request(method.clone(), format!("{squad}{path}"))
+                .form(&form)
+                .by(who)
+                .await;
             r.assert_forbidden();
             assert!(r.text().contains("invite link"), "{path}");
             // htmx can't swap a 403, so it's told to reload, which shows the read-only page.
             let r = app
-                .htmx(&format!("{squad}{path}"))
+                .request(method, format!("{squad}{path}"))
+                .header("hx-request", "true")
                 .form(&form)
                 .by(who)
                 .await;
@@ -405,20 +442,20 @@ async fn only_members_change_a_squad(app: Application) {
         !page.contains("Rename") && !page.contains("Discord"),
         "{page}"
     );
-    for (path, form) in squad_posts(&id) {
+    for (method, path, form) in squad_changes(&id) {
         let r = app
-            .post(format!("{squad}{path}"))
+            .request(method, format!("{squad}{path}"))
             .form(&form)
             .acting_as(&friend)
             .await;
-        if path.starts_with("/name") || path.starts_with("/discord") {
+        if path.is_empty() || path == "/webhook" {
             r.assert_forbidden();
         } else {
             r.assert_found();
         }
     }
     let r = app
-        .post(format!("{squad}/name"))
+        .put(&squad)
         .form([("name", "Renamed")])
         .acting_as(&owner)
         .await;
@@ -442,8 +479,12 @@ async fn a_private_squad_is_not_there_for_anyone_else(app: Application) {
             .by(who)
             .await
             .assert_not_found();
-        for (path, form) in squad_posts("1") {
-            let r = app.post(format!("{squad}{path}")).form(&form).by(who).await;
+        for (method, path, form) in squad_changes("1") {
+            let r = app
+                .request(method.clone(), format!("{squad}{path}"))
+                .form(&form)
+                .by(who)
+                .await;
             r.assert_not_found();
         }
     }
@@ -455,10 +496,7 @@ async fn open_squads_stay_editable_by_anyone_with_the_link(app: Application) {
     let squad = db::open_squad("Old raiders").await;
     let r = app.add(&squad, "Aldric-Thornwood", "").await;
     r.assert_found();
-    let r = app
-        .post(format!("{squad}/name"))
-        .form([("name", "Older raiders")])
-        .await;
+    let r = app.put(&squad).form([("name", "Older raiders")]).await;
     r.assert_found();
     let page = app.page(&squad).await;
     assert!(
@@ -547,8 +585,8 @@ async fn friends_join_with_the_invite_link(app: Application) {
 
     // Logged out: log in first, then back to the invite.
     let r = app.get(&invite).await;
-    r.assert_found()
-        .assert_redirect_to(zesquad::links::login(&invite));
+    r.assert_redirect_to("/auth/login")
+        .assert_session_has("url.intended", format!("{PUBLIC_URL}{invite}"));
     let friend = db::user("Friendly#5678").await;
     // Opening it only asks; it never joins by itself.
     let page = app.get(&invite).acting_as(&friend).await.assert_ok().text();
@@ -606,15 +644,9 @@ async fn the_owner_can_reset_the_invite_link(app: Application) {
             .text(),
     );
     app.post(&old).acting_as(&friend).await;
-    let r = app
-        .post(format!("{squad}/invite/reset"))
-        .acting_as(&friend)
-        .await;
+    let r = app.put(format!("{squad}/invite")).acting_as(&friend).await;
     r.assert_forbidden();
-    let r = app
-        .post(format!("{squad}/invite/reset"))
-        .acting_as(&owner)
-        .await;
+    let r = app.put(format!("{squad}/invite")).acting_as(&owner).await;
     r.assert_found();
     let new = invite_path(
         &app.get(format!("{squad}/settings"))
@@ -665,7 +697,7 @@ async fn squads_from_before_accounts_go_to_whoever_opens_them_first(app: Applica
         page.contains("Anyone with this link can join and edit"),
         "{page}"
     );
-    assert!(page.contains("/invite/reset"), "{page}");
+    assert!(page.contains("/invite\""), "{page}");
     assert_eq!(db::visibility(&squad).await, Visibility::Unlisted);
     assert_eq!(
         db::members(&squad).await,
@@ -706,14 +738,14 @@ async fn the_owner_chooses_who_can_see_a_squad(app: Application) {
     assert!(!page.contains("Who can see it"), "{page}");
     let to = |v: &'static str| [("visibility", v)];
     let r = app
-        .post(format!("{squad}/visibility"))
+        .put(format!("{squad}/visibility"))
         .form(to("private"))
         .acting_as(&friend)
         .await;
     r.assert_forbidden();
 
     let r = app
-        .post(format!("{squad}/visibility"))
+        .put(format!("{squad}/visibility"))
         .form(to("private"))
         .acting_as(&owner)
         .await;
@@ -739,7 +771,7 @@ async fn the_owner_chooses_who_can_see_a_squad(app: Application) {
     // Back to old squads' "open" isn't a choice, nor is anything made up.
     for bad in ["open", "everyone", ""] {
         let r = app
-            .post(format!("{squad}/visibility"))
+            .put(format!("{squad}/visibility"))
             .form(to(bad))
             .acting_as(&owner)
             .await;
@@ -747,7 +779,7 @@ async fn the_owner_chooses_who_can_see_a_squad(app: Application) {
         app.get(&squad).await.assert_not_found();
     }
     let r = app
-        .post(format!("{squad}/visibility"))
+        .put(format!("{squad}/visibility"))
         .form(to("public"))
         .acting_as(&owner)
         .await;
@@ -789,7 +821,7 @@ async fn the_squads_page_lists_your_squads_first(app: Application) {
 
     // The owner opened the friend's squads in this browser; only the one they can still see
     // stays, after their own.
-    app.post(format!("{secret}/visibility"))
+    app.put(format!("{secret}/visibility"))
         .form([("visibility", "private")])
         .acting_as(&friend)
         .await;
@@ -857,7 +889,7 @@ async fn members_see_each_other_and_the_owner_manages_them(app: Application) {
         "{page}"
     );
     assert!(
-        page.contains("/leave") && !page.contains("/members/"),
+        page.contains("/membership") && !page.contains("/members/"),
         "{page}"
     );
     assert!(!page.contains("Delete squad"), "{page}");
@@ -869,13 +901,13 @@ async fn members_see_each_other_and_the_owner_manages_them(app: Application) {
     );
 
     // A member can't remove anyone; the owner can't be removed.
-    let remove = |id: i64| format!("{squad}/members/{id}/delete");
-    let r = app.post(remove(owner.id)).acting_as(&friend).await;
+    let remove = |id: i64| format!("{squad}/members/{id}");
+    let r = app.delete(remove(owner.id)).acting_as(&friend).await;
     r.assert_forbidden();
-    app.post(remove(owner.id)).acting_as(&owner).await;
+    app.delete(remove(owner.id)).acting_as(&owner).await;
     // The owner removes the friend, who can then only look, and can't come back with the
     // invite link they saw as a member: it changed.
-    let r = app.post(remove(friend.id)).acting_as(&owner).await;
+    let r = app.delete(remove(friend.id)).acting_as(&owner).await;
     r.assert_found();
     let page = app.get(&squad).acting_as(&friend).await.text();
     assert!(page.contains("Ask a member for the invite link"), "{page}");
@@ -900,7 +932,7 @@ async fn members_see_each_other_and_the_owner_manages_them(app: Application) {
             .text(),
     );
     let r = app
-        .post(format!("{squad}/leave"))
+        .delete(format!("{squad}/membership"))
         .acting_as(&stranger)
         .await;
     r.assert_found();
@@ -913,7 +945,10 @@ async fn members_see_each_other_and_the_owner_manages_them(app: Application) {
         ),
         invite
     );
-    let r = app.post(format!("{squad}/leave")).acting_as(&owner).await;
+    let r = app
+        .delete(format!("{squad}/membership"))
+        .acting_as(&owner)
+        .await;
     r.assert_forbidden();
     assert_eq!(
         db::members(&squad).await,
@@ -938,7 +973,7 @@ async fn the_owner_can_delete_a_squad(app: Application) {
         .form([("character", "Bryn-Ashvale"), ("tags", "raid")])
         .acting_as(&friend)
         .await;
-    let r = app.post(format!("{squad}/delete")).acting_as(&friend).await;
+    let r = app.delete(&squad).acting_as(&friend).await;
     r.assert_forbidden();
     let page = app
         .get(format!("{squad}/settings"))
@@ -952,7 +987,7 @@ async fn the_owner_can_delete_a_squad(app: Application) {
         .await
         .text();
     assert!(page.contains("Delete squad"), "{page}");
-    let r = app.post(format!("{squad}/delete")).acting_as(&owner).await;
+    let r = app.delete(&squad).acting_as(&owner).await;
     r.assert_found().assert_redirect_to("/squads");
     app.get(&squad).acting_as(&owner).await.assert_not_found();
     assert_eq!(db::squad_rows().await, 0);
@@ -971,7 +1006,7 @@ async fn public_squads_are_listed_for_everyone(app: Application) {
     let unlisted = app.squad_by(Some(&owner), "Quiet alts").await;
     let first = app.squad_by(Some(&owner), "Alpha team").await;
     for squad in [&listed, &first] {
-        app.post(format!("{squad}/visibility"))
+        app.put(format!("{squad}/visibility"))
             .form([("visibility", "public")])
             .acting_as(&owner)
             .await;
@@ -1038,9 +1073,12 @@ async fn public_squads_can_be_searched_and_paged(app: Application) {
             .map(|n| format!("Made-up squad {n}"))
             .collect::<Vec<_>>()
     );
-    assert!(page.contains(r#"<a href="/squads" rel="prev""#), "{page}");
+    assert!(
+        page.contains(r#"<a href="/squads?page=1" rel="prev""#),
+        "{page}"
+    );
     // Past the last page is the last.
-    let past = app.page("/squads?page=9").await;
+    let past = app.get("/squads?page=9").follow_redirects().await.text();
     assert_eq!(names(&past), names(&page));
 
     // A search narrows it, any case, and the pages follow it; one that fits shows no pages.
@@ -1100,7 +1138,7 @@ async fn your_squads_are_paged_when_there_are_many(app: Application) {
     // Paging yours keeps the public squads' page and search, and the other way round.
     let page = app.get("/squads?mine=2&q=raid").acting_as(&me).await.text();
     assert!(
-        page.contains(r#"<a href="/squads?q=raid" rel="prev""#),
+        page.contains(r#"<a href="/squads?q=raid&amp;mine=1" rel="prev""#),
         "{page}"
     );
     assert!(

@@ -10,6 +10,7 @@ use tower_http::compression::CompressionLayer;
 use zesquad_core::limit::wait_text;
 
 use crate::config::auctions::Auctions;
+use crate::config::limits::Limits;
 use crate::config::services::BattleNet;
 use crate::config::site::Site;
 use crate::http::middleware::{
@@ -39,11 +40,18 @@ pub fn configure() -> ApplicationBuilder {
                 url: config.section::<BattleNet>().oauth_url.clone(),
             });
         })
-        .with_routing(|routing, _| {
+        .with_routing(|routing, config| {
+            let battlenet = config.section::<BattleNet>();
+            let limits = *config.section::<Limits>();
+
             routing
-                .web(routes::web::routes)
+                .web(move |route| routes::web::routes(route, &limits))
                 .routes(routes::visitor::routes)
                 .health("/healthz");
+            routing.web(move |route| routes::accounts::routes(route, &limits));
+            if battlenet.is_enabled() {
+                routing.routes(routes::guilds::routes);
+            }
         })
         .with_middleware(|middleware, config| {
             middleware
@@ -63,10 +71,12 @@ pub fn configure() -> ApplicationBuilder {
 
                 Some((status, page).with_header("retry-after", seconds))
             });
-            // htmx doesn't swap a 403, but it does follow HX-Refresh on a 200: the reload shows
-            // the page as this person may see it (their session ended, or their membership).
+            // htmx doesn't swap a 403 or 404, but it does follow HX-Refresh on a 200: the reload
+            // shows the page as it is now (their session or membership ended, or someone else
+            // removed that character).
             errors.respond(|response, _, request| {
-                if response.status() == 403 && request.header("hx-request").is_some() {
+                let is_gone = matches!(response.status().as_u16(), 403 | 404);
+                if is_gone && request.header("hx-request").is_some() {
                     Response::new("").with_header("hx-refresh", "true")
                 } else {
                     response

@@ -1,12 +1,10 @@
 //! A guild's link-preview card.
 
-use laravel::config::Section;
 use laravel::prelude::*;
 use zesquad_core::guild::Slug;
 use zesquad_core::{Region, card};
 
-use super::site_card::CardQuery;
-use crate::config::services::BattleNet;
+use crate::http::handlers::site_card::CardQuery;
 use crate::http::presenters::{digest, guild_card};
 use crate::links;
 use crate::models::{Guild, Text};
@@ -17,12 +15,9 @@ use crate::services::guild_rosters::GuildRosters;
 pub async fn show(
     Params((region, slug)): Params<(Text<Region>, Text<Slug>)>,
     Query(query): Query<CardQuery>,
-    battlenet: Section<BattleNet>,
     rosters: Inject<GuildRosters>,
     cards: Inject<Cards>,
 ) -> laravel::Result<Response> {
-    laravel::abort_if(!battlenet.is_enabled(), 404)?;
-
     let guild = Guild::query()
         .filter(Guild::at(*region, &slug))
         .first_or_fail()
