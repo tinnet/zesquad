@@ -125,6 +125,21 @@ pub async fn set_webhook(
     Ok(())
 }
 
+/// Stops posting to a webhook that's gone, for every squad that does. One set in its place
+/// meanwhile stays.
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all)]
+pub async fn forget_webhook(db: &SqlitePool, webhook: &Webhook) -> anyhow::Result<()> {
+    sqlx::query("UPDATE squads SET discord_webhook = NULL WHERE discord_webhook = ?")
+        .bind(webhook.path())
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
 /// A squad with a Discord channel that has a given character.
 pub struct DiscordSquad {
     pub squad_id: String,
