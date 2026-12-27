@@ -69,8 +69,9 @@ framework's own, run inside the process: `queue:work` for `high` and `default` (
 looking for new ones every second), another for `auctions` (one job at a time, every 2 seconds,
 as a house's dumps take a lot of memory to read), and `schedule:run` at the start and every
 minute. What someone waits for is worked at once: `jobs::dispatch_now` queues it on `high` and
-wakes a third worker, which works that queue until it's empty. Stopping gives requests and jobs 3 seconds to finish (`config/server.rs`). A job that was cut
-off, or whose process was killed, is worked again about a minute after the next start.
+wakes a third worker, which works that queue until it's empty. Stopping gives requests and jobs
+3 seconds to finish (`config/server.rs`). A job that was cut off, or whose process was killed, is
+worked again about a minute after the next start.
 
 - What's scheduled (`console/schedule.rs`) only queues what's due; the jobs (`jobs/`) do the work.
 - Jobs for one character, guild or house are unique: while one is queued or runs, another isn't
