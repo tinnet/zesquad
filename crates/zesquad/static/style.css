@@ -812,8 +812,8 @@ img.icon { display: block; object-fit: cover; }
 /* Narrow: tags and when they last played go under the name. */
 @media (max-width: 40rem) {
   /* The characters first; adding one below them, once there are some. */
-  #roster.has-members { display: flex; flex-direction: column; }
-  #roster.has-members > * { min-width: 0; }
+  #roster.has-members, #roster.has-members > #roster-list { display: flex; flex-direction: column; }
+  #roster.has-members > *, #roster-list > * { min-width: 0; }
   #roster.has-members > .adding { order: 1; margin-top: 1rem; }
   /* The squad's own tags, and a guild's classes, in one row that scrolls sideways; room
      around them for a chosen one's ring. */
