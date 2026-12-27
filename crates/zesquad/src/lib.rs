@@ -278,13 +278,11 @@ async fn serve(
             Ok(())
         }
     };
-    // Closing the last connection moves what's still in the `-wal` file into the database file,
-    // which then holds everything on its own.
-    if tokio::time::timeout(CLOSE_DATABASE, db.close())
-        .await
-        .is_err()
-    {
-        tracing::warn!("the database is still busy: its last changes stay in the -wal file");
+    let closed = tokio::time::timeout(CLOSE_DATABASE, db::close(&db)).await;
+    if let Err(e) = closed.map_err(Into::into).flatten() {
+        tracing::warn!(
+            "closing the database failed, its last changes stay in the -wal file: {e:#}"
+        );
     }
     served.context("serving HTTP")
 }
