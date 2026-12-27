@@ -16,6 +16,20 @@ pub struct ArmoryRender {
 }
 
 impl ArmoryRender {
+    /// The PNG of a character's newest render.
+    pub async fn newest_png(armory_character_id: i64) -> laravel::Result<Option<Vec<u8>>> {
+        let newest = Self::query()
+            .filter(Self::armory_character_id.eq(armory_character_id))
+            .order_by(Self::id.desc())
+            .first()
+            .await?;
+
+        match newest {
+            Some(render) => render.png().await,
+            None => Ok(None),
+        }
+    }
+
     /// Its PNG.
     pub async fn png(&self) -> laravel::Result<Option<Vec<u8>>> {
         self.picture().value(RenderPicture::png).await

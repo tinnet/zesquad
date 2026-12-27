@@ -3,6 +3,7 @@ use laravel::prelude::*;
 use zesquad_core::discord;
 
 use crate::events::CharacterRefreshed;
+use crate::jobs::PostCard;
 use crate::models::{Character, Squad};
 use crate::services::discord::Discord;
 
@@ -22,16 +23,19 @@ pub async fn post_news(
         .order_by(Character::squad_id)
         .get()
         .await?;
-    if characters.is_empty() {
-        return Ok(());
-    }
 
-    let mut armory = event.character.clone();
-    armory.load_look().await?;
     for character in &characters {
-        discord.post_card(character, &armory, &event.after, |post| {
+        let squad = Squad::clone(&character.squad);
+        let card = discord.card(character, &squad, &event.after, |post| {
             discord::message(&news, post)
-        })?;
+        });
+        PostCard {
+            squad,
+            character: event.character.clone(),
+            card,
+        }
+        .dispatch()
+        .await?;
     }
 
     Ok(())

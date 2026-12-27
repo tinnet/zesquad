@@ -39,10 +39,6 @@ tracing = "0.1.44"
 # Compresses archived auction dumps; bundles libzstd (C, like libsqlite3).
 zstd = "0.14.4"
 
-# Tests wait for background work by asking the runtime about its tasks.
-[dev-dependencies]
-tokio = { version = "1.54.1", features = ["rt"] }
-
 [lints]
 workspace = true
 

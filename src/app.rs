@@ -1,5 +1,5 @@
 use laravel::Application;
-use laravel::foundation::{ApplicationBuilder, Host};
+use laravel::foundation::ApplicationBuilder;
 use laravel::http::layer;
 use laravel::prelude::*;
 use laravel::rate_limit::TooManyAttempts;
@@ -9,7 +9,6 @@ use laravel::view::minijinja::Value;
 use tower_http::compression::CompressionLayer;
 use zesquad_core::limit::wait_text;
 
-use crate::config::auctions::Auctions;
 use crate::config::limits::Limits;
 use crate::config::services::BattleNet;
 use crate::config::site::Site;
@@ -17,10 +16,7 @@ use crate::http::middleware::{
     Page, cache_assets, drop_cookies_when_public, plain_cookies, require_password, share_page,
 };
 use crate::models::Users;
-use crate::services::armory::refresh_armory;
-use crate::services::auctions::follow_auctions;
 use crate::services::battlenet_login::BattleNetLogin;
-use crate::services::guild_sync::refresh_guilds;
 use crate::{routes, version};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
@@ -82,26 +78,6 @@ pub fn configure() -> ApplicationBuilder {
                     response
                 }
             });
-        })
-        .with_ticks(|ticks, config| {
-            // Whatever is added or asked for in between is looked up at once.
-            ticks
-                .every(1.minute(), refresh_armory)
-                .immediately()
-                .name("refresh-armory")
-                .when(Host::is_server);
-            ticks
-                .every(1.minute(), refresh_guilds)
-                .immediately()
-                .name("refresh-guilds")
-                .when(Host::is_server);
-            if config.section::<Auctions>().enabled && config.section::<BattleNet>().is_enabled() {
-                ticks
-                    .every(1.minute(), follow_auctions)
-                    .immediately()
-                    .name("follow-auctions")
-                    .when(Host::is_server);
-            }
         })
         .with_views(|views, _| {
             views.share("version", version::short());

@@ -37,7 +37,7 @@ pub async fn show(
         guild
     } else {
         let guild = Guild::follow(*region, &slug).await?;
-        guild_sync::look_up_soon()?;
+        guild_sync::look_up_soon(guild.clone()).await?;
         guild
     };
     let data = rosters.of(&guild).await?;

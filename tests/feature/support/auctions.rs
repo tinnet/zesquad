@@ -17,9 +17,9 @@ pub fn house(region: Region, id: u32) -> House {
         .unwrap()
 }
 
-/// Follows every house once, as each minute's tick does.
+/// Follows every house once, as they're all due.
 pub async fn follow(app: &Application) {
-    app.tick("follow-auctions").await.unwrap();
+    run_schedule(app).await;
 }
 
 /// Fetches one house as if it were `now`.

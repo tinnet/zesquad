@@ -7,6 +7,7 @@ pub mod cards;
 pub mod discord;
 pub mod guild_rosters;
 pub mod guild_sync;
+mod newest;
 pub mod profiles;
 pub mod rankings;
 pub mod site_password;

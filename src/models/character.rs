@@ -96,13 +96,13 @@ impl Hooks for Character {
 }
 
 impl Character {
-    /// Adds a character to a squad and queues its Armory lookup. `false` if it's already there.
+    /// Adds a character to a squad. Nothing if it's already there.
     pub async fn add(
         squad: &Squad,
         name: &CharacterName,
         tags: &[zesquad_core::Tag],
         announce_join: bool,
-    ) -> laravel::Result<bool> {
+    ) -> laravel::Result<Option<Self>> {
         db::transaction(async |_| {
             let armory = ArmoryCharacter::named(*squad.region, name).await?;
             let added = create!(Character {
@@ -115,18 +115,17 @@ impl Character {
             })
             .await;
             let character = match added {
-                Err(error) if db::is_unique_violation(&error) => return Ok(false),
+                Err(error) if db::is_unique_violation(&error) => return Ok(None),
                 added => added?,
             };
             Box::pin(character.tag(tags)).await?;
 
-            Ok(true)
+            Ok(Some(character))
         })
         .await
     }
 
-    /// Gives it another name, keeping its tags and page, and queues the new name for the
-    /// Armory; it counts as added now. `false` when the squad already has one by that name.
+    /// Gives it another name, keeping its tags and page; it counts as added now. `false` when the squad already has one by that name.
     pub async fn rename(&mut self, squad: &Squad, name: &CharacterName) -> laravel::Result<bool> {
         db::transaction(async |_| {
             let armory = ArmoryCharacter::named(*squad.region, name).await?;

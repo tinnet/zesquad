@@ -5,7 +5,7 @@
 #
 # Run it from the directory with the binary's public/ and resources/views/. Fails unless the
 # binary is static, prints `zesquad <version>` as the first line of --version (when a version is
-# given), and serves /healthz, a page and its stylesheet.
+# given), serves /healthz, a page and its stylesheet, and stops when told to.
 set -euo pipefail
 
 bin=$1
@@ -50,6 +50,8 @@ for _ in $(seq "$tries"); do
   if [ -n "$port" ] && SERVER_PORT=$port "$bin" healthcheck; then
     css=$(get /privacy | grep -o '/css/style.css[^"]*') || fail "no page"
     get "$css" >/dev/null || fail "no $css"
+    kill "$pid"
+    wait "$pid" || fail "zesquad start didn't stop cleanly"
     exit 0
   fi
   sleep 0.1

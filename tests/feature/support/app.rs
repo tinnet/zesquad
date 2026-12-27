@@ -1,7 +1,6 @@
 //! The app as tests want it set up, and what they do to it over and over.
 
 use laravel::foundation::ApplicationBuilder;
-use laravel::task;
 use zesquad::models::User;
 
 use super::*;
@@ -34,7 +33,7 @@ pub fn with_password_and_login() -> Application {
         .create()
 }
 
-/// Follows auction houses and archives their dumps in a bucket, on `follow-auctions` ticks.
+/// Follows auction houses and archives their dumps in a bucket, see [`run_schedule`].
 pub fn with_auctions() -> Application {
     configure_with_armory()
         .with_envs([
@@ -56,21 +55,9 @@ pub fn configure_with_login() -> ApplicationBuilder {
     configure_with_armory().with_env("BATTLENET_LOGIN", "true")
 }
 
-/// Waits until nothing runs in the background any more: lookups, Discord messages.
-///
-/// The framework only waits for `task::background` when it shuts down. Each test has a runtime
-/// of its own, though, so the tasks alive on it are the app's, and they run while this yields.
-pub async fn background_work() {
-    let runtime = tokio::runtime::Handle::current().metrics();
-    let done = async {
-        while runtime.num_alive_tasks() > 0 {
-            tokio::task::yield_now().await;
-        }
-    };
-
-    task::timeout(30.seconds(), done)
-        .await
-        .expect("background work finishes");
+/// Does what's due, as the scheduler has the queue do every minute.
+pub async fn run_schedule(app: &Application) {
+    app.command("schedule:run").await.assert_successful();
 }
 
 /// Requests tests make over and over.
@@ -80,11 +67,10 @@ pub trait SquadRequests: MakesHttpRequests {
         self.get(path).await.assert_ok().text()
     }
 
-    /// A page that shows `text` once nothing runs in the background any more, neither from
-    /// before nor because someone opened the page.
+    /// A page that shows `text`, though maybe only when it's opened again: the first time
+    /// can queue a look-up, which runs at once in tests, but after the page read its data.
     async fn page_after_work(&self, path: &str, text: &str) -> String {
         self.get(path).await;
-        background_work().await;
 
         self.get(path)
             .await
@@ -123,12 +109,11 @@ pub trait SquadRequests: MakesHttpRequests {
             .form([("character", character), ("tags", tags)])
     }
 
-    /// Asks for new Armory data and waits for it, and for anything posted about it.
+    /// Asks for new Armory data, and has anything new about it posted.
     async fn refresh(&self, squad: &str, member: &str) {
         self.post(format!("{squad}/characters/{member}/lookups"))
             .await
             .assert_redirect();
-        background_work().await;
     }
 
     /// Sets the squad's Discord channel up.
@@ -137,7 +122,6 @@ pub trait SquadRequests: MakesHttpRequests {
             .form([("webhook", webhook_url())])
             .await
             .assert_redirect();
-        background_work().await;
     }
 
     /// A card's PNG, checked to be one kept for good.

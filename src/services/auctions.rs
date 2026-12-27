@@ -1,6 +1,6 @@
 //! Follows the auction houses: a snapshot of each about hourly, condensed into daily prices, and
-//! the details (names) of the items seen there. One tick a minute (see `app.rs`), beside the
-//! Armory's, so a slow dump never holds up a character.
+//! the details (names) of the items seen there. The scheduler queues what's due every minute, on a
+//! queue of its own, so a slow dump never holds up a character.
 
 use std::sync::Arc;
 
@@ -9,13 +9,13 @@ use laravel::model::update;
 use laravel::prelude::*;
 use laravel::task;
 use laravel::time::{SignedDuration, Timestamp};
-use zesquad_core::auctions::{self, House, Snapshot};
+use zesquad_core::auctions::{self, Snapshot};
 use zesquad_core::items::{self, Source};
 use zesquad_core::sales::{self, Listing, Sales};
 
 use super::archive::Archive;
 use super::battlenet::{BattleNet, Dump, Lookup, RateLimited};
-use super::rankings;
+use crate::jobs::{FollowAuctionHouse, LearnItems};
 use crate::models::{AuctionHouse, AuctionListings, Found, Item, Turnover};
 
 /// How often a house is asked for. Battle.net updates the dumps about hourly at times of its
@@ -44,24 +44,20 @@ async fn auction_follower(
     })
 }
 
-/// A round of following: every house that's due, then what follows from it. One part failing
-/// doesn't stop the others.
-pub async fn follow_auctions(follower: Inject<AuctionFollower>) {
-    for house in auctions::followed() {
-        report(follower.check(house).await);
+/// Queues the houses that are due, and a round of items when some are.
+pub async fn queue_due() -> laravel::Result<()> {
+    let checked = laravel::now().timestamp() - CHECK_EVERY;
+    for (_, house) in AuctionHouse::followed(AuctionHouse::query()).await? {
+        if house.checked_at.is_none_or(|at| at <= checked) {
+            FollowAuctionHouse { house }.dispatch().await?;
+        }
     }
-    for region in auctions::REGIONS {
-        report(rankings::refresh(region).await.map(drop));
+    let details = Item::query().scope(Item::due).exists().await?;
+    if details || Item::query().scope(Item::icon_due).exists().await? {
+        LearnItems.dispatch().await?;
     }
-    report(follower.learn_items().await);
-    report(follower.learn_icons().await);
-    report(follower.archive.upload().await.map(drop));
-}
 
-fn report(result: laravel::Result<()>) {
-    if let Err(error) = result {
-        laravel::report(error);
-    }
+    Ok(())
 }
 
 /// A house's dumps, read.
@@ -79,15 +75,11 @@ struct Fetched {
 }
 
 impl AuctionFollower {
-    /// Fetches a house if it's due, then condenses and prunes its snapshots.
-    async fn check(&self, house: House) -> laravel::Result<()> {
-        let mut house = AuctionHouse::of(house).await?;
-        let now = laravel::now().timestamp();
+    /// Fetches a house, then condenses and prunes its snapshots.
+    pub async fn check(&self, house: &mut AuctionHouse) -> laravel::Result<()> {
+        self.update(house).await?;
 
-        if house.checked_at.is_none_or(|at| at + CHECK_EVERY <= now) {
-            self.update(&mut house).await?;
-        }
-        house.condense(now.as_second(), KEEP_DAYS).await
+        house.condense(now(), KEEP_DAYS).await
     }
 
     /// Fetches a house now and stores a snapshot if its dumps changed, with what sold since the
@@ -167,7 +159,10 @@ impl AuctionFollower {
                     .archive
                     .save(house, is_commodities, at, Arc::clone(body))
                     .await;
-                report(saved);
+                // A full disk doesn't cost the snapshot too.
+                if let Err(error) = saved {
+                    laravel::report(error);
+                }
             }
         }
 

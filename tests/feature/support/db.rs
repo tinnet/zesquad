@@ -172,6 +172,37 @@ pub async fn want_refresh(path: &str, member: &str) {
     .unwrap();
 }
 
+/// The character with this key (`name-surname`), as the Armory knows it.
+pub async fn armory_character(key: &str) -> ArmoryCharacter {
+    ArmoryCharacter::first_where(ArmoryCharacter::key.eq(key))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// The membership of the one character called `name`.
+pub async fn character(name: &str) -> Character {
+    Character::first_where(Character::name.eq(name))
+        .await
+        .unwrap()
+        .unwrap()
+}
+
+/// Everything the queue keeps of jobs waiting and failed: payloads and errors.
+pub async fn queued() -> Vec<String> {
+    let waiting = table("jobs").pluck::<String>("payload").await.unwrap();
+    let failed = table("failed_jobs")
+        .select([col("payload"), col("error")])
+        .get::<(String, String)>()
+        .await
+        .unwrap();
+
+    waiting
+        .into_iter()
+        .chain(failed.into_iter().map(|(payload, error)| payload + &error))
+        .collect()
+}
+
 /// What a squad looks like: its name, webhook, characters with their tags, and tag colours.
 pub async fn squad_state(path: &str) -> String {
     let mut squad = squad(path).await;

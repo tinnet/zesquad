@@ -39,6 +39,11 @@ impl BattleNet {
         Some((id, secret))
     }
 
+    /// How old a character's or guild's data may get, in seconds.
+    pub fn refresh_secs(&self) -> i64 {
+        self.refresh.as_secs().try_into().unwrap_or(i64::MAX)
+    }
+
     /// Whether Armory lookups are on.
     pub fn is_enabled(&self) -> bool {
         self.credentials().is_some()

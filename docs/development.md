@@ -18,6 +18,8 @@ just run                   # http://localhost:8000, database in storage/
   Discord and the bucket are faked: `Services::fake()` serves the made-up character in
   `crates/zesquad-core/fixtures/`. No network needed. What a test needs from the database goes
   through a helper in `tests/feature/support/db.rs`, the only file there that knows the schema.
+  Jobs run at once in tests, where they're queued; `tests/feature/queue.rs` has some wait for a
+  worker. `tests/cli.rs` runs the real `zesquad start`.
 - `just network-test`: calls the real API with `.env`'s credentials. Set
   `ZESQUAD_TEST_CHARACTER=Name-Surname` (in `.env` is fine) to a Forever character, and
   `ZESQUAD_TEST_REGION` to its region if that isn't `eu`. Any public character will do; never
@@ -48,7 +50,7 @@ lefthook (installed by `just setup`):
 ## CI
 
 `.github/workflows/ci.yml` on pushes to `main` and on PRs: `just ci`; the static musl binary for
-x86_64 and aarch64, checked by `.github/scripts/smoke-test.sh` (static and serves); and `gh actions-lock --verify`. Every action is
+x86_64 and aarch64, checked by `.github/scripts/smoke-test.sh` (static, serves and stops); and `gh actions-lock --verify`. Every action is
 pinned in `.github/workflows/actions.lock`: after changing a `uses:`, run `gh actions-lock` and
 commit the lockfile with it. Dependabot proposes action and crate updates weekly.
 

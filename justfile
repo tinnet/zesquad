@@ -26,7 +26,7 @@ lint:
     cargo clippy --workspace --all-targets -- -D warnings
     for f in docs/*.md; do merman-cli lint "$f" >/dev/null || exit 1; done
 
-# Serve the app on http://localhost:8000 with a database in storage/; needs .env
+# Serve the app and do its background work on http://localhost:8000 with a database in storage/; needs .env
 run:
     cargo run --quiet -- start
 

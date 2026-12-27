@@ -463,7 +463,6 @@ async fn a_guild_has_a_link_preview_card(app: Application) {
 /// The page of a guild that turns out not to be on the Armory once it's looked up.
 async fn no_such_guild(app: &Application, path: &str) -> String {
     app.get(path).await;
-    background_work().await;
 
     app.get(path)
         .await

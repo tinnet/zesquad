@@ -1,6 +1,6 @@
-//! Posts a squad's news to its Discord channel. Failures are reported and dropped: a missed
-//! message isn't worth retrying, and a squad page never waits for Discord except when someone
-//! sets a webhook up and wants to know it works.
+//! Posts a squad's news to its Discord channel, from the queue: it tries again when Discord is
+//! down, and a squad page never waits for Discord except when someone sets a webhook up and wants
+//! to know it works.
 
 use laravel::config::Section;
 use laravel::container::singleton;
@@ -18,9 +18,8 @@ use zesquad_core::render;
 
 use crate::config::services::Discord as Config;
 use crate::links;
-use crate::models::{ArmoryCharacter, Character, StaleCard};
+use crate::models::{ArmoryCharacter, ArmoryRender, Character, Squad, StaleCard};
 
-#[derive(Clone)]
 pub struct Discord {
     config: Config,
     /// Where zesquad is reached, for links in messages.
@@ -59,15 +58,24 @@ impl Discord {
         format!("{}{}", self.public_url, links::character(squad_id, page_id))
     }
 
+    /// Posts a message without a picture.
+    pub async fn post(&self, hook: &Webhook, message: &Message) -> laravel::Result<()> {
+        self.send(hook, message.json(), None).await.map(drop)
+    }
+
     /// Posts a message and waits for Discord to take it. Gives back the message's id.
-    pub async fn post(&self, hook: &Webhook, message: &Message) -> laravel::Result<Option<String>> {
+    async fn send(
+        &self,
+        hook: &Webhook,
+        mut body: Value,
+        picture: Option<Vec<u8>>,
+    ) -> laravel::Result<Option<String>> {
         let path = hook.path();
         let sep = if path.contains('?') { '&' } else { '?' };
-        let mut body = message.json();
         body["username"] = "zesquad".into();
 
         let request = client::post(format!("{}{path}{sep}wait=true", self.config.api_url));
-        let response = with_body(request, body, message.picture.clone())
+        let response = with_body(request, body, picture)
             .await
             .with_context(|| format!("posting to Discord {hook}"))?;
         let posted: Value = response.json().unwrap_or_default();
@@ -89,55 +97,74 @@ impl Discord {
             .map(drop)
     }
 
-    /// Posts in the background.
-    pub fn send(&self, webhook: Webhook, message: Message) -> laravel::Result<()> {
-        let discord = self.clone();
+    /// Posts a card about a character with its newest render, if it has one. When that render is
+    /// behind, the card is remembered, to edit when the new one comes.
+    pub async fn post_card(
+        &self,
+        webhook: &Webhook,
+        character: &ArmoryCharacter,
+        mut card: Value,
+    ) -> laravel::Result<()> {
+        let picture = ArmoryRender::newest_png(character.id).await?;
+        if picture.is_some() {
+            card = news::with_new_picture(&card);
+        }
+        let Some(message_id) = self.send(webhook, card.clone(), picture).await? else {
+            return Ok(());
+        };
+        if character.render_wait().exists().await? {
+            create!(character.stale_cards() {
+                webhook: webhook.path(),
+                message_id,
+                body: card,
+            })
+            .await?;
+        }
 
-        task::background(async move { discord.post(&webhook, &message).await.map(drop) }).map(drop)
+        Ok(())
     }
 
-    /// Posts a card about a character to its squad's channel, if there is one, in the background.
-    /// When the render on it is behind, the card is remembered, to edit when the new one comes.
-    /// The character's squad has to be loaded, and the look of `armory`.
-    pub fn post_card(
-        &self,
-        character: &Character,
-        armory: &ArmoryCharacter,
-        profile: &Profile,
-        message: impl Fn(&Post<'_>) -> Message,
-    ) -> laravel::Result<()> {
-        let squad = &character.squad;
+    /// Posts who joined to the squad's channel, if it still has one: a card when the Armory
+    /// knows them, a line of text when it doesn't.
+    pub async fn announce_join(&self, character: &mut Character) -> laravel::Result<()> {
+        character
+            .load((Character::squad, Character::armory))
+            .await?;
+        let (squad, armory) = (&character.squad, &character.armory);
         let Some(webhook) = squad.webhook() else {
             return Ok(());
         };
-        let render = armory.latest_render.as_ref();
-        let message = message(&Post {
+
+        let profile = armory.read().await?.profile;
+        if profile.level.is_none() {
+            let link = self.squad_link(&squad.id);
+            let text = news::joined(&character.full_name(), &squad.name, Some(&link));
+            return self.post(&webhook, &text.into()).await;
+        }
+
+        let card = self.card(character, squad, &profile, news::joined_card);
+        self.post_card(&webhook, armory, card).await
+    }
+
+    /// A card about a squad's character as JSON, showing its avatar: the render is added when
+    /// it's posted.
+    pub fn card(
+        &self,
+        character: &Character,
+        squad: &Squad,
+        profile: &Profile,
+        message: impl Fn(&Post<'_>) -> Message,
+    ) -> Value {
+        message(&Post {
             character: &character.full_name(),
             squad_name: &squad.name,
             link: Some(&self.squad_link(&squad.id)),
             page: Some(&self.character_link(&squad.id, &character.page_id)),
             profile,
-            render: render.map(|render| &*render.picture.png),
+            render: None,
             version: laravel::now().timestamp().as_second(),
-        });
-        if armory.render_wait.is_none() {
-            return self.send(webhook, message);
-        }
-
-        let (discord, armory) = (self.clone(), armory.clone());
-        task::background(async move {
-            if let Some(message_id) = discord.post(&webhook, &message).await? {
-                create!(armory.stale_cards() {
-                    webhook: webhook.path(),
-                    message_id,
-                    body: message.json(),
-                })
-                .await?;
-            }
-
-            Ok(())
         })
-        .map(drop)
+        .json()
     }
 
     /// A character's render (`profile.render_url`) cropped to the character, for the corner of

@@ -1,14 +1,16 @@
 //! Battle.net's API, in any region: characters and guilds in WoW: Forever's realmless form,
 //! items, and auction house dumps. See `docs/battlenet-api.md`.
 
-use std::time::{Duration, SystemTime};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use laravel::cache;
 use laravel::config::Section;
 use laravel::container::singleton;
 use laravel::http::StatusCode;
-use laravel::http::client::{self, Response};
+use laravel::http::client::{self, PendingRequest, Response};
 use laravel::prelude::*;
+use laravel::task;
 use laravel::time::ExactDuration;
 use serde::Deserialize;
 use serde_json::Value;
@@ -26,6 +28,9 @@ use crate::config::services::BattleNet as Config;
 const TOKEN: &str = "battlenet.token";
 const PAUSED_UNTIL: &str = "battlenet.paused_until";
 
+/// 50 requests a second at most: jobs run side by side, and Battle.net allows 100.
+const GAP: Duration = Duration::from_millis(20);
+
 /// One slow lookup holds up the ones after it.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(20);
 /// An auction dump is 20-30 MB of JSON (2-3 MB gzipped).
@@ -34,12 +39,15 @@ const DUMP_TIMEOUT: Duration = Duration::from_secs(120);
 /// Asks Battle.net as the app, with a token from its client credentials.
 pub struct BattleNet {
     config: Config,
+    /// When the next request may start.
+    next: Mutex<Instant>,
 }
 
 #[singleton]
 async fn battlenet(config: Section<Config>) -> laravel::Result<BattleNet> {
     Ok(BattleNet {
         config: Config::clone(&config),
+        next: Mutex::new(Instant::now()),
     })
 }
 
@@ -81,9 +89,9 @@ impl BattleNet {
         key: &str,
         endpoint: Endpoint,
     ) -> laravel::Result<Lookup> {
-        let path = [&["profile", "wow", "character", key], endpoint.path()].concat();
+        let path = under("/profile/wow/character/{key}", endpoint.path());
 
-        self.lookup(region, &path, &region.profile_namespace())
+        self.lookup(region, &path, key, &region.profile_namespace())
             .await
     }
 
@@ -94,25 +102,31 @@ impl BattleNet {
         slug: &Slug,
         endpoint: guild::Endpoint,
     ) -> laravel::Result<Lookup> {
-        let path = [&["data", "wow", "guild", slug.as_str()], endpoint.path()].concat();
+        let path = under("/data/wow/guild/{key}", endpoint.path());
 
-        self.lookup(region, &path, &region.profile_namespace())
+        self.lookup(region, &path, slug.as_str(), &region.profile_namespace())
             .await
     }
 
     /// Looks up an item in one source's static item data.
     pub async fn item(&self, region: Region, id: u32, source: Source) -> laravel::Result<Lookup> {
-        let path = ["data", "wow", "item", &id.to_string()];
+        let namespace = source.namespace(region);
 
-        self.lookup(region, &path, &source.namespace(region)).await
+        self.lookup(region, "/data/wow/item/{key}", &id.to_string(), &namespace)
+            .await
     }
 
     /// Looks up an item's media (its icon) in Forever's static data.
     pub async fn item_media(&self, region: Region, id: u32) -> laravel::Result<Lookup> {
-        let path = ["data", "wow", "media", "item", &id.to_string()];
+        let namespace = Source::Forever.namespace(region);
 
-        self.lookup(region, &path, &Source::Forever.namespace(region))
-            .await
+        self.lookup(
+            region,
+            "/data/wow/media/item/{key}",
+            &id.to_string(),
+            &namespace,
+        )
+        .await
     }
 
     /// A house's auctions as JSON: its items, or with `commodities` its stackables. With
@@ -125,16 +139,18 @@ impl BattleNet {
         commodities: bool,
         if_modified_since: Option<&str>,
     ) -> laravel::Result<Dump> {
-        let (ruleset, house) = (RULESET.to_string(), house.to_string());
-        let mut path = vec!["data", "wow", "ruleset", &ruleset, "auctions", &house];
-        if commodities {
-            path.push("commodities");
-        }
-
+        let commodities = if commodities { "/commodities" } else { "" };
+        let path = format!("/data/wow/ruleset/{RULESET}/auctions/{house}{commodities}");
         let namespace = region.dynamic_namespace();
-        let response = self
-            .get(region, &path, &namespace, DUMP_TIMEOUT, if_modified_since)
-            .await?;
+        let request = |request: PendingRequest| {
+            let request = request.timeout(DUMP_TIMEOUT);
+
+            match if_modified_since {
+                Some(since) => request.header("if-modified-since", since),
+                None => request,
+            }
+        };
+        let response = self.get(region, &path, &namespace, request).await?;
 
         match response.status() {
             StatusCode::OK => Ok(Dump::Changed {
@@ -155,28 +171,39 @@ impl BattleNet {
         path: &str,
         namespace: &str,
     ) -> laravel::Result<Response> {
-        let path: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        // Always a path, never another host that would get the token.
+        let path = format!("/{}", path.trim_start_matches('/'));
 
-        self.get(region, &path, namespace, DUMP_TIMEOUT, None).await
+        self.get(region, &path, namespace, |request| {
+            request.timeout(DUMP_TIMEOUT)
+        })
+        .await
     }
 
-    /// A JSON document from a namespace: found, or a 404.
+    /// The JSON document at `path`, with `key` for its `{key}`: found, or a 404.
     async fn lookup(
         &self,
         region: Region,
-        path: &[&str],
+        path: &str,
+        key: &str,
         namespace: &str,
     ) -> laravel::Result<Lookup> {
-        let response = self
-            .get(region, path, namespace, LOOKUP_TIMEOUT, None)
-            .await?;
+        let request = |request: PendingRequest| {
+            request
+                .url_parameters([("key", key)])
+                .timeout(LOOKUP_TIMEOUT)
+        };
+        let response = self.get(region, path, namespace, request).await?;
 
         match response.status() {
             StatusCode::OK => Ok(Lookup::Found(response.json()?)),
             StatusCode::NOT_FOUND => Ok(Lookup::NotFound),
             status => Err(laravel::Error::msg(format!(
                 "Battle.net answered {status} for {}",
-                path.last().copied().unwrap_or_default()
+                path.rsplit('/')
+                    .next()
+                    .unwrap_or_default()
+                    .replace("{key}", key)
             ))),
         }
     }
@@ -185,35 +212,27 @@ impl BattleNet {
     async fn get(
         &self,
         region: Region,
-        path: &[&str],
+        path: &str,
         namespace: &str,
-        timeout: Duration,
-        if_modified_since: Option<&str>,
+        with: impl Fn(PendingRequest) -> PendingRequest,
     ) -> laravel::Result<Response> {
         let host = match &self.config.api_url {
             Some(url) => url.clone(),
             None => format!("https://{region}.api.blizzard.com"),
         };
-        let names: Vec<String> = (0..path.len()).map(|i| format!("p{i}")).collect();
-        let template = names.iter().fold(host, |url, name| url + "/{" + name + "}");
-
         for _ in 0..2 {
             check_paused().await?;
 
-            let mut request = client::get(&template)
-                .url_parameters(names.iter().zip(path).collect::<Vec<_>>())
+            let request = client::base_url(&host)
                 .query([("namespace", namespace), ("locale", region.locale())])
-                .token(self.token().await?)
-                .timeout(timeout);
-            if let Some(since) = if_modified_since {
-                request = request.header("if-modified-since", since);
-            }
+                .token(self.token().await?);
+            self.take_turn().await;
 
-            let response = request.await?;
+            let response = with(request).get(path).await?;
             match response.status() {
                 StatusCode::TOO_MANY_REQUESTS => return Err(pause(&response).await?.into()),
                 StatusCode::UNAUTHORIZED => {
-                    cache::forget(TOKEN).await?;
+                    token_store()?.forget(TOKEN).await?;
                 }
                 _ => return Ok(response),
             }
@@ -224,9 +243,21 @@ impl BattleNet {
         ))
     }
 
+    /// Lets requests start [`GAP`] apart, whichever job sends them.
+    async fn take_turn(&self) {
+        let turn = {
+            let mut next = self.next.lock().unwrap_or_else(PoisonError::into_inner);
+            let turn = Instant::now().max(*next);
+            *next = turn + GAP;
+            turn
+        };
+
+        task::sleep(turn.saturating_duration_since(Instant::now())).await;
+    }
+
     /// The app token, cached until shortly before it expires.
     async fn token(&self) -> laravel::Result<String> {
-        if let Some(token) = cache::get::<String>(TOKEN).await? {
+        if let Some(token) = token_store()?.get::<String>(TOKEN).await? {
             return Ok(token);
         }
 
@@ -241,7 +272,9 @@ impl BattleNet {
             .context("Battle.net refused the client credentials")?
             .json()?;
 
-        cache::put(TOKEN, &token.access_token, use_for(token.expires_in)).await?;
+        token_store()?
+            .put(TOKEN, &token.access_token, use_for(token.expires_in))
+            .await?;
 
         Ok(token.access_token)
     }
@@ -251,6 +284,18 @@ impl BattleNet {
 /// halfway for a short-lived one, so it's always reused at least for a while.
 fn use_for(secs: u64) -> ExactDuration {
     Duration::from_secs(secs - (secs / 2).min(300)).into()
+}
+
+/// Where the app token is kept: only in memory, as a new one is had for the asking.
+fn token_store() -> laravel::Result<cache::Repository> {
+    cache::store("memory")
+}
+
+/// `path` with an endpoint's segments behind it.
+fn under(path: &str, endpoint: &[&str]) -> String {
+    endpoint
+        .iter()
+        .fold(path.to_owned(), |path, segment| path + "/" + segment)
 }
 
 /// Fails with [`RateLimited`] while a 429's `Retry-After` hasn't passed.

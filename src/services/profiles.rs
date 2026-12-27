@@ -2,24 +2,26 @@
 //! lookup runs, so documents are only read and parsed again once newer ones are stored.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, PoisonError};
 
 use laravel::container::singleton;
 use laravel::time::Timestamp;
 use zesquad_core::refresh::Status;
 
+use super::newest::Newest;
 use crate::models::{Armory, ArmoryCharacter, ArmoryDocument};
 
 /// When the documents were fetched, and what came of it.
 type Version = (Timestamp, Status);
 
-/// By the character's id; one entry per character ever shown, a few KB parsed.
-#[derive(Default)]
-pub struct Profiles(Mutex<HashMap<i64, (Version, Armory)>>);
+/// Characters kept, a few KB each.
+const KEPT: usize = 1000;
+
+/// By the character's id.
+pub struct Profiles(Newest<i64, (Version, Armory)>);
 
 #[singleton]
 async fn profiles() -> laravel::Result<Profiles> {
-    Ok(Profiles::default())
+    Ok(Profiles(Newest::new(KEPT)))
 }
 
 impl Profiles {
@@ -55,10 +57,9 @@ impl Profiles {
                 documents.push((document.endpoint.0, document.body));
             }
         }
-        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         for (id, (version, documents)) in newer {
             let armory = Armory::parse(documents);
-            kept.insert(id, (version, armory.clone()));
+            self.0.put(id, (version, armory.clone()));
             armories.insert(id, armory);
         }
 
@@ -66,10 +67,8 @@ impl Profiles {
     }
 
     fn kept(&self, id: i64, version: Version) -> Option<Armory> {
-        let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (of, armory) = self.0.get(&id)?;
 
-        kept.get(&id)
-            .filter(|(of, _)| *of == version)
-            .map(|(_, armory)| armory.clone())
+        (of == version).then_some(armory)
     }
 }

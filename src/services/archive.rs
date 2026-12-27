@@ -51,10 +51,15 @@ impl Archive {
         storage::disk("archive")?.put(&key, compressed).await
     }
 
+    /// Whether saved dumps are uploaded.
+    pub fn has_uploads(&self) -> bool {
+        self.enabled && self.upload
+    }
+
     /// Uploads the saved dumps, oldest first, removing each once it's in the bucket. Stops at
     /// the first failure; the rest wait for the next call. Returns how many were uploaded.
     pub async fn upload(&self) -> laravel::Result<usize> {
-        if !self.enabled || !self.upload {
+        if !self.has_uploads() {
             return Ok(0);
         }
         let (waiting, bucket) = (storage::disk("archive")?, storage::disk("s3")?);

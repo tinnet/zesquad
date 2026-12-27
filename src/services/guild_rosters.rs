@@ -2,18 +2,20 @@
 //! lookup runs and again for every filter, so documents are only read and parsed again once
 //! newer ones are stored: a big roster is most of a megabyte.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use laravel::container::singleton;
 use laravel::time::Timestamp;
 use zesquad_core::guild::{self, Endpoint, Member};
 
+use super::newest::Newest;
 use crate::models::{Guild, GuildDocument};
 
-/// By guild id, with when the documents were fetched. One entry per guild ever shown.
-#[derive(Default)]
-pub struct GuildRosters(Mutex<HashMap<i64, (Timestamp, Arc<GuildData>)>>);
+/// Guilds kept; a big one is about a megabyte.
+const KEPT: usize = 32;
+
+/// By guild id, with when the documents were fetched.
+pub struct GuildRosters(Newest<i64, (Timestamp, Arc<GuildData>)>);
 
 /// What a guild's stored documents add up to.
 #[derive(Debug, Default)]
@@ -26,7 +28,7 @@ pub struct GuildData {
 
 #[singleton]
 async fn guild_rosters() -> laravel::Result<GuildRosters> {
-    Ok(GuildRosters::default())
+    Ok(GuildRosters(Newest::new(KEPT)))
 }
 
 impl GuildRosters {
@@ -40,20 +42,15 @@ impl GuildRosters {
         }
 
         let data = Arc::new(GuildData::new(&guild.documents().get().await?));
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(guild.id, (fetched_at, Arc::clone(&data)));
+        self.0.put(guild.id, (fetched_at, Arc::clone(&data)));
 
         Ok(data)
     }
 
     fn kept(&self, id: i64, fetched_at: Timestamp) -> Option<Arc<GuildData>> {
-        let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let (of, data) = self.0.get(&id)?;
 
-        kept.get(&id)
-            .filter(|(of, _)| *of == fetched_at)
-            .map(|(_, data)| Arc::clone(data))
+        (of == fetched_at).then_some(data)
     }
 }
 

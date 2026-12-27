@@ -6,21 +6,17 @@ pub mod lookups;
 pub mod tags;
 
 use laravel::auth::Auth;
-use laravel::config::Section;
 use laravel::prelude::*;
 use laravel::validation::invalid;
 use laravel::view::View;
-use zesquad_core::discord::joined;
 use zesquad_core::{CharacterName, parse_tags};
 
-use crate::config::services::BattleNet;
 use crate::http::presenters::{CHANGES_DAYS, Look, Member, Sheet, Story};
 use crate::http::rules::parsed_by;
 use crate::links;
 use crate::models::{Character, Squad, User};
 use crate::policies::SquadPolicy;
 use crate::services::armory::look_up_soon;
-use crate::services::discord::Discord;
 
 #[laravel::input]
 #[validate(authorize(SquadPolicy::edit, route))]
@@ -38,30 +34,16 @@ pub struct NewName {
     character: String,
 }
 
-pub async fn store(
-    squad: Squad,
-    battlenet: Section<BattleNet>,
-    discord: Inject<Discord>,
-    Valid(form): Valid<NewCharacter>,
-) -> laravel::Result<Redirect> {
+pub async fn store(squad: Squad, Valid(form): Valid<NewCharacter>) -> laravel::Result<Redirect> {
     let name: CharacterName = form.character.parse()?;
     let tags = parse_tags(form.tags.as_deref().unwrap_or_default())?;
-    // With Armory lookups on, the sync posts the join once it knows who it is.
-    let hook = squad.webhook();
-    let announce = hook.is_some() && battlenet.is_enabled();
-    if !Character::add(&squad, &name, &tags, announce).await? {
+    let announce = squad.webhook().is_some();
+    let Some(mut character) = Character::add(&squad, &name, &tags, announce).await? else {
         invalid!(character => format!("{name} is already in this squad."));
-    }
+    };
+    look_up_soon(&mut character).await?;
 
-    let who = format!("{} {}", name.name(), name.surname());
-    look_up_soon()?;
-    if let Some(hook) = hook.filter(|_| !announce) {
-        let link = discord.squad_link(&squad.id);
-        let message = joined(&who, &squad.name, Some(&link));
-        discord.send(hook, message.into())?;
-    }
-
-    Ok(Redirect::back().with("added", who))
+    Ok(Redirect::back().with("added", character.full_name()))
 }
 
 /// A character's page. It shows only what happened since the squad added the character.
@@ -115,7 +97,7 @@ pub async fn update(
     if !character.rename(&squad, &name).await? {
         invalid!(character => format!("{name} is already in this squad"));
     }
-    look_up_soon()?;
+    look_up_soon(&mut character).await?;
 
     Ok(Redirect::back())
 }

@@ -200,7 +200,6 @@ async fn a_squad_posts_joins_and_level_ups_to_discord(app: Application) {
         .assert_redirect();
     app.get(&settings).await.assert_see("Post to Discord");
     app.add(&squad, "Brena-Ashvale", "").await;
-    background_work().await;
     assert_eq!(services.discord_messages().len(), 3);
 }
 
@@ -336,7 +335,6 @@ async fn joins_are_posted_once_the_armory_answered(app: Application) {
 
     // A character the Armory doesn't know is the line of text.
     app.add(&second, "Brena-Ashvale", "").await;
-    background_work().await;
     let messages = services.discord_messages();
     assert!(
         messages[1].starts_with("**Brena Ashvale** joined [Thursday raiders]")
@@ -345,11 +343,9 @@ async fn joins_are_posted_once_the_armory_answered(app: Application) {
     );
     // One already fetched for another squad is a card straight away.
     app.add(&second, "Aldric-Thornwood", "").await;
-    background_work().await;
     assert_eq!(services.discord_messages()[2], "Aldric Thornwood joined");
     // Each join is posted once.
-    app.tick("refresh-armory").await.unwrap();
-    background_work().await;
+    run_schedule(&app).await;
     assert_eq!(services.discord_messages().len(), 3);
 }
 

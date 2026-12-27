@@ -3,8 +3,7 @@ use std::sync::Arc;
 
 use laravel::db;
 use laravel::model::{
-    BelongsToMany, Faker, HasMany, HasOne, IntoCreate, Relation, create, factory, model, row,
-    update,
+    BelongsToMany, Faker, HasMany, HasOne, IntoCreate, create, factory, model, row, update,
 };
 use laravel::time::Timestamp;
 use serde_json::Value;
@@ -128,20 +127,27 @@ impl ArmoryCharacter {
     /// Characters in at least one squad whose data is older than `interval` seconds, never
     /// fetched ones first. Ones in a region this version doesn't know are skipped.
     pub async fn due(interval: i64) -> laravel::Result<Vec<Self>> {
-        let now = laravel::now().timestamp().as_second();
         let mut characters = Self::query()
             .filter(Self::region.is_in(Region::ALL.map(Text)))
             .has(Self::characters)
             .order_by(Self::fetched_at)
             .get()
             .await?;
-        characters.retain(|character| {
-            let fetched_at = character.fetched_at.map(Timestamp::as_second);
-
-            is_due(*character.status, fetched_at, now, interval)
-        });
+        characters.retain(|character| character.is_due(interval));
 
         Ok(characters)
+    }
+
+    /// Whether what's known of it is older than `interval` seconds.
+    pub fn is_due(&self, interval: i64) -> bool {
+        let now = laravel::now().timestamp().as_second();
+
+        is_due(
+            *self.status,
+            self.fetched_at.map(Timestamp::as_second),
+            now,
+            interval,
+        )
     }
 
     /// Reads and parses its stored documents; empty when it was never found.
@@ -312,15 +318,6 @@ impl ArmoryCharacter {
         Ok(history)
     }
 
-    /// Loads its newest render with the picture, and whether it's behind.
-    pub async fn load_look(&mut self) -> laravel::Result<()> {
-        self.load((
-            Self::latest_render.with(ArmoryRender::picture),
-            Self::render_wait,
-        ))
-        .await
-    }
-
     /// Keeps its render (cropped) unless it's the same as the last one kept.
     pub async fn keep_render(&self, level: Option<u64>, png: &[u8]) -> laravel::Result<()> {
         let last = self
@@ -362,16 +359,7 @@ impl ArmoryCharacter {
         .map(drop)
     }
 
-    /// Ends its wait for its render, handing back the cards to edit (all of them when the
-    /// render came, to be dropped when it gave up).
-    pub async fn end_render_wait(&self) -> laravel::Result<Vec<StaleCard>> {
-        db::transaction(async |_| {
-            self.render_wait().delete().await?;
-            let cards = self.stale_cards().get().await?;
-            self.stale_cards().delete().await?;
-
-            Ok(cards)
-        })
-        .await
+    pub async fn end_render_wait(&self) -> laravel::Result<()> {
+        self.render_wait().delete().await.map(drop)
     }
 }

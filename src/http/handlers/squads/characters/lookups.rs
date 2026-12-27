@@ -12,12 +12,12 @@ use crate::services::armory::look_up_soon;
 pub async fn store(
     auth: Auth<User>,
     squad: Squad,
-    character: Character,
+    mut character: Character,
 ) -> laravel::Result<Redirect> {
     auth.authorize(SquadPolicy::edit, &squad).await?;
 
     update!(character.armory() { status: Text(Status::Pending) }).await?;
-    look_up_soon()?;
+    look_up_soon(&mut character).await?;
 
     Ok(Redirect::back())
 }

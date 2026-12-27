@@ -175,7 +175,6 @@ async fn followed_auction_dumps_are_archived(app: Application) {
     let services = Services::fake();
     auctions::follow(&app).await;
     // Every dump fetched is uploaded after the round; US 111 is down.
-    background_work().await;
     let archived = files(&services.bucket).await;
     assert_eq!(archived.len(), 14, "{archived:?}");
     assert!(

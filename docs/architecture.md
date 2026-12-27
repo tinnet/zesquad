@@ -11,8 +11,9 @@
 - `zesquad`: the binary, a Laravel for Rust app at the repo's root. `src/app.rs` puts it
   together; `routes/web.rs` lists the pages, `http/` has their handlers, middleware and
   presenters (what a view shows), `models/` the tables with their relationships and queries
-  (SQLite), `services/` everything longer or in the background (the Battle.net client, the
-  syncs, cards), `events/` what happened in one and `listeners/` what follows from it, `console/` the commands and
+  (SQLite), `services/` everything longer (the Battle.net client, the syncs, cards), `jobs/` what the
+  queue does with them in the background, `events/` what happened in one and `listeners/` what
+  follows from it, `console/` the commands and the schedule, and
   `config/` every setting, read from the environment. Views are MiniJinja templates in
   `resources/views/`, CSS and scripts are in `public/`; both ship next to the binary.
 
@@ -61,11 +62,34 @@ erDiagram
   of the snapshots, its levels and the items it wore, so a roster parses none of them, and
   `render_pictures` the renders' PNGs, so listing renders reads none.
 
+## Background work
+
+`zesquad start` runs everything in one process (`console/start.rs`): it migrates the database,
+then runs the server, two queue workers and the scheduler until `SIGTERM`. The commands are the
+framework's own, run inside the process: `queue:work` for `high` and `default` (4 jobs at a time,
+looking for new ones every second), another for `auctions` (one job at a time, every 2 seconds,
+as a house's dumps take a lot of memory to read), and `schedule:run` at the start and every
+minute. Stopping gives requests and jobs 3 seconds to finish (`config/server.rs`). A job that was cut
+off, or whose process was killed, is worked again about a minute after the next start.
+
+- What's scheduled (`console/schedule.rs`) only queues what's due; the jobs (`jobs/`) do the work.
+- Jobs for one character, guild or house are unique: while one is queued or runs, another isn't
+  added, so nothing is fetched twice at once.
+- A job that breaks is tried again a few times, then kept in `failed_jobs` for a week
+  (`zesquad queue:failed`, `queue:retry`). Battle.net's own failures aren't that: they're stored
+  with the character, guild or house, which is then due again later.
+- Jobs hold ids. A webhook is a secret, so it's read from the squad when a job posts.
+- The queue, the cache with its locks and the throttles are in the database, so they survive a
+  restart. Opening a page writes to none of them. Only the app token is kept in memory.
+- Jobs run side by side, so the Battle.net client spaces its requests: 50 a second at most, of
+  the 100 allowed.
+
 ## Armory sync
 
-One task loops: fetch every due character, then sleep until woken (a character added or a
-refresh asked for) or a minute passes. Due means never fetched or asked for (`pending`),
-or older than the interval (found / not found), or a tenth of it after a failure.
+The scheduler queues a `RefreshCharacter` for every due character each minute; adding one or
+asking for a refresh queues it at once, on the `high` queue. Due means never fetched or asked for
+(`pending`), or older than the interval (found / not found), or a tenth of it after a failure.
+`status` and `fetched_at` are what decides: a job that got lost is queued again.
 
 Per character it fetches the summary first; a 404 there marks the character not found. Then
 media, equipment, specializations, professions and, for hunters, hunter pets. A 404 on one of
@@ -118,11 +142,11 @@ level, class and race (as ids, named in `zesquad_core::guild`). Members aren't l
 one: that would be 5-6 requests each, 4,000 or more for a big guild. Battle.net sends the
 whole roster at once, even 800 members (about 650 KB).
 
-The first time anyone opens a guild it's added to `guilds` as pending and fetched right away in
-the background; the page polls itself (htmx, `hx-select`) until it's there. Opening guilds
+The first time anyone opens a guild it's added to `guilds` as pending and fetched right away on
+the queue; the page polls itself (htmx, `hx-select`) until it's there. Opening guilds
 nobody opened before counts towards a limit of its own (10 an hour per client), so links can't
-make the server fetch any number of guilds. After that `guild_sync`, a task apart from the
-characters' that runs every minute, refreshes a guild like a character (same interval and
+make the server fetch any number of guilds. After that a `RefreshGuild` job
+refreshes a guild like a character (same interval and
 `refresh::is_due`), but only while someone opened its page in the last 7 days (`viewed_at`, written at most hourly). A 404 on the guild shows "not on the Armory" with a
 404 status, and links to the same slug in the other regions. Until the Armory has named the
 guild, the page is titled with a guess from the slug (`Slug::name_guess`: `order-of-the-lantern`
@@ -439,7 +463,7 @@ read (so a dump we can't read is kept too), as zstd-compressed JSON at
 (`zesquad_core::archive`); the fetch time stands in when Battle.net sends no `Last-Modified`.
 
 With a bucket (`AWS_BUCKET` and the other `AWS_*`: R2, Hetzner or anything else S3-compatible),
-the folder is only a queue: after each round of houses the files there are uploaded, oldest first, and
+the folder is only a queue: after the houses are checked the files there are uploaded, oldest first, and
 removed. A failed upload stops the round and the rest wait for the next one, so an outage
 loses nothing. The upload goes through the framework's `s3` disk. Without a bucket, the folder is
 the archive.
@@ -617,13 +641,13 @@ fetch with the new one (`discord::news`). Only Discord's own
 webhook URLs are taken, so a squad can't make the server send requests elsewhere; the
 webhook's path is kept in `squads.discord_webhook`, and pages only ever show the end of its id,
 since the token is a secret. Setting one up posts a hello and waits for it, so a wrong or
-deleted webhook is refused on the spot; later posts go in the background and a failure is only
-logged. Messages turn mentions off (`allowed_mentions`) and escape Markdown, so names can't
+deleted webhook is refused on the spot; later posts are jobs, tried again
+for about 20 minutes unless Discord refuses them for good. Messages turn mentions off (`allowed_mentions`) and escape Markdown, so names can't
 ping anyone or add links, and they link the squad on `APP_URL`. Group DMs
 can't have webhooks, so it's a server channel or one of its threads (`?thread_id=`).
 
 A hello is a line of text. A join waits for the character's first Armory fetch
-(`characters.announce_join`, posted by the sync after each round, or straight away when another
+(`characters.announce_join`, queued after that fetch, or straight away when another
 squad already had the character fetched), so it can be an embed: "Name joined", "Level 26 Night
 Elf Rogue", the guild, the character in the corner, and a welcome in the footer. A character
 the Armory doesn't know, or whose fetch still fails after 15 minutes, gets the line of text

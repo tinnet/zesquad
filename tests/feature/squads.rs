@@ -274,7 +274,6 @@ async fn only_working_discord_webhooks_are_kept(app: Application) {
         assert!(page.contains(says), "{url}: {page}");
         assert!(page.contains("Post to Discord"), "{page}");
     }
-    background_work().await;
     assert_eq!(services.discord_messages(), Vec::<String>::new());
 }
 

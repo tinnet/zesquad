@@ -4,8 +4,8 @@
 //! it, and here the most recent few are kept so each of Cloudflare's places asking doesn't
 //! draw it again.
 
-use std::collections::VecDeque;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use laravel::config::Section;
 use laravel::container::singleton;
@@ -15,24 +15,33 @@ use laravel::task;
 use resvg::{tiny_skia, usvg};
 use zesquad_core::card;
 
+use super::newest::Newest;
 use crate::config::site::Site;
 
 /// Cards kept, newest first; one is 50-150 KB.
 const KEPT: usize = 64;
 /// Item icons kept; one is a few KB.
 const ICONS_KEPT: usize = 256;
+/// How long an icon that couldn't be fetched isn't asked for again.
+const ICON_RETRY: Duration = Duration::from_mins(10);
 
 pub struct Cards {
     fonts: Arc<usvg::FontdbResolver>,
-    kept: Newest<Picture>,
-    /// By URL; `None` when fetching it failed.
-    icons: Newest<Option<Picture>>,
+    kept: Newest<String, Picture>,
+    /// By URL.
+    icons: Newest<String, Icon>,
     /// Fetch item icons; else cards are drawn without.
     fetch_icons: bool,
 }
 
 /// A picture's bytes: a card, or the item's icon or character's render to put on one.
 pub type Picture = Arc<Vec<u8>>;
+
+#[derive(Clone)]
+enum Icon {
+    Fetched(Picture),
+    FailedAt(Instant),
+}
 
 #[singleton]
 async fn cards(site: Section<Site>) -> laravel::Result<Cards> {
@@ -83,7 +92,7 @@ impl Cards {
         let fonts = Arc::clone(&self.fonts);
         let png = task::spawn_blocking(move || render(&svg, &fonts, picture)).await??;
         let png = Arc::new(png);
-        self.kept.put(key, Arc::clone(&png));
+        self.kept.put(key.to_owned(), Arc::clone(&png));
 
         Ok(png)
     }
@@ -94,20 +103,25 @@ impl Cards {
         if !self.fetch_icons {
             return None;
         }
-        if let Some(icon) = self.icons.get(url) {
-            return icon;
+        match self.icons.get(url) {
+            Some(Icon::Fetched(icon)) => return Some(icon),
+            Some(Icon::FailedAt(at)) if at.elapsed() < ICON_RETRY => return None,
+            _ => {}
         }
 
         let icon = match fetch(url).await {
-            Ok(icon) => Some(Arc::new(icon)),
+            Ok(icon) => Icon::Fetched(Arc::new(icon)),
             Err(error) => {
                 tracing::warn!(url, %error, "fetching an icon for a card failed");
-                None
+                Icon::FailedAt(Instant::now())
             }
         };
-        self.icons.put(url, icon.clone());
+        self.icons.put(url.to_owned(), icon.clone());
 
-        icon
+        match icon {
+            Icon::Fetched(icon) => Some(icon),
+            Icon::FailedAt(_) => None,
+        }
     }
 }
 
@@ -133,37 +147,6 @@ async fn fetch(url: &str) -> laravel::Result<Vec<u8>> {
         .await?;
 
     Ok(icon.bytes().to_vec())
-}
-
-/// The newest few of something, by key.
-struct Newest<T> {
-    room: usize,
-    kept: Mutex<VecDeque<(String, T)>>,
-}
-
-impl<T: Clone> Newest<T> {
-    fn new(room: usize) -> Self {
-        Self {
-            room,
-            kept: Mutex::new(VecDeque::new()),
-        }
-    }
-
-    fn get(&self, key: &str) -> Option<T> {
-        let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-
-        kept.iter()
-            .find(|(k, _)| k == key)
-            .map(|(_, value)| value.clone())
-    }
-
-    fn put(&self, key: &str, value: T) {
-        let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-
-        kept.retain(|(k, _)| k != key);
-        kept.push_front((key.to_owned(), value));
-        kept.truncate(self.room);
-    }
 }
 
 /// A PNG's width and height, from its header.
@@ -275,16 +258,5 @@ mod tests {
         assert_eq!(png_size(&png), Some((card::WIDTH, card::HEIGHT)));
         assert_eq!(png_size(b"\xff\xd8\xff not a png"), None);
         assert_eq!(png_size(&png[..20]), None);
-    }
-
-    #[test]
-    fn only_the_newest_are_kept() {
-        let kept = Newest::new(2);
-        for key in ["a", "b", "c"] {
-            kept.put(key, ());
-        }
-
-        assert!(kept.get("a").is_none());
-        assert!(kept.get("c").is_some());
     }
 }

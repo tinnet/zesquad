@@ -82,6 +82,8 @@ pub struct World {
     pub items_limited: bool,
     /// House 110 serves its next dumps (see [`next_dump`]).
     pub next_dumps: bool,
+    /// What Discord answers instead of taking a message.
+    pub discord_refuses: Option<u16>,
     /// Messages posted to Discord so far.
     posted: u64,
 }
@@ -594,6 +596,9 @@ fn render_host(world: &mut World, request: &Request) -> FakeResponse {
 
 /// Discord's webhooks: they take messages and edits, except the deleted one.
 fn discord(world: &mut World, request: &Request) -> FakeResponse {
+    if let Some(refusal) = world.discord_refuses {
+        return status(refusal);
+    }
     let path: Vec<&str> = path_of(request).split('/').skip(1).collect();
 
     match (request.method().as_str(), &path[..]) {
