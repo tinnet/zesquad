@@ -108,7 +108,7 @@ fn title_case(s: &str) -> String {
 }
 
 /// A character's tags: the automatic ones first, then the typed ones (`(label, key)`) in the
-/// order given. A typed tag the Armory also gives is shown once, as automatic.
+/// order given, each once. A typed tag the Armory also gives is shown once, as automatic.
 #[must_use]
 pub fn merge(auto: Vec<Tag>, manual: Vec<(String, String)>) -> Vec<CharacterTag> {
     let mut tags: Vec<CharacterTag> = auto
@@ -119,8 +119,9 @@ pub fn merge(auto: Vec<Tag>, manual: Vec<(String, String)>) -> Vec<CharacterTag>
             auto: true,
         })
         .collect();
+    let autos = tags.len();
     for (label, key) in manual {
-        if !tags.iter().any(|t| t.key == key) {
+        if !tags[..autos].iter().any(|t| t.key == key) {
             tags.push(CharacterTag {
                 label,
                 key,

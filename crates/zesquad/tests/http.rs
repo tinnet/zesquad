@@ -3180,6 +3180,124 @@ async fn a_bad_tag_is_explained_on_its_row_and_the_good_ones_kept() {
     assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
 }
 
+/// `n` made-up tags as someone would type them: `<prefix>1, <prefix>2, …`.
+fn many_tags(prefix: &str, n: usize) -> String {
+    let tags: Vec<String> = (1..=n).map(|i| format!("{prefix}{i}")).collect();
+    tags.join(", ")
+}
+
+/// How many typed tags the first character on a page shows, each with its button to remove it.
+fn shown_tags(page: &str) -> usize {
+    let first = members(page).split("</li>").next().unwrap();
+    first.matches("aria-label=\"Remove tag ").count()
+}
+
+#[tokio::test]
+async fn a_character_gets_at_most_30_tags() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+
+    // Adding someone with too many adds nobody and keeps what was typed.
+    let typed = many_tags("t", 31);
+    let r = app.add(&squad, "Aldric-Thornwood", &typed).await;
+    assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let page = r.text().await.unwrap();
+    for shown in [
+        "Check the tags: a character has at most 30 tags.",
+        "value=\"Aldric-Thornwood\"",
+        &format!("name=\"tags\" value=\"{typed}\""),
+        "No characters yet",
+    ] {
+        assert!(page.contains(shown), "missing {shown:?} in {page}");
+    }
+
+    // Repeats and blanks don't count.
+    let typed = format!("{}, , T1", many_tags("t", 28));
+    let r = app.add(&squad, "Aldric-Thornwood", &typed).await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    let (_, page) = app.get(&squad).await;
+    assert_eq!(shown_tags(&page), 28, "{page}");
+
+    // The same on its row, for too many in one go or together with those it has.
+    let id = member_id(&page, 0);
+    let tags = format!("{squad}/characters/{id}/tags");
+    for typed in ["a, b, c", &many_tags("u", 31)] {
+        let (status, roster) = app.htmx(&tags, &[("tags", typed)]).await;
+        assert_eq!(status, StatusCode::OK, "htmx only swaps 2xx responses");
+        let row = roster.split(&format!("id=\"member-{id}\"")).nth(1).unwrap();
+        for shown in [
+            "<details class=\"more\" open>",
+            &format!("value=\"{typed}\" aria-invalid=\"true\""),
+            "Not added: a character has at most 30 tags.<",
+        ] {
+            assert!(row.contains(shown), "missing {shown:?} in {row}");
+        }
+        assert_eq!(shown_tags(&roster), 28, "none of them added: {roster}");
+        // Without htmx, the page comes back with the same.
+        let r = app.post(&tags, &[("tags", typed)]).await;
+        assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let page = r.text().await.unwrap();
+        assert!(page.contains(&format!("value=\"{typed}\"")), "{page}");
+    }
+
+    // Up to the limit is fine, and so is a tag it already has.
+    let (_, roster) = app.htmx(&tags, &[("tags", "a, b")]).await;
+    assert_eq!(shown_tags(&roster), 30, "{roster}");
+    let (_, roster) = app.htmx(&tags, &[("tags", "T1, a")]).await;
+    assert!(!roster.contains("role=\"alert\""), "{roster}");
+}
+
+#[tokio::test]
+async fn tags_added_at_the_same_time_stay_within_the_limit() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let id = member_id(&app.get(&squad).await.1, 0);
+    let path = format!("{squad}/characters/{id}/tags");
+    let (one, two) = (many_tags("a", 20), many_tags("b", 20));
+    let (one, two) = ([("tags", one.as_str())], [("tags", two.as_str())]);
+    let (one, two) = tokio::join!(app.post(&path, &one), app.post(&path, &two));
+    let mut statuses = [one.status(), two.status()];
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        [StatusCode::SEE_OTHER, StatusCode::UNPROCESSABLE_ENTITY]
+    );
+    assert_eq!(shown_tags(&app.get(&squad).await.1), 20);
+}
+
+#[tokio::test]
+async fn a_character_with_more_tags_than_the_limit_keeps_them() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let id = member_id(&app.get(&squad).await.1, 0);
+    // Tagged before there was a limit.
+    let db = app.db().await;
+    for i in 1..=40 {
+        sqlx::query("INSERT INTO character_tags (character_id, tag_key, label) VALUES (?, ?, ?)")
+            .bind(id.parse::<i64>().unwrap())
+            .bind(format!("t{i}"))
+            .bind(format!("T{i}"))
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    assert_eq!(shown_tags(&app.get(&squad).await.1), 40);
+
+    let path = format!("{squad}/characters/{id}/tags");
+    let (_, roster) = app.htmx(&path, &[("tags", "raid")]).await;
+    assert!(
+        roster.contains("Not added: a character has at most 30 tags."),
+        "{roster}"
+    );
+    assert_eq!(shown_tags(&roster), 40, "none lost: {roster}");
+    let (_, roster) = app.htmx(&path, &[("tags", "t1")]).await;
+    assert!(!roster.contains("role=\"alert\""), "has it: {roster}");
+    let (_, roster) = app.htmx(&format!("{path}/t1/delete"), &[]).await;
+    assert_eq!(shown_tags(&roster), 39, "{roster}");
+}
+
 #[tokio::test]
 async fn a_misspelled_name_is_fixed_and_keeps_its_tags() {
     let app = app(true).await;
