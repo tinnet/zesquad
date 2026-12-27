@@ -1029,6 +1029,40 @@ async fn a_squad_needs_a_name() {
 }
 
 #[tokio::test]
+async fn names_and_tags_are_text_people_can_see() {
+    let app = app(false).await;
+    // Zero-width spaces, a lone emoji joiner and a blank letter: nothing to see or click.
+    for unseen in [
+        "\u{200B}",
+        "\u{2060}\u{FEFF}",
+        "\u{200D}",
+        "\u{3164}\u{3164}",
+    ] {
+        let r = app.post("/squads", &[("name", unseen)]).await;
+        assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY, "{unseen:?}");
+        assert!(r.text().await.unwrap().contains("give the squad a name"));
+    }
+
+    // A character that turns the text after it around is left out.
+    let squad = app.squad("Night\u{202E} raiders").await;
+    let (_, page) = app.get(&squad).await;
+    assert!(page.contains(">Night raiders</h1>"), "{page}");
+
+    // The same tag with something invisible in it is the same tag; emoji stay whole.
+    app.add(
+        &squad,
+        "Aldric-Thornwood",
+        "raid, ra\u{200B}id, \u{200B}, 👩‍👩‍👧 family, ❤️",
+    )
+    .await;
+    let (_, page) = app.get(&squad).await;
+    assert_eq!(shown_tags(&page), 3, "{page}");
+    for tag in ["raid", "👩‍👩‍👧 family", "❤️"] {
+        assert!(chip(&page, tag).is_some(), "{tag}: {page}");
+    }
+}
+
+#[tokio::test]
 async fn unknown_squads_and_pages_are_404() {
     let app = app(false).await;
     let (status, body) = app.get("/s/00000000-0000-0000-0000-000000000000").await;
@@ -4780,6 +4814,20 @@ async fn pages_have_link_preview_cards() {
         .await
         .unwrap();
     assert_eq!(app.get(&card).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_squad_with_an_odd_character_in_its_name_has_a_card() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+    // XML, and so the card's SVG, doesn't allow these two; older squads can have them.
+    sqlx::query("UPDATE squads SET name = ?")
+        .bind("Raid\u{FFFE}\u{FFFF}ers")
+        .execute(&app.db().await)
+        .await
+        .unwrap();
+    let (_, page) = app.get(&squad).await;
+    app.card(&og_image(&page)).await;
 }
 
 #[tokio::test]

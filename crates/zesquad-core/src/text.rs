@@ -20,13 +20,54 @@ pub enum TextError {
     ManyTags,
 }
 
-/// Trims and collapses runs of whitespace, and drops control characters, so that names that
-/// look the same are the same.
+/// Trims and collapses runs of whitespace, and drops control and invisible characters, so that
+/// names that look the same are the same and there's always something to see.
 pub(crate) fn tidy(s: &str) -> String {
-    s.split(|c: char| c.is_whitespace() || c.is_control())
+    let visible: String = s.chars().filter(|c| !is_invisible(*c)).collect();
+    visible
+        .split(|c: char| c.is_whitespace() || c.is_control() || is_blank(c))
+        .map(|w| w.trim_start_matches(modifies).trim_end_matches(is_joiner))
         .filter(|w| !w.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// Shows as nothing and isn't needed to write anything: zero-width spaces, soft hyphens, marks
+/// and overrides of the text's direction, which could turn around what comes after a name, and
+/// the two characters XML doesn't allow (a card is SVG).
+fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{AD}' | '\u{61C}' | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{206F}' | '\u{FEFF}' | '\u{FFF9}'..='\u{FFFB}')
+        || is_not_xml(c)
+}
+
+/// U+FFFE and U+FFFF aren't allowed in XML, besides most control characters.
+pub(crate) fn is_not_xml(c: char) -> bool {
+    matches!(c, '\u{FFFE}' | '\u{FFFF}')
+}
+
+/// Looks like a space, though Unicode has it as a letter or symbol: Hangul fillers and the
+/// Braille pattern without dots.
+pub(crate) fn is_blank(c: char) -> bool {
+    matches!(
+        c,
+        '\u{115F}' | '\u{1160}' | '\u{2800}' | '\u{3164}' | '\u{FFA0}'
+    )
+}
+
+/// The joiner that makes one emoji of several, and the non-joiner some scripts need. Between
+/// two characters only.
+fn is_joiner(c: char) -> bool {
+    matches!(c, '\u{200C}' | '\u{200D}')
+}
+
+/// Invisible itself, but changes the character before it: joiners, variation selectors (a
+/// coloured heart) and the letters inside some flags.
+fn modifies(c: char) -> bool {
+    is_joiner(c)
+        || matches!(c,
+            '\u{34F}' | '\u{180B}'..='\u{180F}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0000}'..='\u{E01EF}')
 }
 
 /// A squad's display name.
@@ -190,6 +231,56 @@ mod tests {
     }
 
     #[test]
+    fn names_nobody_can_see_are_empty() {
+        for unseen in [
+            "\u{200B}",
+            "\u{2060}\u{FEFF} \u{AD}",
+            "\u{202E}",
+            "\u{200D}",
+            "\u{FE0F}",
+            "\u{3164}\u{2800}",
+            "\u{FFFF}",
+        ] {
+            assert_eq!(
+                SquadName::new(unseen),
+                Err(TextError::EmptyName),
+                "{unseen:?}"
+            );
+            assert!(Tag::new(unseen).unwrap().is_none(), "{unseen:?}");
+        }
+    }
+
+    #[test]
+    fn invisible_characters_are_left_out() {
+        for (typed, tidied) in [
+            ("ra\u{200B}id", "raid"),
+            ("abc\u{202E}fed\u{202C}", "abcfed"),
+            ("\u{2067}raid\u{2069} \u{200F}night", "raid night"),
+            ("raid\u{200D} \u{200C}night", "raid night"),
+            ("raid\u{3164}night", "raid night"),
+            ("Raid\u{FFFE}\u{FFFF}ers", "Raiders"),
+        ] {
+            assert_eq!(tidy(typed), tidied, "{typed:?}");
+        }
+    }
+
+    #[test]
+    fn emoji_and_scripts_that_need_joiners_stay_whole() {
+        for name in [
+            "👩‍👩‍👧 family",
+            "❤️",
+            "🏴‍☠️ crew",
+            // Scotland's flag, spelled with invisible letters.
+            "\u{1F3F4}\u{E0067}\u{E0062}\u{E0073}\u{E0063}\u{E0074}\u{E007F}",
+            // Persian, with a non-joiner in the word.
+            "می\u{200C}خواهم",
+            "שלום raiders",
+        ] {
+            assert_eq!(SquadName::new(name).unwrap().as_str(), name);
+        }
+    }
+
+    #[test]
     fn tags_split_on_commas_and_dedupe_ignoring_case() {
         let tags = parse_tags(" Raid, alts ,, raid , Main  tank").unwrap();
         let labels: Vec<_> = tags.iter().map(Tag::label).collect();
@@ -208,6 +299,17 @@ mod tests {
             let once = tidy(&s);
             prop_assert_eq!(tidy(&once), once.clone());
             prop_assert!(!once.starts_with(' ') && !once.ends_with(' '));
+        }
+
+        #[test]
+        fn tidy_is_idempotent_with_invisible_characters(
+            s in "[ab \u{AD}\u{200B}-\u{200F}\u{202E}\u{2060}\u{3164}\u{FE0F}\u{FFFF}\u{E0067}]{0,12}"
+        ) {
+            let once = tidy(&s);
+            prop_assert_eq!(tidy(&once), once.clone());
+            let seen = |s: &str| s.chars().filter(|c| matches!(c, 'a' | 'b')).count();
+            prop_assert_eq!(seen(&once), seen(&s));
+            prop_assert_eq!(once.is_empty(), seen(&s) == 0);
         }
 
         #[test]

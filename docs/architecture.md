@@ -461,6 +461,11 @@ none of them and is explained where it was filled in, with what was typed kept. 
 stops at the limit, and `db::insert_tags` counts inside the transaction. A character with more
 from before the limit keeps them and gets new ones once it's below.
 
+Squad names and tags are tidied before they're stored (`text::tidy`): runs of spaces become
+one, and invisible characters (zero-width spaces, text direction overrides) go, so there's
+always something to see and `raid` with one of those in it is still `raid`. What emoji and some
+scripts need, joiners and variation selectors, stays. Ones stored before that are as they were.
+
 The roster can be sorted (`?sort=` level, name or last played; `zesquad_core::roster`) after
 filtering: numbers highest first, characters without one last, ties by name. Characters the
 Armory hasn't answered for (pending, not found, failed before ever answering) go after the
