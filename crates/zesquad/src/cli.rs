@@ -36,6 +36,15 @@ pub enum Command {
         #[arg(long, env = "ZESQUAD_LISTEN", default_value = "127.0.0.1:8080")]
         listen: SocketAddr,
     },
+    /// Write a copy of the whole database to a new file, also while zesquad is running. The
+    /// database itself isn't changed.
+    Backup {
+        /// Where to write the copy. Must not exist yet.
+        file: PathBuf,
+        /// SQLite database file to copy.
+        #[arg(long, env = "ZESQUAD_DATABASE", default_value = "data/zesquad.db")]
+        database: PathBuf,
+    },
     /// GET a Battle.net API path with the app token and print the status and body. Read-only.
     Api {
         /// Path on the API host, e.g. /data/wow/region/index.

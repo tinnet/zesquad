@@ -28,7 +28,7 @@ zesquad is one static binary with everything built in, and a SQLite database fil
 With Docker:
 
 ```sh
-docker run -d -p 8080:8080 -v zesquad-data:/data \
+docker run -d --name zesquad -p 8080:8080 -v zesquad-data:/data \
   -e ZESQUAD_BNET_CLIENT_ID=... -e ZESQUAD_BNET_CLIENT_SECRET=... \
   ghcr.io/tinnet/zesquad:latest
 ```
@@ -71,8 +71,41 @@ working directory is read too):
 | `OTEL_EXPORTER_OTLP_ENDPOINT` |                     | send traces (each request by route, with slow queries in it) over OTLP/HTTP to a collector such as Honeycomb (`https://api.honeycomb.io`, or `https://api.eu1.honeycomb.io`); off when unset |
 | `OTEL_EXPORTER_OTLP_HEADERS`  |                     | headers for it, e.g. `x-honeycomb-team=<ingest key>`; the other standard `OTEL_*` variables apply too |
 
-Back up the database file (or the `/data` volume). `/healthz` answers 200 while the database is
-reachable; the image's health check uses `zesquad healthcheck`.
+`/healthz` answers 200 while the database is reachable; the image's health check uses
+`zesquad healthcheck`.
+
+## Backups
+
+Don't copy the database file or the `/data` volume while zesquad runs: recent changes are in a
+second file (`zesquad.db-wal`), and a copy made during a write can be damaged. Instead,
+`zesquad backup <file>` writes the whole database to a new file, and zesquad can keep running.
+It needs as much free space as the database takes. Archived auction dumps are files of their own
+and not in it. With Docker:
+
+```sh
+docker exec zesquad /zesquad backup /data/backup.db
+docker cp zesquad:/data/backup.db "zesquad-$(date +%F).db"
+docker run --rm -v zesquad-data:/data busybox rm /data/backup.db
+```
+
+The first command writes the copy into the volume, the second takes it out, and the third removes
+it there: `backup` never overwrites a file. Keep the copy private, it holds everything, including
+logins and Discord webhooks.
+
+To restore, stop zesquad, put the copy in place of the database, and remove the old database's
+`-wal` and `-shm` files if they are there, or their changes end up in the restored one. With
+Docker (65532 is the user zesquad runs as):
+
+```sh
+docker stop zesquad
+docker run --rm -v zesquad-data:/data -v "$PWD:/from:ro" busybox sh -c '
+  rm -f /data/zesquad.db-wal /data/zesquad.db-shm &&
+  cp /from/zesquad-2026-12-27.db /data/zesquad.db &&
+  chown 65532:65532 /data/zesquad.db'
+docker start zesquad
+```
+
+Restore with the same version of zesquad that made the backup, or a newer one.
 
 ## Development
 

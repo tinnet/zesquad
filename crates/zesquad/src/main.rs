@@ -37,6 +37,7 @@ async fn run_command() -> ExitCode {
     let result = match cli.command {
         Command::Serve(args) => serve(*args).await,
         Command::Healthcheck { listen } => return healthcheck(listen).await,
+        Command::Backup { file, database } => zesquad::db::backup(&database, &file).await,
         Command::Api {
             path,
             namespace,
