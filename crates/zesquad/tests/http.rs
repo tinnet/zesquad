@@ -1902,6 +1902,8 @@ async fn a_character_has_a_page() {
     assert_eq!(page_id.len(), 16, "{path}");
     assert_ne!(page_id, member);
 
+    // The render is kept a moment after the level is stored.
+    app.wait_for(&path, "/looks/").await;
     let (status, page) = app.get(&path).await;
     assert_eq!(status, StatusCode::OK);
     for shown in [
@@ -2110,7 +2112,8 @@ async fn looks_are_links_a_script_opens_bigger() {
     app.add(&squad, "Aldric-Thornwood", "").await;
     let page = app.wait_for(&squad, "Level 26").await;
     let path = character_page(&page, 0);
-    let (_, one) = app.get(&path).await;
+    // The render is kept a moment after the level is stored; it mustn't change before that.
+    let one = app.wait_for(&path, "/looks/").await;
     assert!(
         !one.contains("lightbox.js"),
         "one look is the big picture, no strip: {one}"
@@ -2128,7 +2131,7 @@ async fn looks_are_links_a_script_opens_bigger() {
     ));
     app.post(&format!("{squad}/characters/{member}/refresh"), &[])
         .await;
-    // The render is kept a moment after the level is stored: wait for the strip itself.
+    // Again only a moment after the level: wait for the strip itself.
     let two = app.wait_for(&path, ">Looks<").await;
     // Without script, each look is a link to its picture; the script reads the same link.
     let strip = two
@@ -2174,6 +2177,8 @@ async fn a_squad_sees_nothing_from_before_it_added_a_character() {
     app.add(&first, "Aldric-Thornwood", "").await;
     let page = app.wait_for(&first, "Level 26").await;
     let member = member_id(&page, 0);
+    // The render is kept a moment after the level is stored; it mustn't change before that.
+    app.wait_for(&character_page(&page, 0), "/looks/").await;
     app.fake.level.store(27, Ordering::SeqCst);
     app.fake.render_changed.store(true, Ordering::SeqCst);
     app.fake.gear.lock().unwrap().push(equipped(
@@ -2185,7 +2190,6 @@ async fn a_squad_sees_nothing_from_before_it_added_a_character() {
     app.post(&format!("{first}/characters/{member}/refresh"), &[])
         .await;
     let page = app.wait_for(&first, "Level 27").await;
-    // The render is kept a moment after the level is stored.
     let first_page = app.wait_for(&character_page(&page, 0), ">Looks<").await;
     assert!(first_page.contains("Reached level 27"), "{first_page}");
     assert!(first_page.contains(">Looks<"), "{first_page}");
@@ -2322,6 +2326,8 @@ async fn every_new_look_is_kept() {
     app.add(&squad, "Aldric-Thornwood", "").await;
     let page = app.wait_for(&squad, "Level 26").await;
     let member = member_id(&page, 0);
+    // The render is kept a moment after the level is stored.
+    app.wait_for(&character_page(&page, 0), "/looks/").await;
     let db = app.db().await;
     let kept = || async {
         let rows: Vec<(Option<i64>, Vec<u8>)> =
@@ -4646,7 +4652,8 @@ async fn pages_have_link_preview_cards() {
     // A character's: what it is beside its render, said in the preview too.
     let (_, page) = app.get(&squad).await;
     let path = character_page(&page, 0);
-    let (_, page) = app.get(&path).await;
+    // The render is kept a moment after the level is stored, and makes it another card.
+    let page = app.wait_for(&path, "/looks/").await;
     let card = og_image(&page);
     assert!(card.starts_with(&format!("{path}/card.png?v=")), "{card}");
     assert!(
