@@ -1,13 +1,12 @@
 use crate::support::*;
 
-#[tokio::test]
-async fn gear_has_tooltips_like_the_game() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn gear_has_tooltips_like_the_game(app: Application) {
+    let _services = Services::fake();
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
-    let page = app.wait_for(&squad, "Level 26").await;
-    let (status, page) = app.get(&character_page(&page, 0)).await;
-    assert_eq!(status, StatusCode::OK);
+    let page = app.page_after_work(&squad, "Level 26").await;
+    let page = app.page(&character_page(&page, 0)).await;
     let tip = |id: &str| {
         let start = page
             .find(&format!(
@@ -68,17 +67,17 @@ async fn gear_has_tooltips_like_the_game() {
         .filter_map(|s| s.split('"').next())
         .find(|s| s.contains("/tooltip.js?"))
         .unwrap();
-    let r = app.get_with(script, "").await;
-    assert_eq!(r.status(), StatusCode::OK);
-    assert!(r.text().await.unwrap().contains("showPopover"));
+    let r = app.get(script).await;
+    r.assert_ok();
+    assert!(r.text().contains("showPopover"));
 }
 
-#[tokio::test]
-async fn a_character_has_a_page() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn a_character_has_a_page(app: Application) {
+    let services = Services::fake();
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
-    let page = app.wait_for(&squad, "Level 26").await;
+    let page = app.page_after_work(&squad, "Level 26").await;
     let member = member_id(&page, 0);
     // The roster links to it, by an id that isn't the character's number.
     let path = character_page(&page, 0);
@@ -86,8 +85,7 @@ async fn a_character_has_a_page() {
     assert_eq!(page_id.len(), 16, "{path}");
     assert_ne!(page_id, member);
 
-    let (status, page) = app.get(&path).await;
-    assert_eq!(status, StatusCode::OK);
+    let page = app.page(&path).await;
     for shown in [
         "<title>Aldric Thornwood · zesquad</title>",
         ">Raiders</a> › Aldric Thornwood",
@@ -112,28 +110,21 @@ async fn a_character_has_a_page() {
         .and_then(|s| s.split('"').next())
         .unwrap()
         .to_owned();
-    let r = app
-        .http
-        .get(format!("{}{path}/looks/{look}", app.base))
-        .send()
-        .await
-        .unwrap();
-    assert_eq!(r.status(), StatusCode::OK);
-    assert_eq!(r.headers()[header::CONTENT_TYPE], "image/png");
-    assert_eq!(r.bytes().await.unwrap(), cropped_render());
+    let r = app.get(format!("{path}/looks/{look}")).await;
+    r.assert_ok().assert_header("content-type", "image/png");
+    assert_eq!(r.bytes().as_ref(), cropped_render(false));
 
     // What happens shows up in its history.
-    app.fake.level.store(27, Ordering::SeqCst);
-    app.fake.gear.lock().unwrap().push(equipped(
+    services.world().level = Some(27);
+    services.world().gear.push(equipped(
         9001,
         "Gloves of the Quiet Lantern",
         "Hands",
         "rare",
     ));
-    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
-        .await;
-    app.wait_for(&squad, "Level 27").await;
-    let (_, page) = app.get(&path).await;
+    app.refresh(&squad, &member).await;
+    app.page_after_work(&squad, "Level 27").await;
+    let page = app.page(&path).await;
     for shown in [
         "Reached level 27",
         "Put on <span class=\"q-rare\"><a href=\"https://www.wowhead.com/forever/item=9001\" target=\"_blank\" rel=\"external noopener\">Gloves of the Quiet Lantern</a></span>",
@@ -151,44 +142,36 @@ async fn a_character_has_a_page() {
         format!("{path}/looks/999999.png"),
         format!("{path}/looks/x"),
     ] {
-        assert_eq!(app.get(&path).await.0, StatusCode::NOT_FOUND, "{path}");
+        app.get(&path).await.assert_not_found();
     }
 }
 
-#[tokio::test]
-async fn a_characters_page_opens_on_what_changed() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn a_characters_page_opens_on_what_changed(app: Application) {
+    let services = Services::fake();
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "raid").await;
-    let page = app.wait_for(&squad, "Level 26").await;
+    let page = app.page_after_work(&squad, "Level 26").await;
     let member = member_id(&page, 0);
-    app.fake.level.store(27, Ordering::SeqCst);
-    app.fake.gear.lock().unwrap().push(equipped(
+    services.world().level = Some(27);
+    services.world().gear.push(equipped(
         9001,
         "Gloves of the Quiet Lantern",
         "Hands",
         "rare",
     ));
-    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
-        .await;
-    let page = app.wait_for(&squad, "Level 27").await;
+    app.refresh(&squad, &member).await;
+    let page = app.page_after_work(&squad, "Level 27").await;
 
     // Worn items are queued for the item sync, which finds their icons.
-    let db = app.db().await;
-    let queued: Vec<i64> = sqlx::query_scalar("SELECT id FROM items ORDER BY id")
-        .fetch_all(&db)
-        .await
-        .unwrap();
+    let queued = db::items().await;
     assert!(
         queued.contains(&7997) && queued.contains(&9001),
         "{queued:?}"
     );
-    sqlx::query("UPDATE items SET icon = 135000 WHERE id = 9001")
-        .execute(&db)
-        .await
-        .unwrap();
+    db::set_icon(9001, 135_000).await;
 
-    let (_, character) = app.get(&character_page(&page, 0)).await;
+    let character = app.page(&character_page(&page, 0)).await;
     for shown in [
         // The squad row's signals come along.
         ">+1 level this week</span>",
@@ -205,7 +188,7 @@ async fn a_characters_page_opens_on_what_changed() {
         "<p class=\"hint\">Out of 51 points a tree.</p>",
         // The empty slots, for phones, and the page's link to copy.
         "<p class=\"empty-slots\">Empty: Neck, Shoulders,",
-        "class=\"quiet copy-link\" data-copy-text=\"http://",
+        "class=\"quiet copy-link\" data-copy-text=\"https://",
         "Combat <span>17</span></div><div class=\"track\"><i class=\"fill\" style=\"width: 33%\">",
     ] {
         assert!(
@@ -219,13 +202,13 @@ async fn a_characters_page_opens_on_what_changed() {
     );
 }
 
-#[tokio::test]
-async fn a_characters_page_lists_the_talents_it_took() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn a_characters_page_lists_the_talents_it_took(app: Application) {
+    let _services = Services::fake();
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
-    let page = app.wait_for(&squad, "Level 26").await;
-    let (_, character) = app.get(&character_page(&page, 0)).await;
+    let page = app.page_after_work(&squad, "Level 26").await;
+    let character = app.page(&character_page(&page, 0)).await;
     for shown in [
         // Under the tree's bar, each talent and its rank, a button that opens its tooltip.
         "<button type=\"button\" class=\"talent-chip\" data-tip=\"tip-talent-0-1\" \
@@ -254,13 +237,13 @@ async fn a_characters_page_lists_the_talents_it_took() {
     assert!(character.find(">Riposte <").unwrap() < assassination);
 }
 
-#[tokio::test]
-async fn a_character_the_armory_does_not_know_says_so_on_its_page() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn a_character_the_armory_does_not_know_says_so_on_its_page(app: Application) {
+    let _services = Services::fake();
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Nobody-Atall", "").await;
-    let page = app.wait_for(&squad, "Not on the Armory").await;
-    let (_, character) = app.get(&character_page(&page, 0)).await;
+    let page = app.page_after_work(&squad, "Not on the Armory").await;
+    let character = app.page(&character_page(&page, 0)).await;
     assert!(
         character.contains("Not on the Armory: check the spelling")
             && character.contains(&format!("removed on <a href=\"{squad}\">Raiders</a>")),
@@ -272,14 +255,14 @@ async fn a_character_the_armory_does_not_know_says_so_on_its_page() {
     );
 }
 
-#[tokio::test]
-async fn a_hunters_page_shows_its_pets() {
-    let app = app(true).await;
-    app.fake.hunter.store(true, Ordering::SeqCst);
+#[laravel::test(app = with_armory)]
+async fn a_hunters_page_shows_its_pets(app: Application) {
+    let services = Services::fake();
+    services.world().hunter = true;
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
-    let page = app.wait_for(&squad, "Hunter").await;
-    let (_, character) = app.get(&character_page(&page, 0)).await;
+    let page = app.page_after_work(&squad, "Hunter").await;
+    let character = app.page(&character_page(&page, 0)).await;
     assert!(character.contains("<h2>Pets</h2>"), "{character}");
     assert!(
         character.contains("Biscuit (Plainstrider), level 24 · active"),
@@ -287,14 +270,14 @@ async fn a_hunters_page_shows_its_pets() {
     );
 }
 
-#[tokio::test]
-async fn looks_are_links_a_script_opens_bigger() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn looks_are_links_a_script_opens_bigger(app: Application) {
+    let services = Services::fake();
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
-    let page = app.wait_for(&squad, "Level 26").await;
+    let page = app.page_after_work(&squad, "Level 26").await;
     let path = character_page(&page, 0);
-    let (_, one) = app.get(&path).await;
+    let one = app.page(&path).await;
     assert!(
         !one.contains("lightbox.js"),
         "one look is the big picture, no strip: {one}"
@@ -302,18 +285,17 @@ async fn looks_are_links_a_script_opens_bigger() {
 
     // New gear is what makes the sync fetch the render again.
     let member = member_id(&page, 0);
-    app.fake.level.store(27, Ordering::SeqCst);
-    app.fake.render_changed.store(true, Ordering::SeqCst);
-    app.fake.gear.lock().unwrap().push(equipped(
+    services.world().level = Some(27);
+    services.world().render_changed = true;
+    services.world().gear.push(equipped(
         9001,
         "Gloves of the Quiet Lantern",
         "Hands",
         "rare",
     ));
-    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
-        .await;
+    app.refresh(&squad, &member).await;
     // The render is kept a moment after the level is stored: wait for the strip itself.
-    let two = app.wait_for(&path, ">Looks<").await;
+    let two = app.page_after_work(&path, ">Looks<").await;
     // Without script, each look is a link to its picture; the script reads the same link.
     let strip = two
         .split(">Looks<")
@@ -328,7 +310,7 @@ async fn looks_are_links_a_script_opens_bigger() {
     assert_eq!(links.len(), 2, "{strip}");
     for link in &links {
         assert!(link.starts_with(&format!("{path}/looks/")), "{link}");
-        assert_eq!(app.get(link).await.0, StatusCode::OK, "{link}");
+        app.get(link).await.assert_ok();
     }
     assert!(
         strip.contains("title=\"Full size\" data-look data-caption=\"Level 27 · today\">"),
@@ -340,37 +322,33 @@ async fn looks_are_links_a_script_opens_bigger() {
         .and_then(|s| s.split('"').next())
         .unwrap();
     assert!(script.starts_with("/js/lightbox.js?"), "{script}");
-    let r = app.get_with(script, "").await;
-    assert_eq!(r.status(), StatusCode::OK);
-    assert!(
-        r.headers()[header::CONTENT_TYPE]
-            .to_str()
-            .unwrap()
-            .contains("javascript")
-    );
+    let r = app.get(script).await;
+    r.assert_ok()
+        .assert_header_contains("content-type", "javascript");
 }
 
-#[tokio::test]
-async fn a_squad_sees_nothing_from_before_it_added_a_character() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn a_squad_sees_nothing_from_before_it_added_a_character(app: Application) {
+    let services = Services::fake();
     // One squad has had the character for a while: levelled, new gear, a new look.
     let first = app.squad("First").await;
     app.add(&first, "Aldric-Thornwood", "").await;
-    let page = app.wait_for(&first, "Level 26").await;
+    let page = app.page_after_work(&first, "Level 26").await;
     let member = member_id(&page, 0);
-    app.fake.level.store(27, Ordering::SeqCst);
-    app.fake.render_changed.store(true, Ordering::SeqCst);
-    app.fake.gear.lock().unwrap().push(equipped(
+    services.world().level = Some(27);
+    services.world().render_changed = true;
+    services.world().gear.push(equipped(
         9001,
         "Gloves of the Quiet Lantern",
         "Hands",
         "rare",
     ));
-    app.post(&format!("{first}/characters/{member}/refresh"), &[])
-        .await;
-    let page = app.wait_for(&first, "Level 27").await;
+    app.refresh(&first, &member).await;
+    let page = app.page_after_work(&first, "Level 27").await;
     // The render is kept a moment after the level is stored.
-    let first_page = app.wait_for(&character_page(&page, 0), ">Looks<").await;
+    let first_page = app
+        .page_after_work(&character_page(&page, 0), ">Looks<")
+        .await;
     assert!(first_page.contains("Reached level 27"), "{first_page}");
     assert!(first_page.contains(">Looks<"), "{first_page}");
     // Newest first, like the history: the oldest look comes last in the strip.
@@ -385,12 +363,12 @@ async fn a_squad_sees_nothing_from_before_it_added_a_character() {
         .to_owned();
 
     // Times are in seconds: the next squad adds it a second later.
-    tokio::time::sleep(Duration::from_millis(1100)).await;
+    app.a_second_later();
     let second = app.squad("Second").await;
     app.add(&second, "Aldric-Thornwood", "").await;
-    let page = app.wait_for(&second, "Level 27").await;
+    let page = app.page_after_work(&second, "Level 27").await;
     let path = character_page(&page, 0);
-    let (_, second_page) = app.get(&path).await;
+    let second_page = app.page(&path).await;
     // It starts where the squad came in, and only the current look is shown.
     assert!(
         second_page.contains("Added to Second at level 27"),
@@ -408,27 +386,19 @@ async fn a_squad_sees_nothing_from_before_it_added_a_character() {
     };
     let now = id(&second_page);
     assert_ne!(now, old_look);
-    assert_eq!(
-        app.get(&format!("{path}/looks/{now}")).await.0,
-        StatusCode::OK
-    );
-    assert_eq!(
-        app.get(&format!("{path}/looks/{old_look}")).await.0,
-        StatusCode::NOT_FOUND
-    );
+    app.get(format!("{path}/looks/{now}")).await.assert_ok();
+    app.get(format!("{path}/looks/{old_look}"))
+        .await
+        .assert_not_found();
 }
 
-#[tokio::test]
-async fn polling_waits_while_someone_is_typing() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn polling_waits_while_someone_is_typing(app: Application) {
+    let _services = Services::fake();
     let squad = app.squad("Raiders").await;
-    let _held = app.fake.gate.write().await;
-    let (_, roster) = app
-        .htmx(
-            &format!("{squad}/characters"),
-            &[("character", "Aldric-Thornwood"), ("tags", "")],
-        )
-        .await;
+    let aldric = zesquad_core::CharacterName::new("Aldric", "Thornwood").unwrap();
+    db::unfetched_character(&squad, &aldric).await;
+    let roster = app.page(&format!("{squad}/roster")).await;
     assert!(roster.contains("Looking up on the Armory"), "{roster}");
     // The poll's filter skips a tick while an input is focused, a text input is not empty, or
     // a character's Details is open (the swap would close it). Every text input needs a
@@ -449,40 +419,34 @@ async fn polling_waits_while_someone_is_typing() {
     }
 }
 
-#[tokio::test]
-async fn a_form_post_returns_to_the_same_filter() {
-    let app = app(false).await;
+#[laravel::test]
+async fn a_form_post_returns_to_the_same_filter(app: Application) {
     let squad = app.squad("Raiders").await;
     let r = app
-        .post(
-            &format!("{squad}/characters"),
-            &[
-                ("character", "Aldric-Thornwood"),
-                ("tags", "Main tank"),
-                ("filter", "Main TANK"),
-            ],
-        )
+        .post(format!("{squad}/characters"))
+        .form([
+            ("character", "Aldric-Thornwood"),
+            ("tags", "Main tank"),
+            ("filter", "Main TANK"),
+        ])
         .await;
-    assert_eq!(r.status(), StatusCode::FOUND);
-    assert_eq!(
-        r.headers()[header::LOCATION],
-        format!("{squad}?tag=main%20tank")
-    );
+    r.assert_found()
+        .assert_redirect_to(format!("{squad}?tag=main%20tank"));
 }
 
-#[tokio::test]
-async fn the_roster_sorts_and_sums_up() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn the_roster_sorts_and_sums_up(app: Application) {
+    let _services = Services::fake();
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Zora-Unknown", "raid").await;
     app.add(&squad, "Aldric-Thornwood", "raid").await;
     app.add(&squad, "Bryn-Unknown", "").await;
-    app.wait_for(&squad, "Night Elf").await;
-    app.wait_for(&squad, "Not on the Armory").await;
+    app.page_after_work(&squad, "Night Elf").await;
+    app.page_after_work(&squad, "Not on the Armory").await;
 
     // By level unless asked otherwise; characters the Armory doesn't know go last, whatever
     // the sort, and among them the same order.
-    let (_, page) = app.get(&squad).await;
+    let page = app.page(&squad).await;
     assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"], "{page}");
     assert!(
         page.contains("class=\"segment on\" aria-current=\"true\">Level<"),
@@ -493,9 +457,9 @@ async fn the_roster_sorts_and_sums_up() {
         page.contains("3 characters · 1 at level 26 · 1 Alliance"),
         "{page}"
     );
-    let (_, page) = app.get(&format!("{squad}?sort=name")).await;
+    let page = app.page(&format!("{squad}?sort=name")).await;
     assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"]);
-    let (_, page) = app.get(&format!("{squad}?sort=last-played")).await;
+    let page = app.page(&format!("{squad}?sort=last-played")).await;
     assert!(
         page.contains("aria-current=\"true\">Last played<"),
         "{page}"
@@ -503,13 +467,12 @@ async fn the_roster_sorts_and_sums_up() {
     // An unknown sort, or the one there used to be, is the default rather than an error.
     assert!(!page.contains(">item level<"), "{page}");
     for old in ["nonsense", "added", "item-level"] {
-        let (status, page) = app.get(&format!("{squad}?sort={old}")).await;
-        assert_eq!(status, StatusCode::OK);
+        let page = app.page(&format!("{squad}?sort={old}")).await;
         assert_eq!(member_names(&page), ["Aldric", "Bryn", "Zora"]);
     }
 
     // Filter and sort together: the summary counts what's shown, links keep both.
-    let (_, page) = app.get(&format!("{squad}?tag=raid&sort=name")).await;
+    let page = app.page(&format!("{squad}?tag=raid&sort=name")).await;
     assert_eq!(member_names(&page), ["Aldric", "Zora"]);
     assert!(page.contains("2 of 3 characters"), "{page}");
     assert!(
@@ -525,55 +488,50 @@ async fn the_roster_sorts_and_sums_up() {
     let id = member_id(&page, 0);
     let view = [("filter", "raid"), ("sort", "name")];
     let r = app
-        .post(&format!("{squad}/characters/{id}/refresh"), &view)
+        .post(format!("{squad}/characters/{id}/refresh"))
+        .form(view)
         .await;
-    assert_eq!(
-        r.headers()[header::LOCATION],
-        format!("{squad}?tag=raid&sort=name")
-    );
-    let (_, roster) = app
-        .htmx(
-            &format!("{squad}/characters/{id}/tags"),
-            &[("tags", "alt"), view[0], view[1]],
-        )
-        .await;
+    r.assert_found()
+        .assert_redirect_to(format!("{squad}?tag=raid&sort=name"));
+    let roster = app
+        .htmx(&format!("{squad}/characters/{id}/tags"))
+        .form([("tags", "alt"), view[0], view[1]])
+        .await
+        .text();
     assert_eq!(member_names(&roster), ["Aldric", "Zora"]);
     assert!(roster.contains("name=\"sort\" value=\"name\""), "{roster}");
 }
 
-#[tokio::test]
-async fn characters_the_armory_does_not_know_go_last() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn characters_the_armory_does_not_know_go_last(app: Application) {
+    let _services = Services::fake();
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Abel-Unknown", "").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
-    app.wait_for(&squad, "Night Elf").await;
-    app.wait_for(&squad, "Not on the Armory").await;
+    app.page_after_work(&squad, "Night Elf").await;
+    app.page_after_work(&squad, "Not on the Armory").await;
     // Even sorted by name, where Abel would come first.
-    let (_, page) = app.get(&format!("{squad}?sort=name")).await;
+    let page = app.page(&format!("{squad}?sort=name")).await;
     assert_eq!(member_names(&page), ["Aldric", "Abel"], "{page}");
 }
 
-#[tokio::test]
-async fn an_empty_squad_has_no_summary() {
-    let app = app(false).await;
+#[laravel::test]
+async fn an_empty_squad_has_no_summary(app: Application) {
     let squad = app.squad("Raiders").await;
-    let (_, page) = app.get(&squad).await;
+    let page = app.page(&squad).await;
     assert!(!page.contains("Sort by"), "{page}");
 }
 
-#[tokio::test]
-async fn bad_input_is_explained_and_kept() {
-    let app = app(false).await;
+#[laravel::test]
+async fn bad_input_is_explained_and_kept(app: Application) {
     let squad = app.squad("Raiders").await;
 
-    let (status, roster) = app
-        .htmx(
-            &format!("{squad}/characters"),
-            &[("character", "Aldric"), ("tags", "raid")],
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK, "htmx only swaps 2xx responses");
+    let roster = app
+        .htmx(&format!("{squad}/characters"))
+        .form([("character", "Aldric"), ("tags", "raid")])
+        .await
+        .assert_ok()
+        .text();
     assert!(roster.starts_with("<section id=\"roster\""), "{roster}");
     assert!(
         roster.contains("id=\"add-error\">Check “Aldric”: enter the character as Name-Surname.<"),
@@ -588,12 +546,11 @@ async fn bad_input_is_explained_and_kept() {
         roster.contains("hx-disabled-elt=\"find button\""),
         "{roster}"
     );
-    let (_, roster) = app
-        .htmx(
-            &format!("{squad}/characters"),
-            &[("character", "Aldric-Thornwood"), ("tags", &"x".repeat(33))],
-        )
-        .await;
+    let roster = app
+        .htmx(&format!("{squad}/characters"))
+        .form([("character", "Aldric-Thornwood"), ("tags", &"x".repeat(33))])
+        .await
+        .text();
     assert!(
         roster.contains("Check the tags: tags are at most 32 characters."),
         "{roster}"
@@ -605,73 +562,70 @@ async fn bad_input_is_explained_and_kept() {
     );
 
     let r = app.add(&squad, "A-Thornwood", "").await;
-    assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    assert!(r.text().await.unwrap().contains("2 to 24 letters"));
+    r.assert_unprocessable();
+    assert!(r.text().contains("2 to 24 letters"));
 
     app.add(&squad, "Aldric-Thornwood", "").await;
-    let (_, roster) = app
-        .htmx(
-            &format!("{squad}/characters"),
-            &[("character", "aldric thornwood")],
-        )
-        .await;
+    let roster = app
+        .htmx(&format!("{squad}/characters"))
+        .form([("character", "aldric thornwood")])
+        .await
+        .text();
     assert!(
         roster.contains("Aldric-Thornwood is already in this squad"),
         "{roster}"
     );
 }
 
-#[tokio::test]
-async fn tags_filter_the_roster() {
-    let app = app(false).await;
+#[laravel::test]
+async fn tags_filter_the_roster(app: Application) {
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "Raid, Main tank").await;
     app.add(&squad, "Bryn-Ashvale", "alts").await;
 
-    let (_, all) = app.get(&squad).await;
+    let all = app.page(&squad).await;
     assert!(all.contains("Aldric") && all.contains("Bryn"));
-    let (_, raid) = app.get(&format!("{squad}?tag=RAID")).await;
+    let raid = app.page(&format!("{squad}?tag=RAID")).await;
     assert!(raid.contains("Aldric") && !raid.contains("Bryn"), "{raid}");
-    let (_, tank) = app.get(&format!("{squad}?tag=main%20tank")).await;
+    let tank = app.page(&format!("{squad}?tag=main%20tank")).await;
     assert!(tank.contains("Aldric") && !tank.contains("Bryn"));
-    let (_, none) = app.get(&format!("{squad}?tag=healer")).await;
+    let none = app.page(&format!("{squad}?tag=healer")).await;
     assert!(none.contains("No one has that tag"));
 }
 
-#[tokio::test]
-async fn tagging_and_untagging() {
-    let app = app(false).await;
+#[laravel::test]
+async fn tagging_and_untagging(app: Application) {
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
-    let id = member_id(&app.get(&squad).await.1, 0);
+    let id = member_id(&app.page(&squad).await, 0);
 
-    let (_, roster) = app
-        .htmx(
-            &format!("{squad}/characters/{id}/tags"),
-            &[("tags", "Healer, raid")],
-        )
-        .await;
+    let roster = app
+        .htmx(&format!("{squad}/characters/{id}/tags"))
+        .form([("tags", "Healer, raid")])
+        .await
+        .text();
     assert!(
         roster.contains(">Healer<") && roster.contains(">raid<"),
         "{roster}"
     );
 
-    let (_, roster) = app
-        .htmx(&format!("{squad}/characters/{id}/tags/healer/delete"), &[])
-        .await;
+    let roster = app
+        .htmx(&format!("{squad}/characters/{id}/tags/healer/delete"))
+        .await
+        .text();
     assert!(
         !roster.contains(">Healer<") && roster.contains(">raid<"),
         "{roster}"
     );
 }
 
-#[tokio::test]
-async fn armory_data_tags_characters_automatically() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn armory_data_tags_characters_automatically(app: Application) {
+    let _services = Services::fake();
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "raid, rogue").await;
     app.add(&squad, "Bryn-Ashvale", "").await;
-    let page = app.wait_for(&squad, "Night Elf").await;
+    let page = app.page_after_work(&squad, "Night Elf").await;
 
     // The Armory's tags filter the roster, grouped by what they say, apart from typed ones.
     let filters = armory_filters(&page);
@@ -729,7 +683,7 @@ async fn armory_data_tags_characters_automatically() {
     );
     assert!(page.contains("/tags/raid/delete"), "typed ones can");
 
-    let (_, filtered) = app.get(&format!("{squad}?tag=Skinning")).await;
+    let filtered = app.page(&format!("{squad}?tag=Skinning")).await;
     assert!(
         filtered.contains("Aldric") && !filtered.contains("Bryn"),
         "{filtered}"
@@ -740,23 +694,20 @@ async fn armory_data_tags_characters_automatically() {
     );
 }
 
-#[tokio::test]
-async fn a_tag_keeps_its_first_spelling_across_the_squad() {
-    let app = app(false).await;
+#[laravel::test]
+async fn a_tag_keeps_its_first_spelling_across_the_squad(app: Application) {
     let squad = app.squad("Raiders").await;
     let other = app.squad("Others").await;
     app.add(&squad, "Aldric-Thornwood", "Main Tank").await;
     app.add(&squad, "Bryn-Ashvale", "").await;
     app.add(&other, "Cora-Vale", "MAIN TANK").await;
-    let (_, page) = app.get(&squad).await;
+    let page = app.page(&squad).await;
     let bryn = member_id(&page, 1);
-    app.post(
-        &format!("{squad}/characters/{bryn}/tags"),
-        &[("tags", "main TANK")],
-    )
-    .await;
+    app.post(format!("{squad}/characters/{bryn}/tags"))
+        .form([("tags", "main TANK")])
+        .await;
 
-    let (_, page) = app.get(&squad).await;
+    let page = app.page(&squad).await;
     assert_eq!(
         members(&page).matches(">Main Tank</a>").count(),
         2,
@@ -764,59 +715,56 @@ async fn a_tag_keeps_its_first_spelling_across_the_squad() {
     );
     assert!(!page.contains("main TANK"), "{page}");
     assert!(
-        app.get(&other).await.1.contains(">MAIN TANK</a>"),
+        app.page(&other).await.contains(">MAIN TANK</a>"),
         "other squads keep their own"
     );
 }
 
-#[tokio::test]
-async fn the_roster_shows_levels_gained_this_week() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn the_roster_shows_levels_gained_this_week(app: Application) {
+    let services = Services::fake();
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
-    let page = app.wait_for(&squad, "Night Elf").await;
+    let page = app.page_after_work(&squad, "Night Elf").await;
     assert!(
         !page.contains("class=\"gain\""),
         "nothing gained yet: {page}"
     );
 
-    app.fake.level.store(29, Ordering::SeqCst);
+    services.world().level = Some(29);
     let id = member_id(&page, 0);
-    app.post(&format!("{squad}/characters/{id}/refresh"), &[])
-        .await;
-    let page = app.wait_for(&squad, "Level 29").await;
+    app.refresh(&squad, &id).await;
+    let page = app.page_after_work(&squad, "Level 29").await;
     assert!(
         page.contains(">+3 levels this week</span>"),
         "counted from when the squad added it: {page}"
     );
 }
 
-#[tokio::test]
-async fn adding_a_character_says_so_by_the_form() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn adding_a_character_says_so_by_the_form(app: Application) {
+    let _services = Services::fake();
     let squad = app.squad("Raiders").await;
-    let (_, roster) = app
-        .htmx(
-            &format!("{squad}/characters"),
-            &[("character", "aldric-thornwood"), ("tags", "")],
-        )
-        .await;
+    let roster = app
+        .htmx(&format!("{squad}/characters"))
+        .form([("character", "aldric-thornwood"), ("tags", "")])
+        .await
+        .text();
     assert!(
         roster.contains(
             "<p class=\"notice\" role=\"status\">Added Aldric Thornwood. Looking them up"
         ),
         "{roster}"
     );
-    let (_, page) = app.get(&squad).await;
+    let page = app.page(&squad).await;
     assert!(
         !page.contains("class=\"notice\""),
         "only right after: {page}"
     );
 }
 
-#[tokio::test]
-async fn picking_and_resetting_tag_colours() {
-    let app = app(false).await;
+#[laravel::test]
+async fn picking_and_resetting_tag_colours(app: Application) {
     let squad = app.squad("Raiders").await;
     let other = app.squad("Others").await;
     app.add(&squad, "Aldric-Thornwood", "Raid, Mage").await;
@@ -824,7 +772,7 @@ async fn picking_and_resetting_tag_colours() {
     let settings = format!("{squad}/settings");
 
     // Colours are picked on the settings page; the roster links there.
-    let (_, page) = app.get(&squad).await;
+    let page = app.page(&squad).await;
     assert!(
         page.contains(&format!(
             "<a href=\"{settings}#tag-colours\" class=\"colours-link\">"
@@ -835,29 +783,24 @@ async fn picking_and_resetting_tag_colours() {
         !page.contains("type=\"color\""),
         "not on the roster: {page}"
     );
-    let (_, page) = app.get(&settings).await;
+    let page = app.page(&settings).await;
     assert!(colours(&page).contains("<h3>Your tags</h3>"), "{page}");
     assert!(colours(&page).contains(">Set colour<"), "{page}");
 
     // Without htmx: a plain post and a redirect back to them.
     let r = app
-        .post(
-            &format!("{squad}/tags/raid/colour"),
-            &[("colour", "#3FC7EB")],
-        )
+        .post(format!("{squad}/tags/raid/colour"))
+        .form([("colour", "#3FC7EB")])
         .await;
-    assert_eq!(r.status(), StatusCode::FOUND);
-    assert_eq!(
-        r.headers()[header::LOCATION],
-        format!("{settings}#tag-colours")
-    );
-    let (_, page) = app.get(&squad).await;
+    r.assert_found()
+        .assert_redirect_to(format!("{settings}#tag-colours"));
+    let page = app.page(&squad).await;
     let raid = chip(&page, "Raid").unwrap();
     assert!(
         raid.contains("coloured") && raid.contains("--tag: #3fc7eb; --tag-text: #000000"),
         "{raid}"
     );
-    let (_, page) = app.get(&settings).await;
+    let page = app.page(&settings).await;
     assert!(
         colours(&page).contains("type=\"color\" name=\"colour\" value=\"#3fc7eb\""),
         "{page}"
@@ -867,89 +810,87 @@ async fn picking_and_resetting_tag_colours() {
         "a picked colour can be reset: {page}"
     );
     assert!(
-        !app.get(&other).await.1.contains("#3fc7eb"),
+        !app.page(&other).await.contains("#3fc7eb"),
         "colours are per squad"
     );
 
     // A class tag starts in its class colour, can be changed and goes back on reset.
     let mage = "--tag: #69ccf0";
     assert!(
-        chip(&app.get(&squad).await.1, "Mage")
+        chip(&app.page(&squad).await, "Mage")
             .unwrap()
             .contains(mage)
     );
-    app.post(
-        &format!("{squad}/tags/mage/colour"),
-        &[("colour", "#000000")],
-    )
-    .await;
+    app.post(format!("{squad}/tags/mage/colour"))
+        .form([("colour", "#000000")])
+        .await;
     assert!(
-        chip(&app.get(&squad).await.1, "Mage")
+        chip(&app.page(&squad).await, "Mage")
             .unwrap()
             .contains("--tag: #000000; --tag-text: #ffffff")
     );
-    app.post(
-        &format!("{squad}/tags/mage/colour"),
-        &[("colour", "#000000"), ("reset", "1")],
-    )
-    .await;
+    app.post(format!("{squad}/tags/mage/colour"))
+        .form([("colour", "#000000"), ("reset", "1")])
+        .await;
     assert!(
-        chip(&app.get(&squad).await.1, "Mage")
+        chip(&app.page(&squad).await, "Mage")
             .unwrap()
             .contains(mage)
     );
 
     // Resetting a tag that isn't a class leaves it uncoloured.
-    app.post(&format!("{squad}/tags/raid/colour"), &[("reset", "1")])
+    app.post(format!("{squad}/tags/raid/colour"))
+        .form([("reset", "1")])
         .await;
     assert!(
-        !chip(&app.get(&squad).await.1, "Raid")
+        !chip(&app.page(&squad).await, "Raid")
             .unwrap()
             .contains("coloured")
     );
 }
 
-#[tokio::test]
-async fn a_bad_tag_colour_is_explained() {
-    let app = app(false).await;
+#[laravel::test]
+async fn a_bad_tag_colour_is_explained(app: Application) {
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "raid").await;
 
     // A bad colour is explained on the settings page; through htmx, with a 200 to be swapped in.
     let r = app
-        .post(&format!("{squad}/tags/raid/colour"), &[("colour", "red")])
+        .post(format!("{squad}/tags/raid/colour"))
+        .form([("colour", "red")])
         .await;
-    assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
-    let (status, page) = app
-        .htmx(&format!("{squad}/tags/raid/colour"), &[("colour", "red")])
-        .await;
-    assert_eq!(status, StatusCode::OK);
+    r.assert_unprocessable();
+    let page = app
+        .htmx(&format!("{squad}/tags/raid/colour"))
+        .form([("colour", "red")])
+        .await
+        .assert_ok()
+        .text();
     assert!(
         colours(&page).contains("pick a colour like #3fc7eb"),
         "{page}"
     );
     for colour in ["red", "#000000"] {
         let r = app
-            .post(&format!("{squad}/tags/%20/colour"), &[("colour", colour)])
+            .post(format!("{squad}/tags/%20/colour"))
+            .form([("colour", colour)])
             .await;
-        assert_eq!(r.status(), StatusCode::NOT_FOUND, "blank tag with {colour}");
+        r.assert_not_found();
     }
 }
 
-#[tokio::test]
-async fn a_bad_tag_is_explained_on_its_row_and_the_good_ones_kept() {
-    let app = app(false).await;
+#[laravel::test]
+async fn a_bad_tag_is_explained_on_its_row_and_the_good_ones_kept(app: Application) {
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
-    let id = member_id(&app.get(&squad).await.1, 0);
+    let id = member_id(&app.page(&squad).await, 0);
     let long = "x".repeat(33);
-    let (status, roster) = app
-        .htmx(
-            &format!("{squad}/characters/{id}/tags"),
-            &[("tags", &format!("raid, {long}"))],
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
+    let roster = app
+        .htmx(&format!("{squad}/characters/{id}/tags"))
+        .form([("tags", &format!("raid, {long}"))])
+        .await
+        .assert_ok()
+        .text();
     assert!(
         chip(&roster, "raid").is_some(),
         "the good one is added: {roster}"
@@ -972,18 +913,19 @@ async fn a_bad_tag_is_explained_on_its_row_and_the_good_ones_kept() {
     );
     // Without htmx, the page comes back with the same.
     let r = app
-        .post(&format!("{squad}/characters/{id}/tags"), &[("tags", &long)])
+        .post(format!("{squad}/characters/{id}/tags"))
+        .form([("tags", &long)])
         .await;
-    assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    r.assert_unprocessable();
 }
 
-#[tokio::test]
-async fn a_misspelled_name_is_fixed_and_keeps_its_tags() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn a_misspelled_name_is_fixed_and_keeps_its_tags(app: Application) {
+    let _services = Services::fake();
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Bryn-Ashvale", "").await;
     app.add(&squad, "Aldric-Thornwod", "raid, tank").await;
-    let page = app.wait_for(&squad, "Not on the Armory").await;
+    let page = app.page_after_work(&squad, "Not on the Armory").await;
     // Its Details offers to fix the name.
     let n = member_names(&page)
         .iter()
@@ -998,42 +940,38 @@ async fn a_misspelled_name_is_fixed_and_keeps_its_tags() {
     assert!(page.contains("value=\"Aldric-Thornwod\""), "{page}");
 
     // A name that isn't one, or one the squad has, is explained by the form, as typed.
-    let (_, roster) = app
-        .htmx(
-            &format!("{squad}/characters/{id}/name"),
-            &[("character", "Aldric")],
-        )
-        .await;
+    let roster = app
+        .htmx(&format!("{squad}/characters/{id}/name"))
+        .form([("character", "Aldric")])
+        .await
+        .text();
     assert!(
         roster.contains("aria-describedby=\"name-error-"),
         "{roster}"
     );
     assert!(roster.contains("value=\"Aldric\""), "{roster}");
-    let (_, roster) = app
-        .htmx(
-            &format!("{squad}/characters/{id}/name"),
-            &[("character", "bryn-ashvale")],
-        )
-        .await;
+    let roster = app
+        .htmx(&format!("{squad}/characters/{id}/name"))
+        .form([("character", "bryn-ashvale")])
+        .await
+        .text();
     assert!(
         roster.contains("Bryn-Ashvale is already in this squad"),
         "{roster}"
     );
 
     let r = app
-        .post(
-            &format!("{squad}/characters/{id}/name"),
-            &[("character", "aldric-thornwood")],
-        )
+        .post(format!("{squad}/characters/{id}/name"))
+        .form([("character", "aldric-thornwood")])
         .await;
-    assert_eq!(r.status(), StatusCode::FOUND);
-    let page = app.wait_for(&squad, "Night Elf").await;
+    r.assert_found();
+    let page = app.page_after_work(&squad, "Night Elf").await;
     assert_eq!(
         character_page(&page, 0),
         link,
         "same page, now first by level"
     );
-    let (_, character) = app.get(&link).await;
+    let character = app.page(&link).await;
     assert!(
         character.contains("Aldric <span class=\"surname\">Thornwood</span>"),
         "{character}"
@@ -1043,43 +981,35 @@ async fn a_misspelled_name_is_fixed_and_keeps_its_tags() {
     }
 }
 
-#[tokio::test]
-async fn removing_a_character() {
-    let app = app(false).await;
+#[laravel::test]
+async fn removing_a_character(app: Application) {
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
-    let id = member_id(&app.get(&squad).await.1, 0);
-    let r = app
-        .post(&format!("{squad}/characters/{id}/delete"), &[])
-        .await;
-    assert_eq!(r.status(), StatusCode::FOUND);
-    assert!(app.get(&squad).await.1.contains("No characters yet"));
+    let id = member_id(&app.page(&squad).await, 0);
+    let r = app.post(format!("{squad}/characters/{id}/delete")).await;
+    r.assert_found();
+    assert!(app.page(&squad).await.contains("No characters yet"));
 }
 
-#[tokio::test]
-async fn squads_dont_touch_each_others_characters() {
-    let app = app(false).await;
+#[laravel::test]
+async fn squads_dont_touch_each_others_characters(app: Application) {
     let ours = app.squad("Ours").await;
     let theirs = app.squad("Theirs").await;
     app.add(&theirs, "Aldric-Thornwood", "").await;
-    let id = member_id(&app.get(&theirs).await.1, 0);
-    app.post(&format!("{ours}/characters/{id}/delete"), &[])
+    let id = member_id(&app.page(&theirs).await, 0);
+    app.post(format!("{ours}/characters/{id}/delete")).await;
+    app.post(format!("{ours}/characters/{id}/tags"))
+        .form([("tags", "hacked")])
         .await;
-    app.post(
-        &format!("{ours}/characters/{id}/tags"),
-        &[("tags", "hacked")],
-    )
-    .await;
-    let (_, page) = app.get(&theirs).await;
+    let page = app.page(&theirs).await;
     assert!(page.contains("Aldric") && !page.contains("hacked"));
 }
 
-#[tokio::test]
-async fn without_credentials_names_and_tags_still_work() {
-    let app = app(false).await;
+#[laravel::test]
+async fn without_credentials_names_and_tags_still_work(app: Application) {
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "raid").await;
-    let (_, page) = app.get(&squad).await;
+    let page = app.page(&squad).await;
     assert!(page.contains("Armory lookups are off"));
     assert!(page.contains("Aldric") && page.contains(">raid<"));
     assert!(!page.contains("hx-trigger=\"every"), "nothing to poll for");

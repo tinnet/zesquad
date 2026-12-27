@@ -13,10 +13,11 @@ just run                   # http://localhost:8000, database in storage/
 
 ## Tests
 
-- `just test`: unit and property tests in `zesquad-core`, and black-box HTTP tests in
-  `tests/feature/`. Those start the real app on a random port with a temporary
-  database and a fake Battle.net in the same process, serving the made-up character in
-  `crates/zesquad-core/fixtures/`. No network needed.
+- `just test`: unit and property tests in `zesquad-core`, and feature tests in `tests/feature/`.
+  Each of those sends requests to an app of its own with an in-memory database. Battle.net,
+  Discord and the bucket are faked: `Services::fake()` serves the made-up character in
+  `crates/zesquad-core/fixtures/`. No network needed. What a test needs from the database goes
+  through a helper in `tests/feature/support/db.rs`, the only file there that knows the schema.
 - `just network-test`: calls the real API with `.env`'s credentials. Set
   `ZESQUAD_TEST_CHARACTER=Name-Surname` (in `.env` is fine) to a Forever character, and
   `ZESQUAD_TEST_REGION` to its region if that isn't `eu`. Any public character will do; never

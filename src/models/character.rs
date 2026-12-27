@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use laravel::db;
-use laravel::model::{create, model, update};
+use laravel::model::{Faker, IntoCreate, create, factory, model, update};
 use laravel::str;
 use zesquad_core::refresh::Status;
 use zesquad_core::{CharacterName, Region, Tag};
@@ -24,6 +24,47 @@ pub struct Character {
     pub added_at: UnixTime,
     /// Its joining still has to be posted to Discord.
     pub announce_join: bool,
+}
+
+/// Makes characters that wait for their Armory lookup. They need a squad: see
+/// [`CharacterFactory::in_squad`].
+#[must_use = "a factory makes nothing before `create`"]
+#[factory(Character)]
+pub struct CharacterFactory;
+
+impl CharacterFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Character> {
+        let (name, surname) = (fake.unique().first_name(), fake.last_name());
+
+        create!(Character {
+            page_id: format!("{:016x}", str::uuid().as_u64_pair().1),
+            squad_id: "",
+            region: Text(Region::Eu),
+            char_key: format!("{name}-{surname}").to_lowercase(),
+            name: name,
+            surname: surname,
+            added_at: UnixTime::now(),
+            announce_join: false,
+        })
+    }
+
+    pub fn in_squad(self, squad: &Squad) -> Self {
+        let (id, region) = (squad.id.clone(), squad.region);
+
+        self.state(move |character, _| character.squad_id(&id).region(region))
+            .after_creating(|character| async move { character.queue_lookup().await })
+    }
+
+    pub fn named(self, name: &CharacterName) -> Self {
+        let name = name.clone();
+
+        self.state(move |character, _| {
+            character
+                .name(name.name())
+                .surname(name.surname())
+                .char_key(name.key())
+        })
+    }
 }
 
 /// Where a character's Armory lookup stands.

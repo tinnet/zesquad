@@ -1,11 +1,10 @@
 use crate::support::*;
 
-#[tokio::test]
-async fn a_guild_page_looks_the_guild_up_and_lists_its_members() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn a_guild_page_looks_the_guild_up_and_lists_its_members(app: Application) {
+    let services = Services::fake();
     let path = format!("/g/eu/{GUILD}");
-    let (status, first) = app.get(&path).await;
-    assert_eq!(status, StatusCode::OK);
+    let first = app.page(&path).await;
     if !first.contains("Brannoc") {
         assert!(first.contains("Looking up the guild"), "{first}");
         assert!(first.contains("hx-trigger=\"every 3s\""), "{first}");
@@ -15,7 +14,7 @@ async fn a_guild_page_looks_the_guild_up_and_lists_its_members() {
             "{first}"
         );
     }
-    let page = app.wait_for(&path, "Brannoc").await;
+    let page = app.page_after_work(&path, "Brannoc").await;
     assert!(
         page.contains("<h1 class=\"squad-name\">Order of the Lantern</h1>"),
         "{page}"
@@ -62,16 +61,16 @@ async fn a_guild_page_looks_the_guild_up_and_lists_its_members() {
     );
     // Opening it again reads what's stored: the guild and roster were asked for once.
     app.get(&path).await;
-    assert_eq!(app.fake.guild_lookups.load(Ordering::SeqCst), 2);
+    assert_eq!(services.guild_lookups(), 2);
 }
 
-#[tokio::test]
-async fn a_guild_roster_can_be_searched_filtered_and_sorted() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn a_guild_roster_can_be_searched_filtered_and_sorted(app: Application) {
+    let _services = Services::fake();
     let path = format!("/g/eu/{GUILD}");
-    app.wait_for(&path, "Brannoc").await;
+    app.page_after_work(&path, "Brannoc").await;
 
-    let (_, found) = app.get(&format!("{path}?q=BRANNOC")).await;
+    let found = app.page(&format!("{path}?q=BRANNOC")).await;
     assert_eq!(roster_rows(&found), 5, "{found}");
     assert!(found.contains("5 of 61 members"), "{found}");
     assert!(!found.contains("Elowen"), "{found}");
@@ -81,10 +80,10 @@ async fn a_guild_roster_can_be_searched_filtered_and_sorted() {
     );
     assert!(!found.contains("aria-label=\"Pages\""), "{found}");
 
-    let (_, surname) = app.get(&format!("{path}?q=brann%20ash")).await;
+    let surname = app.page(&format!("{path}?q=brann%20ash")).await;
     assert_eq!(roster_rows(&surname), 1, "{surname}");
 
-    let (_, rogues) = app.get(&format!("{path}?class=rogue")).await;
+    let rogues = app.page(&format!("{path}?class=rogue")).await;
     assert!(
         rogues.contains("class=\"chip class-rogue coloured on\""),
         "{rogues}"
@@ -108,7 +107,7 @@ async fn a_guild_roster_can_be_searched_filtered_and_sorted() {
         "{rogues}"
     );
 
-    let (_, by_level) = app.get(&format!("{path}?sort=level")).await;
+    let by_level = app.page(&format!("{path}?sort=level")).await;
     let top = by_level.split("<tbody>").nth(1).unwrap();
     let top = top.split("</tr>").next().unwrap();
     assert!(top.contains("<td class=\"num\">60</td>"), "{top}");
@@ -128,7 +127,7 @@ async fn a_guild_roster_can_be_searched_filtered_and_sorted() {
         "{by_level}"
     );
 
-    let (_, nobody) = app.get(&format!("{path}?q=zzz&page=4")).await;
+    let nobody = app.page(&format!("{path}?q=zzz&page=4")).await;
     assert!(
         nobody.contains(&format!(
             "<p class=\"empty\">No one called “zzz”. <a href=\"{path}\">Clear search</a></p>"
@@ -138,14 +137,14 @@ async fn a_guild_roster_can_be_searched_filtered_and_sorted() {
     assert!(nobody.contains("0 of 61 members"), "{nobody}");
 }
 
-#[tokio::test]
-async fn a_guild_search_that_finds_nobody_says_what_it_looked_for() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn a_guild_search_that_finds_nobody_says_what_it_looked_for(app: Application) {
+    let _services = Services::fake();
     let path = format!("/g/eu/{GUILD}");
-    app.wait_for(&path, "Brannoc").await;
+    app.page_after_work(&path, "Brannoc").await;
     // Brannoc is a Warrior (see the fixture), so not among the Priests.
-    let (_, page) = app
-        .get(&format!("{path}?q=brannoc&class=priest&rank=0&sort=name"))
+    let page = app
+        .page(&format!("{path}?q=brannoc&class=priest&rank=0&sort=name"))
         .await;
     assert_eq!(roster_rows(&page), 0);
     let empty = page.split("<p class=\"empty\">").nth(1).unwrap();
@@ -170,14 +169,14 @@ async fn a_guild_search_that_finds_nobody_says_what_it_looked_for() {
         page.contains("class=\"chip class-priest coloured on\""),
         "{page}"
     );
-    let (_, levelling) = app.get(&format!("{path}?q=zzz&level=levelling")).await;
+    let levelling = app.page(&format!("{path}?q=zzz&level=levelling")).await;
     assert!(
         levelling.contains("No one called “zzz” still levelling."),
         "{levelling}"
     );
 
     // The class counts follow the search; "All classes" keeps it and says how many.
-    let (_, found) = app.get(&format!("{path}?q=brannoc")).await;
+    let found = app.page(&format!("{path}?q=brannoc")).await;
     assert!(
         found.contains(&format!(
             "<a href=\"{path}?q=brannoc\" class=\"chip on\" aria-current=\"true\">All classes <span class=\"n\">5</span></a>"
@@ -211,11 +210,11 @@ async fn a_guild_search_that_finds_nobody_says_what_it_looked_for() {
     assert!(chips.contains(" none\">"), "{chips}");
 }
 
-#[tokio::test]
-async fn a_guild_roster_can_be_filtered_by_level_and_rank() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn a_guild_roster_can_be_filtered_by_level_and_rank(app: Application) {
+    let _services = Services::fake();
     let path = format!("/g/eu/{GUILD}");
-    let page = app.wait_for(&path, "Brannoc").await;
+    let page = app.page_after_work(&path, "Brannoc").await;
     // The ranks in the roster, all of them first, and what the numbers mean.
     assert!(
         page.contains("<nav class=\"segmented\" aria-label=\"Level\">"),
@@ -246,7 +245,7 @@ async fn a_guild_roster_can_be_filtered_by_level_and_rank() {
     assert!(page.contains("0 is the guild master"), "{page}");
 
     // The fixture has one member at 60 and sixty below it.
-    let (_, top) = app.get(&format!("{path}?level=60")).await;
+    let top = app.page(&format!("{path}?level=60")).await;
     assert_eq!(roster_rows(&top), 1, "{top}");
     assert!(top.contains("<td class=\"num\">60</td>"), "{top}");
     assert!(
@@ -255,7 +254,7 @@ async fn a_guild_roster_can_be_filtered_by_level_and_rank() {
         )),
         "{top}"
     );
-    let (_, levelling) = app.get(&format!("{path}?level=levelling")).await;
+    let levelling = app.page(&format!("{path}?level=levelling")).await;
     assert_eq!(roster_rows(&levelling), 60, "{levelling}");
     assert!(
         !levelling.contains("<td class=\"num\">60</td>"),
@@ -267,13 +266,13 @@ async fn a_guild_roster_can_be_filtered_by_level_and_rank() {
         top.contains("<p class=\"summary grow\">1 of 61 members · 1 at level 60</p>"),
         "{top}"
     );
-    let (_, gm) = app.get(&format!("{path}?rank=0")).await;
+    let gm = app.page(&format!("{path}?rank=0")).await;
     assert_eq!(roster_rows(&gm), 1, "{gm}");
     assert!(gm.contains("Guild Master</td>"), "{gm}");
 
     // Every link keeps the others, and the search form carries them.
-    let (_, both) = app
-        .get(&format!(
+    let both = app
+        .page(&format!(
             "{path}?q=a&class=rogue&level=levelling&rank=5&sort=name"
         ))
         .await;
@@ -309,7 +308,7 @@ async fn a_guild_roster_can_be_filtered_by_level_and_rank() {
         "every class keeps the rest: {both}"
     );
     // A member's class filters to it, keeping the rest.
-    let (_, all) = app.get(&format!("{path}?level=levelling&sort=name")).await;
+    let all = app.page(&format!("{path}?level=levelling&sort=name")).await;
     assert!(
         all.contains(&format!(
             "<td class=\"class col-wide\"><a href=\"{path}?class=rogue&amp;level=levelling&amp;sort=name\" class=\"word\">Rogue</a></td>"
@@ -318,16 +317,15 @@ async fn a_guild_roster_can_be_filtered_by_level_and_rank() {
     );
 
     // Odd values are ignored.
-    let (status, odd) = app.get(&format!("{path}?level=70&rank=99")).await;
-    assert_eq!(status, StatusCode::OK);
+    let odd = app.page(&format!("{path}?level=70&rank=99")).await;
     assert_eq!(roster_rows(&odd), 61);
 }
 
-#[tokio::test]
-async fn a_guild_roster_updates_in_place_and_dims_while_it_does() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn a_guild_roster_updates_in_place_and_dims_while_it_does(app: Application) {
+    let _services = Services::fake();
     let path = format!("/g/eu/{GUILD}");
-    let page = app.wait_for(&path, "Brannoc").await;
+    let page = app.page_after_work(&path, "Brannoc").await;
     // The links in the roster stay plain links; htmx swaps the roster in from them, and the
     // search does the same.
     assert!(
@@ -345,7 +343,7 @@ async fn a_guild_roster_updates_in_place_and_dims_while_it_does() {
         .split("href=\"")
         .find_map(|s| s.split('"').next().filter(|h| h.contains("/style.css?v=")))
         .unwrap();
-    let (_, css) = app.get(css).await;
+    let css = app.page(css).await;
     assert!(
         css.contains(
             "#guild-search.htmx-request ~ #guild-roster, #guild-roster:has(a.htmx-request) { opacity: .6; }"
@@ -359,11 +357,11 @@ async fn a_guild_roster_updates_in_place_and_dims_while_it_does() {
     assert!(calm);
 }
 
-#[tokio::test]
-async fn a_big_guild_shows_a_hundred_a_page_and_jumps_between_pages() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn a_big_guild_shows_a_hundred_a_page_and_jumps_between_pages(app: Application) {
+    let _services = Services::fake();
     let path = format!("/g/eu/{BIG_GUILD}");
-    let first = app.wait_for(&path, "Many000").await;
+    let first = app.page_after_work(&path, "Many000").await;
     assert!(first.contains("250 members · "), "{first}");
     assert_eq!(roster_rows(&first), 100);
     let pager = |page: &str| {
@@ -393,7 +391,7 @@ async fn a_big_guild_shows_a_hundred_a_page_and_jumps_between_pages() {
     );
 
     // Paging keeps the filters and sort; the last page has the rest.
-    let (_, last) = app.get(&format!("{path}?sort=name&page=3")).await;
+    let last = app.page(&format!("{path}?sort=name&page=3")).await;
     assert_eq!(roster_rows(&last), 50);
     let p = pager(&last);
     assert!(
@@ -411,7 +409,7 @@ async fn a_big_guild_shows_a_hundred_a_page_and_jumps_between_pages() {
     assert!(!p.contains("rel=\"next\""), "{p}");
 
     // Every fifth member is 60: a filter that fits on one page has no pager.
-    let (_, top) = app.get(&format!("{path}?level=60")).await;
+    let top = app.page(&format!("{path}?level=60")).await;
     assert_eq!(roster_rows(&top), 50);
     assert!(top.contains("50 of 250 members · 50 at level 60"), "{top}");
     assert!(!top.contains("aria-label=\"Pages\""), "{top}");
@@ -424,11 +422,11 @@ async fn a_big_guild_shows_a_hundred_a_page_and_jumps_between_pages() {
     );
 }
 
-#[tokio::test]
-async fn a_guild_has_a_link_preview_card() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn a_guild_has_a_link_preview_card(app: Application) {
+    let services = Services::fake();
     let path = format!("/g/eu/{GUILD}");
-    let page = app.wait_for(&path, "Brannoc").await;
+    let page = app.page_after_work(&path, "Brannoc").await;
     // Named by what it shows, said for people who can't see it.
     let card = og_image(&page);
     assert!(card.starts_with(&format!("{path}/card.png?v=")), "{card}");
@@ -442,29 +440,42 @@ async fn a_guild_has_a_link_preview_card() {
     // A whole 1200 by 630 picture (the PNG header's width and height), with things drawn on it.
     assert_eq!(&png[16..24], &[0, 0, 4, 176, 0, 0, 2, 118]);
     assert!(png.len() > 10_000, "{} bytes", png.len());
-    assert_eq!(app.moved(&format!("{path}/card.png?v=old")).await, card);
-    assert_eq!(app.moved(&format!("{path}/card.png")).await, card);
+    assert_eq!(
+        app.get(format!("{path}/card.png?v=old")).await.location(),
+        card
+    );
+    assert_eq!(app.get(format!("{path}/card.png")).await.location(), card);
 
     // Asking for a card doesn't look a guild up; one nobody opened, or that isn't there, has
     // none, and its page has the site's.
-    let lookups = app.fake.guild_lookups.load(Ordering::SeqCst);
-    let (status, _) = app.get("/g/us/never-opened/card.png?v=x").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    assert_eq!(app.fake.guild_lookups.load(Ordering::SeqCst), lookups);
-    let missing = app
-        .wait_for("/g/eu/no-such-guild", "Not on the Armory")
-        .await;
+    let lookups = services.guild_lookups();
+    app.get("/g/us/never-opened/card.png?v=x")
+        .await
+        .assert_not_found();
+    assert_eq!(services.guild_lookups(), lookups);
+    let missing = no_such_guild(&app, "/g/eu/no-such-guild").await;
     assert!(og_image(&missing).starts_with("/card.png?v="), "{missing}");
-    let (status, _) = app.get("/g/eu/no-such-guild/card.png?v=x").await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    app.get("/g/eu/no-such-guild/card.png?v=x")
+        .await
+        .assert_not_found();
 }
 
-#[tokio::test]
-async fn unknown_guilds_are_404() {
-    let app = app(true).await;
-    let path = "/g/eu/no-such-guild";
-    let page = app.wait_for(path, "Not on the Armory").await;
-    assert!(page.contains("Not on the Armory"), "{page}");
+/// The page of a guild that turns out not to be on the Armory once it's looked up.
+async fn no_such_guild(app: &Application, path: &str) -> String {
+    app.get(path).await;
+    background_work().await;
+
+    app.get(path)
+        .await
+        .assert_not_found()
+        .assert_see("Not on the Armory")
+        .text()
+}
+
+#[laravel::test(app = with_armory)]
+async fn unknown_guilds_are_404(app: Application) {
+    let _services = Services::fake();
+    let page = no_such_guild(&app, "/g/eu/no-such-guild").await;
     // Titled with a guess from the link, said to be one, and the ways on: the other regions,
     // and back to the squads.
     assert!(
@@ -475,43 +486,44 @@ async fn unknown_guilds_are_404() {
         page.contains("Look for it in <a href=\"/g/us/no-such-guild\">Americas</a> or <a href=\"/g/tw/no-such-guild\">Taiwan</a>,\n  or go back to <a href=\"/squads\">your squads</a>."),
         "{page}"
     );
-    assert_eq!(app.get(path).await.0, StatusCode::NOT_FOUND);
     // The fake knows the guild in EU only.
-    app.wait_for(&format!("/g/us/{GUILD}"), "Not on the Armory")
-        .await;
+    no_such_guild(&app, &format!("/g/us/{GUILD}")).await;
     for bad in ["/g/xx/spark", "/g/eu/a--b", "/g/eu/a.b", "/g/eu/-x"] {
-        assert_eq!(app.get(bad).await.0, StatusCode::NOT_FOUND, "{bad}");
+        app.get(bad).await.assert_not_found();
     }
 }
 
-#[tokio::test]
-async fn guild_pages_need_armory_lookups() {
-    let app = app(false).await;
-    assert_eq!(
-        app.get(&format!("/g/eu/{GUILD}")).await.0,
-        StatusCode::NOT_FOUND
-    );
+#[laravel::test]
+async fn guild_pages_need_armory_lookups(app: Application) {
+    app.get(format!("/g/eu/{GUILD}")).await.assert_not_found();
 }
 
-#[tokio::test]
-async fn opening_many_new_guilds_is_slowed_down() {
-    let app = app_tweaked(true, None, false, false, |s| s.limits = Some([2, 1, 3, 2])).await;
+fn with_few_new_guilds() -> Application {
+    configure_with_armory()
+        .with_env("LIMIT_NEW_GUILDS_PER_HOUR", "2")
+        .create()
+}
+
+#[laravel::test(app = with_few_new_guilds)]
+async fn opening_many_new_guilds_is_slowed_down(app: Application) {
+    let _services = Services::fake();
     let known = format!("/g/eu/{GUILD}");
-    assert_eq!(app.get(&known).await.0, StatusCode::OK);
+    app.get(&known).await.assert_ok();
     app.get("/g/eu/second-guild").await;
-    let (status, body) = app.get("/g/eu/third-guild").await;
-    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{body}");
+    app.get("/g/eu/third-guild")
+        .await
+        .assert_too_many_requests();
     // Guilds already followed don't count.
-    app.wait_for(&known, "Brannoc").await;
-    assert_eq!(app.get(&known).await.0, StatusCode::OK);
+    app.page_after_work(&known, "Brannoc").await;
+    app.get(&known).await.assert_ok();
 }
 
-#[tokio::test]
-async fn character_cards_link_to_their_guild() {
-    let app = app(true).await;
+#[laravel::test(app = with_armory)]
+async fn character_cards_link_to_their_guild(app: Application) {
+    let _services = Services::fake();
     let squad = app.squad("Lanterns").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
-    let page = app.wait_for(&squad, "Order of the Lantern").await;
+    let page = app.page_after_work(&squad, "Order of the Lantern").await;
     assert!(
         page.contains(&format!(
             "<a href=\"/g/eu/{GUILD}\" class=\"guild\" title=\"Order of the Lantern\">&lt;Order of the Lantern&gt;</a>"
@@ -519,7 +531,7 @@ async fn character_cards_link_to_their_guild() {
         "{page}"
     );
     // The front page's made-up characters aren't linked anywhere.
-    let (_, front) = app.get("/").await;
+    let front = app.page("/").await;
     assert!(front.contains("&lt;Lanterns of Ashwood&gt;"), "{front}");
     assert!(
         front.contains("<span class=\"guild\" title=\"Lanterns of Ashwood\">"),
@@ -528,11 +540,10 @@ async fn character_cards_link_to_their_guild() {
     assert!(!front.contains("href=\"/g/"), "{front}");
 }
 
-#[tokio::test]
-async fn without_lookups_guilds_are_not_linked() {
-    let app = app(false).await;
+#[laravel::test]
+async fn without_lookups_guilds_are_not_linked(app: Application) {
     let squad = app.squad("Lanterns").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
-    let (_, page) = app.get(&squad).await;
+    let page = app.page(&squad).await;
     assert!(!page.contains("/g/eu/"), "{page}");
 }

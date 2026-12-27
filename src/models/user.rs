@@ -5,7 +5,7 @@ use laravel::config::Section;
 use laravel::container::singleton;
 use laravel::db;
 use laravel::hash::PasswordHash;
-use laravel::model::model;
+use laravel::model::{Faker, IntoCreate, create, factory, model};
 
 use super::UnixTime;
 use crate::config::services::BattleNet;
@@ -24,6 +24,27 @@ pub struct User {
     /// Their last login.
     #[serde(skip)]
     pub seen_at: UnixTime,
+}
+
+#[must_use = "a factory makes nothing before `create`"]
+#[factory(User)]
+pub struct UserFactory;
+
+impl UserFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<User> {
+        create!(User {
+            bnet_id: fake.unique().number(1..=999_999_999).to_string(),
+            battletag: format!("{}#{}", fake.first_name(), fake.number(1_000..=9_999)),
+            created_at: UnixTime::now(),
+            seen_at: UnixTime::now(),
+        })
+    }
+
+    pub fn battletag(self, battletag: &str) -> Self {
+        let battletag = battletag.to_owned();
+
+        self.state(move |user, _| user.battletag(&battletag))
+    }
 }
 
 /// Battle.net vouches for people, so nobody has a password here.

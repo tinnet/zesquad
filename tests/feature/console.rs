@@ -1,31 +1,24 @@
-use laravel::testing::prelude::*;
-
 use crate::support::*;
 
-#[tokio::test]
-async fn api_prints_what_battle_net_answers() {
+#[laravel::test(app = with_armory)]
+async fn api_prints_what_battle_net_answers(app: Application) {
+    let _services = Services::fake();
     let path = format!("/data/wow/guild/{GUILD}");
 
-    let app = app(true).await;
-    app.laravel
-        .command(&format!("api {path}"))
+    app.command(&format!("api {path}"))
         .await
         .assert_successful()
         .assert_output_contains("200 OK\n{")
         .assert_output_contains("Order of the Lantern");
-    app.laravel
-        .command("api /data/wow/guild/no-such-guild --region us")
+    app.command("api /data/wow/guild/no-such-guild --region us")
         .await
         .assert_successful()
         .assert_output_contains("404 Not Found");
 }
 
-#[tokio::test]
-async fn api_needs_credentials() {
-    let app = app(false).await;
-
-    app.laravel
-        .command("api /data/wow/region/index")
+#[laravel::test]
+async fn api_needs_credentials(app: Application) {
+    app.command("api /data/wow/region/index")
         .await
         .assert_failed();
 }

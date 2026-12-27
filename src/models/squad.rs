@@ -1,5 +1,5 @@
 use laravel::db;
-use laravel::model::{create, model, update};
+use laravel::model::{Faker, IntoCreate, create, factory, model, update};
 use laravel::str;
 use zesquad_core::access::{Role, Visibility};
 use zesquad_core::discord::Webhook;
@@ -21,6 +21,49 @@ pub struct Squad {
     #[serde(skip)]
     pub discord_webhook: Option<String>,
     pub created_at: UnixTime,
+}
+
+/// Makes unlisted squads, with nobody in them.
+#[must_use = "a factory makes nothing before `create`"]
+#[factory(Squad)]
+pub struct SquadFactory;
+
+impl SquadFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Squad> {
+        create!(Squad {
+            id: squad_id::encode(str::uuid().as_u128()),
+            name: fake.words(2),
+            region: Text(Region::Eu),
+            visibility: Text(Visibility::Unlisted),
+            invite_token: invite_token(),
+            discord_webhook: None,
+            created_at: UnixTime::now(),
+        })
+    }
+
+    pub fn named(self, name: &str) -> Self {
+        let name = name.to_owned();
+
+        self.state(move |squad, _| squad.name(&name))
+    }
+
+    pub fn owned_by(self, owner: &User) -> Self {
+        let owner = owner.id;
+
+        self.after_creating(move |squad| async move {
+            SquadMember::add(&squad.id, owner, Role::Owner).await
+        })
+    }
+
+    /// As squads were before accounts: nobody's, for anyone to edit.
+    pub fn open(self) -> Self {
+        self.visible(Visibility::Open)
+            .state(|squad, _| squad.invite_token(None::<String>))
+    }
+
+    pub fn visible(self, visibility: Visibility) -> Self {
+        self.state(move |squad, _| squad.visibility(Text(visibility)))
+    }
 }
 
 /// A squad as a list shows it.
