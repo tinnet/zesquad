@@ -10,7 +10,7 @@ use crate::http::presenters::auctions::{
     Coins, Figure, Hint, Known, Opens, OverviewRow, PRICE_DAYS, docs, freshness, item_row,
     scope_query,
 };
-use crate::models::{AuctionListings, KnownItem, UnixTime};
+use crate::models::{AuctionHouse, KnownItem};
 
 /// What the Waylaid table is sorted by: a price cheapest first (what isn't on sale last), or
 /// the crate, Apprentice to Artisan and by name within each.
@@ -161,14 +161,13 @@ fn crate_heads(sort: CrateSort, house: House) -> Vec<SortHead> {
 }
 
 pub async fn page(visit: &Visit) -> laravel::Result<SectionPage> {
-    let now = UnixTime::now().0;
+    let now = laravel::now().timestamp().as_second();
     let since = now - PRICE_DAYS * auctions::DAY;
     let house = visit.house;
+    let row = AuctionHouse::of(house).await?;
     let ids = waylaid::items();
-    let (on_sale, known) = task::try_join!(
-        AuctionListings::on_sale(house, &ids, since),
-        KnownItem::by_id(&ids),
-    )?;
+    let (on_sale, known) =
+        task::try_join!(row.on_sale(&ids, Some(since)), KnownItem::by_id(&ids),)?;
     let (at, on_sale) = on_sale.unzip();
     let on_sale = on_sale.unwrap_or_default();
     let sort = CrateSort::parse(visit.sort.as_deref());

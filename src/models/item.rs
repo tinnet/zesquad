@@ -1,17 +1,20 @@
 use std::collections::HashMap;
 
 use laravel::db;
-use laravel::model::{model, update};
-use zesquad_core::items::{self, Material, Source, contains_pattern, prefix_pattern};
+use laravel::model::{BelongsToMany, model, update};
+use laravel::time::Timestamp;
+use zesquad_core::items::{self, Material, Source};
 
-use super::UnixTime;
+use super::{
+    AuctionDay, AuctionDayPrice, AuctionDaySale, AuctionPrice, AuctionSale, AuctionSnapshot,
+};
 
 /// An item seen at an auction house, with what Battle.net says about it.
 #[model]
 pub struct Item {
     pub id: u32,
     /// Last time Battle.net was asked about it.
-    pub fetched_at: Option<UnixTime>,
+    pub fetched_at: Option<Timestamp>,
     /// Which item data had it.
     pub source: Option<String>,
     pub name: Option<String>,
@@ -19,17 +22,27 @@ pub struct Item {
     pub class_id: Option<u32>,
     pub subclass_id: Option<u32>,
     pub sell_price: Option<u64>,
-    pub json: Option<String>,
     /// Why the last ask failed.
     pub error: Option<String>,
     /// Its icon's file id.
     pub icon: Option<u32>,
-    pub icon_fetched_at: Option<UnixTime>,
+    pub icon_fetched_at: Option<Timestamp>,
     pub icon_error: Option<String>,
+    /// All the item data says about it.
+    pub document: Option<serde_json::Value>,
+
+    #[belongs_to_many]
+    pub snapshots: BelongsToMany<AuctionSnapshot, AuctionPrice>,
+    #[belongs_to_many]
+    pub sales: BelongsToMany<AuctionSnapshot, AuctionSale>,
+    #[belongs_to_many]
+    pub days: BelongsToMany<AuctionDay, AuctionDayPrice>,
+    #[belongs_to_many]
+    pub day_sales: BelongsToMany<AuctionDay, AuctionDaySale>,
 }
 
-/// An item whose name is known, without its document.
-#[derive(Clone, Debug, PartialEq, Eq, db::FromRow)]
+/// An item whose name is known, without its document: for lists of them.
+#[model(table = "items")]
 pub struct KnownItem {
     pub id: u32,
     pub name: String,
@@ -40,7 +53,7 @@ pub struct KnownItem {
 }
 
 /// How far the item details have got.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, db::FromRow)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 pub struct ItemCounts {
     /// Items seen at the auction houses.
     pub seen: i64,
@@ -59,21 +72,10 @@ pub struct ItemCounts {
 pub type Asked<T> = Result<Option<T>, String>;
 
 impl Item {
-    /// Its details, once its name is known.
-    pub fn known(&self) -> Option<KnownItem> {
-        Some(KnownItem {
-            id: self.id,
-            name: self.name.clone()?,
-            quality: self.quality.clone().unwrap_or_default(),
-            icon: self.icon,
-            sell_price: self.sell_price,
-        })
-    }
-
     /// Adds `ids` to the items whose details are looked up, as seeing them at a house does: for
     /// items priced without being sold there, such as a vendor's reagents.
-    pub async fn want(ids: &[u32]) -> laravel::Result<()> {
-        let rows: Vec<_> = ids.iter().map(|&id| db::values! { id: id }).collect();
+    pub async fn want(ids: impl IntoIterator<Item = u32>) -> laravel::Result<()> {
+        let rows: Vec<_> = ids.into_iter().map(|id| db::values! { id: id }).collect();
 
         db::table("items").insert_or_ignore(rows).await?;
 
@@ -84,52 +86,51 @@ impl Item {
     /// those it didn't have before `missing_before`, then those whose ask failed before
     /// `failed_before`.
     pub async fn due(
-        missing_before: i64,
-        failed_before: i64,
-        limit: u32,
+        missing_before: Timestamp,
+        failed_before: Timestamp,
+        limit: u64,
     ) -> laravel::Result<Vec<u32>> {
-        db::query!(
-            "SELECT id FROM items
-             WHERE fetched_at IS NULL
-                OR (name IS NULL AND error IS NULL AND fetched_at < {missing_before})
-                OR (name IS NULL AND error IS NOT NULL AND fetched_at < {failed_before})
-             ORDER BY fetched_at, id
-             LIMIT {limit}"
-        )
-        .select_as()
-        .await
+        let missing = Self::error.is_null() & Self::fetched_at.lt(missing_before);
+        let failed = Self::error.is_not_null() & Self::fetched_at.lt(failed_before);
+
+        Self::query()
+            .filter(Self::fetched_at.is_null() | Self::name.is_null() & (missing | failed))
+            .order_by(Self::fetched_at)
+            .order_by(Self::id)
+            .limit(limit)
+            .pluck(Self::id)
+            .await
     }
 
     /// Items whose icon to ask about next, in the same order as [`Self::due`].
     pub async fn icons_due(
-        missing_before: i64,
-        failed_before: i64,
-        limit: u32,
+        missing_before: Timestamp,
+        failed_before: Timestamp,
+        limit: u64,
     ) -> laravel::Result<Vec<u32>> {
-        db::query!(
-            "SELECT id FROM items
-             WHERE icon_fetched_at IS NULL
-                OR (icon IS NULL AND icon_error IS NULL AND icon_fetched_at < {missing_before})
-                OR (icon IS NULL AND icon_error IS NOT NULL AND icon_fetched_at < {failed_before})
-             ORDER BY icon_fetched_at, id
-             LIMIT {limit}"
-        )
-        .select_as()
-        .await
+        let missing = Self::icon_error.is_null() & Self::icon_fetched_at.lt(missing_before);
+        let failed = Self::icon_error.is_not_null() & Self::icon_fetched_at.lt(failed_before);
+
+        Self::query()
+            .filter(Self::icon_fetched_at.is_null() | Self::icon.is_null() & (missing | failed))
+            .order_by(Self::icon_fetched_at)
+            .order_by(Self::id)
+            .limit(limit)
+            .pluck(Self::id)
+            .await
     }
 
     /// Stores what asking about `id` came to: its details, where they were found and the whole
     /// document. A failure keeps details found before.
     pub async fn store_details(
         id: u32,
-        at: i64,
+        fetched_at: Timestamp,
         asked: Asked<(items::Item, Source, String)>,
     ) -> laravel::Result<()> {
         let row = Self::query().filter(Self::id.eq(id));
-        let fetched_at = UnixTime(at);
 
         match asked {
-            Ok(Some((item, source, json))) => {
+            Ok(Some((item, source, document))) => {
                 update!(row {
                     fetched_at,
                     source: source.as_str(),
@@ -138,7 +139,7 @@ impl Item {
                     class_id: item.class_id,
                     subclass_id: item.subclass_id,
                     sell_price: item.sell_price,
-                    json,
+                    document: serde_json::from_str::<serde_json::Value>(&document)?,
                     error: None,
                 })
                 .await?
@@ -152,7 +153,7 @@ impl Item {
                     class_id: None,
                     subclass_id: None,
                     sell_price: None,
-                    json: None,
+                    document: None,
                     error: None,
                 })
                 .await?
@@ -164,9 +165,12 @@ impl Item {
     }
 
     /// Stores what asking for `id`'s icon came to. A failure keeps an icon found before.
-    pub async fn store_icon(id: u32, at: i64, asked: Asked<u32>) -> laravel::Result<()> {
+    pub async fn store_icon(
+        id: u32,
+        icon_fetched_at: Timestamp,
+        asked: Asked<u32>,
+    ) -> laravel::Result<()> {
         let row = Self::query().filter(Self::id.eq(id));
-        let icon_fetched_at = UnixTime(at);
 
         match asked {
             Ok(icon) => {
@@ -189,30 +193,44 @@ impl Item {
         Ok(())
     }
 
-    /// How far looking up the details has got.
+    /// How far looking up the details has got. One read of the table for all of it.
     pub async fn counts() -> laravel::Result<ItemCounts> {
-        let counts = db::query!(
-            "SELECT COUNT(*) AS seen,
-                COALESCE(SUM(source = 'forever'), 0) AS forever,
-                COALESCE(SUM(source = 'classic'), 0) AS classic,
-                COALESCE(SUM(fetched_at IS NOT NULL AND name IS NULL AND error IS NULL), 0)
-                    AS missing,
-                COALESCE(SUM(name IS NULL AND error IS NOT NULL), 0) AS failed,
-                COUNT(icon) AS icons
-             FROM items"
-        )
-        .select_one_as()
-        .await?;
+        let missing = Self::fetched_at.is_not_null() & Self::name.is_null() & Self::error.is_null();
+        let failed = Self::name.is_null() & Self::error.is_not_null();
+        let from = |source: Source| db::expr(Self::source.eq(source.as_str()));
+        let counts: Option<(i64, _, _, _, _, i64)> = Self::query()
+            .select_column(Self::id.count())
+            .add_select((
+                from(Source::Forever).sum(),
+                from(Source::Classic).sum(),
+                db::expr(missing).sum(),
+                db::expr(failed).sum(),
+                Self::icon.count(),
+            ))
+            .first()
+            .await?;
+        let (seen, forever, classic, missing, failed, icons) = counts.unwrap_or_default();
+        // Without any items, their sum is NULL.
+        let sum = |sum: Option<i64>| sum.unwrap_or_default();
 
-        Ok(counts.unwrap_or_default())
+        Ok(ItemCounts {
+            seen,
+            forever: sum(forever),
+            classic: sum(classic),
+            missing: sum(missing),
+            failed: sum(failed),
+            icons,
+        })
     }
 
     /// What a vendor pays for each item that can be sold, by item.
     pub async fn vendor_prices() -> laravel::Result<HashMap<u32, u64>> {
-        let prices: Vec<(u32, u64)> =
-            db::query!("SELECT id, sell_price FROM items WHERE sell_price IS NOT NULL")
-                .select_as()
-                .await?;
+        let prices: Vec<(u32, u64)> = Self::query()
+            .filter(Self::sell_price.is_not_null())
+            .select_column(Self::id)
+            .add_select([Self::sell_price])
+            .get()
+            .await?;
 
         Ok(prices.into_iter().collect())
     }
@@ -221,61 +239,50 @@ impl Item {
     /// `purchase_price` for its `purchase_quantity`. Only meaningful for items vendors sell; the
     /// data has a price for most items whether or not any vendor does.
     pub async fn buy_prices(ids: &[u32]) -> laravel::Result<HashMap<u32, u64>> {
-        if ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let prices: Vec<(u32, u64)> = db::query!(
-            "SELECT id, json_extract(json, '$.purchase_price')
-                        / MAX(COALESCE(json_extract(json, '$.purchase_quantity'), 1), 1)
-             FROM items
-             WHERE id IN ({...ids}) AND json_extract(json, '$.purchase_price') > 0"
-        )
-        .select_as()
-        .await?;
+        let prices: Vec<(u32, Option<u64>, Option<u64>)> = Self::query()
+            .filter(Self::id.is_in(ids))
+            .select_column(Self::id)
+            .add_select((
+                Self::document.path("purchase_price"),
+                Self::document.path("purchase_quantity"),
+            ))
+            .get()
+            .await?;
 
-        Ok(prices.into_iter().collect())
+        Ok(prices
+            .into_iter()
+            .filter_map(|(id, price, quantity)| {
+                let price = price.filter(|&price| price > 0)?;
+                Some((id, price / quantity.unwrap_or(1).max(1)))
+            })
+            .collect())
     }
 
     /// When item details (and so vendor prices) were last stored.
-    pub async fn changed_at() -> laravel::Result<Option<i64>> {
-        let at: Option<Option<i64>> = db::query!("SELECT MAX(fetched_at) FROM items")
-            .scalar()
-            .await?;
-
-        Ok(at.flatten())
+    pub async fn changed_at() -> laravel::Result<Option<Timestamp>> {
+        Self::query().max(Self::fetched_at).await
     }
 
     /// The icons known for `ids`, by item id; items without one are left out.
-    pub async fn icons(ids: &[u64]) -> laravel::Result<HashMap<u64, u32>> {
-        if ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let icons: Vec<(u64, u32)> =
-            db::query!("SELECT id, icon FROM items WHERE id IN ({...ids}) AND icon IS NOT NULL")
-                .select_as()
-                .await?;
+    pub async fn icons(ids: &[u32]) -> laravel::Result<HashMap<u32, u32>> {
+        let icons: Vec<(u32, u32)> = Self::query()
+            .filter(Self::id.is_in(ids) & Self::icon.is_not_null())
+            .select_column(Self::id)
+            .add_select([Self::icon])
+            .get()
+            .await?;
 
         Ok(icons.into_iter().collect())
     }
 }
 
 impl KnownItem {
-    /// `id`'s details, once they're known.
-    pub async fn find(id: u32) -> laravel::Result<Option<Self>> {
-        Ok(Self::by_id(&[id]).await?.remove(&id))
-    }
-
     /// The known items among `ids`, by id.
     pub async fn by_id(ids: &[u32]) -> laravel::Result<HashMap<u32, Self>> {
-        if ids.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let items: Vec<Self> = db::query!(
-            "SELECT id, name, COALESCE(quality, '') AS quality, icon, sell_price FROM items
-             WHERE id IN ({...ids}) AND name IS NOT NULL"
-        )
-        .select_as()
-        .await?;
+        let items = Self::query()
+            .filter(Self::id.is_in(ids) & Item::name.is_not_null())
+            .get()
+            .await?;
 
         Ok(items.into_iter().map(|item| (item.id, item)).collect())
     }
@@ -284,17 +291,16 @@ impl KnownItem {
     /// starting with it first, then shorter names, then by name. At most `limit`, and whether
     /// there were more.
     pub async fn search(search: &str, limit: usize) -> laravel::Result<(Vec<Self>, bool)> {
-        let (contains, starts) = (contains_pattern(search), prefix_pattern(search));
-        let one_more = limit + 1;
-        // char(92) is a backslash, which the macro would read as escaping the quote after it.
-        let mut found: Vec<Self> = db::query!(
-            "SELECT id, name, COALESCE(quality, '') AS quality, icon, sell_price FROM items
-              WHERE name LIKE {contains} ESCAPE char(92)
-              ORDER BY name LIKE {starts} ESCAPE char(92) DESC, length(name), name, id
-              LIMIT {one_more}"
-        )
-        .select_as()
-        .await?;
+        let mut found = Self::query()
+            .filter(Self::name.contains(search))
+            .order_by(db::expr(Self::name.starts_with(search)).desc())
+            // The builder has no length of a text.
+            .order_by(db::raw!("length(name)"))
+            .order_by(Self::name)
+            .order_by(Self::id)
+            .limit(limit as u64 + 1)
+            .get()
+            .await?;
         let more = found.len() > limit;
         found.truncate(limit);
 
@@ -304,14 +310,16 @@ impl KnownItem {
     /// The trade goods of this kind ever seen at a house, by item level, then name: cloth from
     /// Linen to Felcloth.
     pub async fn trade_goods(material: Material) -> laravel::Result<Vec<Self>> {
-        let (class, subclass) = (items::TRADE_GOODS, material.subclass());
-
-        db::query!(
-            "SELECT id, name, COALESCE(quality, '') AS quality, icon, sell_price FROM items
-             WHERE class_id = {class} AND subclass_id = {subclass} AND name IS NOT NULL
-             ORDER BY COALESCE(json_extract(json, '$.level'), 0), name, id"
-        )
-        .select_as()
-        .await
+        Self::query()
+            .filter(
+                Item::class_id.eq(items::TRADE_GOODS)
+                    & Item::subclass_id.eq(material.subclass())
+                    & Item::name.is_not_null(),
+            )
+            .order_by(Item::document.path("level"))
+            .order_by(Self::name)
+            .order_by(Self::id)
+            .get()
+            .await
     }
 }

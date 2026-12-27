@@ -9,7 +9,7 @@ use super::{Body, Section, SectionPage, Visit, recipe_head, vendor_prices};
 use crate::http::presenters::auctions::{
     Coins, Figure, Hint, OverviewRow, PRICE_DAYS, docs, freshness, reagents_note,
 };
-use crate::models::{AuctionListings, KnownItem, UnixTime};
+use crate::models::{AuctionHouse, KnownItem};
 
 #[derive(Serialize)]
 pub struct GroupView {
@@ -36,12 +36,13 @@ pub struct ProcessRow {
 }
 
 pub async fn page(visit: &Visit) -> laravel::Result<SectionPage> {
-    let now = UnixTime::now().0;
+    let now = laravel::now().timestamp().as_second();
     let since = now - PRICE_DAYS * auctions::DAY;
     let house = visit.house;
+    let row = AuctionHouse::of(house).await?;
     let ids = craft::items(Group::ALL.into_iter().flat_map(craft::processing));
     let (on_sale, known, vendor) = task::try_join!(
-        AuctionListings::on_sale(house, &ids, since),
+        row.on_sale(&ids, Some(since)),
         KnownItem::by_id(&ids),
         vendor_prices(Group::ALL.into_iter().flat_map(craft::processing)),
     )?;

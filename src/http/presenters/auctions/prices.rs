@@ -8,7 +8,7 @@ use zesquad_core::sparkline::sparkline;
 use zesquad_core::{Region, items, pricing};
 
 use super::{Coins, ICON_SIZE, PRICE_DAYS, Px, sold_a_day};
-use crate::models::{AuctionSales, AuctionSnapshot, KnownItem, PricePoint};
+use crate::models::{AuctionHouse, KnownItem, PricePoint};
 
 /// Items found by name and their prices in every house followed, as the auctions page and an
 /// item's page show them.
@@ -266,10 +266,9 @@ impl HousePrices {
                 sold: Sales::default(),
             });
         }
-        let (series, sold) = task::try_join!(
-            AuctionSnapshot::series(house, items, since),
-            AuctionSales::of_items(house, items, since),
-        )?;
+        let row = AuctionHouse::of(house).await?;
+        let (series, sold) =
+            task::try_join!(row.series(items, since), row.sales(since, Some(items)))?;
 
         Ok(Self {
             house,

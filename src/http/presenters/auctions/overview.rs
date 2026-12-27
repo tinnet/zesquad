@@ -2,11 +2,12 @@
 //! going.
 
 use laravel::task;
+use laravel::time::Timestamp;
 use serde::Serialize;
 use zesquad_core::auctions::{self, House, Scope};
 use zesquad_core::{Region, crafting, items, market};
 
-use super::prices::{HOUSES_AT_ONCE, Lead, PriceSearch, price_search};
+use super::prices::{Lead, PriceSearch, price_search};
 use super::sections::{Section, only, sections};
 use super::{
     Coins, Figure, Filter, Hint, Known, Opens, OverviewRow, docs, freshness, item_row,
@@ -14,7 +15,7 @@ use super::{
 };
 use crate::http::presenters::ago;
 use crate::links::urlencode;
-use crate::models::{AuctionHouse, AuctionSnapshot, Item, ItemCounts, KnownItem, UnixTime};
+use crate::models::{AuctionHouse, AuctionSnapshot, Item, ItemCounts, KnownItem};
 use crate::services::rankings::{self, Ranked};
 
 #[derive(Serialize)]
@@ -40,9 +41,9 @@ struct HouseView {
     label: String,
     checked: Option<String>,
     error: Option<String>,
-    snapshots: i64,
+    snapshots: u64,
     since: Option<String>,
-    last_items: i64,
+    last_items: u64,
 }
 
 #[laravel::query]
@@ -65,7 +66,7 @@ impl AuctionsPage {
         (default, remembered): (Region, Option<House>),
         enabled: bool,
     ) -> laravel::Result<Self> {
-        let now = UnixTime::now().0;
+        let now = laravel::now().timestamp().as_second();
         let region = overview_region(query.region.as_deref(), default);
         let scope = Scope::parse(query.faction.as_deref(), query.ruleset.as_deref());
         let (mut results, mut market) = (None, None);
@@ -75,12 +76,7 @@ impl AuctionsPage {
             let house = (remembered, query.more.as_deref());
             market = Some(overview((region, scope), house, now).await?);
         }
-        let (houses, items) = task::try_join!(
-            task::map(auctions::followed(), HOUSES_AT_ONCE, async |house| {
-                HouseView::of(house, now).await
-            }),
-            Item::counts(),
-        )?;
+        let (houses, items) = task::try_join!(HouseView::all(now), Item::counts())?;
 
         Ok(Self {
             enabled,
@@ -95,20 +91,31 @@ impl AuctionsPage {
 }
 
 impl HouseView {
-    async fn of(house: House, now: i64) -> laravel::Result<Self> {
-        let (status, kept) =
-            task::try_join!(AuctionHouse::of(house), AuctionHouse::snapshots_kept(house))?;
+    /// Every followed house's.
+    async fn all(now: i64) -> laravel::Result<Vec<Self>> {
+        let houses = AuctionHouse::query()
+            .with(AuctionHouse::last_snapshot)
+            .with_count(AuctionHouse::snapshots)
+            .with_min(AuctionHouse::snapshots, AuctionSnapshot::taken_at);
+        let since = |at: Timestamp| ago(now - at.as_second());
 
-        Ok(Self {
-            region: house.region.name(),
-            id: house.id,
-            label: house.label(),
-            checked: status.checked_at.map(|at| ago(now - at)),
-            error: status.error,
-            snapshots: kept.snapshots,
-            since: kept.first_at.map(|at| ago(now - at)),
-            last_items: kept.last_items,
-        })
+        Ok(AuctionHouse::followed(houses)
+            .await?
+            .into_iter()
+            .map(|(house, row)| Self {
+                region: house.region.name(),
+                id: house.id,
+                label: house.label(),
+                checked: row.checked_at.map(since),
+                snapshots: row.snapshots.count(),
+                since: row.snapshots.min(AuctionSnapshot::taken_at).map(since),
+                last_items: row
+                    .last_snapshot
+                    .as_ref()
+                    .map_or(0, |last| last.items_count),
+                error: row.error,
+            })
+            .collect())
     }
 }
 
@@ -225,10 +232,12 @@ async fn overview(
 ) -> laravel::Result<Overview> {
     let ranked = rankings::load(region, scope).await?;
     let known = KnownItem::by_id(&ranked.items()).await?;
-    let mut latest = None;
-    for house in auctions::followed().filter(|h| h.region == region && scope.contains(*h)) {
-        latest = latest.max(AuctionSnapshot::latest_at(house).await?);
-    }
+    let latest = AuctionHouse::followed(AuctionHouse::query().with(AuctionHouse::latest_snapshot))
+        .await?
+        .iter()
+        .filter(|(house, _)| house.region == region && scope.contains(*house))
+        .filter_map(|(_, row)| row.latest_at())
+        .max();
     let mut lists_for = remembered.filter(|h| h.region == region && scope.contains(*h));
     let picked = lists_for.is_some();
     lists_for = lists_for

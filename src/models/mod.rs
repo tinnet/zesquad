@@ -1,10 +1,13 @@
 mod armory;
 mod auction_day;
+mod auction_day_price;
+mod auction_day_sale;
 mod auction_history;
 mod auction_house;
 mod auction_listings;
+mod auction_price;
 mod auction_ranking;
-mod auction_sales;
+mod auction_sale;
 mod auction_snapshot;
 mod character;
 mod guild;
@@ -20,12 +23,15 @@ pub use armory::{
     Armory, ArmoryCharacter, DiscordSquad, PendingJoin, Render, RenderWait, Snapshots, StaleCard,
 };
 pub use auction_day::AuctionDay;
+pub use auction_day_price::AuctionDayPrice;
+pub use auction_day_sale::AuctionDaySale;
 pub use auction_history::{AuctionHistory, AuctionHours};
-pub use auction_house::{AuctionHouse, SnapshotsKept};
+pub use auction_house::{AuctionHouse, PricePoint, Turnover};
 pub use auction_listings::AuctionListings;
+pub use auction_price::AuctionPrice;
 pub use auction_ranking::AuctionRanking;
-pub use auction_sales::AuctionSales;
-pub use auction_snapshot::{AuctionSnapshot, PricePoint, Turnover};
+pub use auction_sale::AuctionSale;
+pub use auction_snapshot::AuctionSnapshot;
 pub use character::{Character, Lookup};
 pub use guild::{Guild, GuildData, GuildKey};
 pub use item::{Asked, Item, ItemCounts, KnownItem};

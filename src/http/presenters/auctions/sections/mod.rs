@@ -355,7 +355,7 @@ async fn vendor_prices<'a>(
     let prices = Item::buy_prices(&ids).await?;
     ids.retain(|id| !prices.contains_key(id));
     if !ids.is_empty() {
-        Item::want(&ids).await?;
+        Item::want(ids).await?;
     }
     Ok(prices)
 }

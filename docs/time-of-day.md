@@ -88,7 +88,7 @@ usually the lowest listing moving and the rest of what's on sale staying put.
 
 Battle.net doesn't say what sold. `zesquad_core::sales` estimates it by comparing each dump with
 the one before (see *Sales* in `architecture.md`). Each compared snapshot covers
-`auction_snapshot_times.compared` seconds before it, normally about an hour. Dumps arrive at no
+`auction_snapshots.compared` seconds before it, normally about an hour. Dumps arrive at no
 fixed minute (between about :20 and :35 past), so a stretch usually spans two clock hours. Its
 sales are **shared among the hours it covers**, by how much of the stretch falls in each:
 sales found at 05:25 over the hour before count two thirds at 04:00 and one third at 05:00.
@@ -100,7 +100,7 @@ isn't read against one compared on six. Hours never compared have no bar, which 
 from a bar of 0.
 
 The house line is the same over every item: the house's units sold are summed once, when a
-snapshot's sales are stored (`auction_snapshot_times.sold`), as they are the same for every
+snapshot's sales are stored (`auction_snapshots.sold`), as they are the same for every
 item's page. It is there because one item's sales are thin.
 Many items sell a handful a day, while the whole house shows plainly when people are trading.
 Usually the house line answers "is there trade volume at this hour?" and the item's bars only
@@ -148,14 +148,14 @@ makes the question mostly moot.
 ## What this can and can't show
 
 - **Two weeks.** Hourly snapshots are kept for fourteen whole days (`KEEP_DAYS`). After that,
-  a day is condensed into one row (`auction_daily`) and its hours are gone. So each hour has at
-  most fourteen samples, about thirteen after the edges, and a weekend shows up twice. More
+  a day is condensed into one row (`auction_day_prices`) and its hours are gone. So each hour
+  has at most fourteen samples, about thirteen after the edges, and a weekend shows up twice. More
   would need one of:
   - keeping snapshots longer: about 45 MB a day across the eight followed houses (measured
     2026-11-30);
   - or condensing each finished day's hours into a small per-item, per-hour summary, such as
     each hour's deviation, sales and seconds compared. That would be about 24 times
-    `auction_daily`'s rows and would let the profile cover months.
+    `auction_day_prices`'s rows and would let the profile cover months.
 
   The band chart and heatmap work unchanged with either.
 - **Thin items stay noisy.** With a dozen samples an hour and a market that trades a few units a

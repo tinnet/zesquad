@@ -9,7 +9,7 @@ use zesquad_core::time_of_day::Zone;
 
 use super::item::item_href;
 use super::{Coins, Figure};
-use crate::models::{AuctionListings, Item, KnownItem};
+use crate::models::{AuctionHouse, Item, KnownItem};
 
 /// What crafting the item costs and makes, for the few recipes priced
 /// ([`zesquad_core::crafting`]), at the house's lowest listings now.
@@ -41,10 +41,10 @@ struct ReagentRow {
     total: Option<Coins>,
 }
 
-/// What crafting `product` costs in `house` now, if its recipe is one priced; `now` is the
-/// product on sale there, `view` the page's resolution and clock, for links to the reagents.
+/// What crafting `product` costs in `house` (whose row is `row`) now, if its recipe is one
+/// priced; `view` is the page's resolution and clock, for links to the reagents.
 pub async fn crafting(
-    house: House,
+    (house, row): (House, &AuctionHouse),
     product: u32,
     view: (Resolution, Option<&Zone>),
 ) -> laravel::Result<Option<Crafting>> {
@@ -55,7 +55,8 @@ pub async fn crafting(
     let found = KnownItem::by_id(&ids).await?;
     let vendor = Item::buy_prices(&ids).await?;
     // The house's last listings however old, like the rest of the page.
-    let on_sale = AuctionListings::on_sale(house, &craft::items([recipe]), i64::MIN)
+    let on_sale = row
+        .on_sale(&craft::items([recipe]), None)
         .await?
         .map_or_else(Default::default, |(_, s)| s);
     let costing = craft::price_on(recipe, &on_sale, |item| vendor.get(&item).copied());

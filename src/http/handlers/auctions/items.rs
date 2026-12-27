@@ -16,10 +16,8 @@ pub async fn show(
     let browser = request.cookie(TZ_COOKIE);
     let clock = (site.region()?, browser.as_deref());
 
-    Ok(
-        match ItemView::load((item.id, item.known()), query, clock).await? {
-            ItemView::Page(page) => view("auction_item", page),
-            ItemView::Search(page) => view("auction_item_search", page),
-        },
-    )
+    Ok(match ItemView::load(&item, query, clock).await? {
+        ItemView::Page(page) => view("auction_item", page),
+        ItemView::Search(page) => view("auction_item_search", page),
+    })
 }

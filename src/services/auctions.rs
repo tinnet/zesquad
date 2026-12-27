@@ -6,8 +6,10 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use laravel::container::singleton;
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::task;
+use laravel::time::{SignedDuration, Timestamp};
 use zesquad_core::auctions::{self, House, Snapshot};
 use zesquad_core::items::{self, Source};
 use zesquad_core::sales::{self, Listing, Sales};
@@ -15,9 +17,7 @@ use zesquad_core::sales::{self, Listing, Sales};
 use super::archive::Archive;
 use super::battlenet::{BattleNet, Dump, Lookup, RateLimited};
 use super::rankings;
-use crate::models::{
-    AuctionDay, AuctionHouse, AuctionListings, AuctionSnapshot, Item, Turnover, UnixTime,
-};
+use crate::models::{AuctionHouse, AuctionListings, Item, Turnover};
 
 /// How often a house is asked for. Battle.net updates the dumps about hourly at times of its
 /// own, so a dump is fetched up to four times an hour; one that hasn't changed isn't stored.
@@ -27,11 +27,11 @@ pub const KEEP_DAYS: i64 = 14;
 /// Items asked about per round, at most two requests each, and as many icons, one each: the
 /// first 7,600 or so take about an hour, at most 21,600 requests, within Battle.net's 36,000 an
 /// hour.
-const ITEMS_PER_ROUND: u32 = 120;
+const ITEMS_PER_ROUND: u64 = 120;
 /// How long before asking again about an item no item data had: Forever's grows with patches.
-const ASK_MISSING_AGAIN: i64 = 7 * 24 * 60 * 60;
+const ASK_MISSING_AGAIN: SignedDuration = SignedDuration::from_hours(7 * 24);
 /// And about one whose ask failed.
-const ASK_FAILED_AGAIN: i64 = 60 * 60;
+const ASK_FAILED_AGAIN: SignedDuration = SignedDuration::from_hours(1);
 
 pub struct AuctionFollower {
     battlenet: Arc<BattleNet>,
@@ -86,28 +86,38 @@ struct Fetched {
 impl AuctionFollower {
     /// Fetches a house if it's due, then condenses and prunes its snapshots.
     async fn check(&self, house: House) -> laravel::Result<()> {
-        let now = UnixTime::now().0;
-        let checked = AuctionHouse::of(house).await?.checked_at;
+        let now = laravel::now().timestamp().as_second();
+        let checked_at = AuctionHouse::of(house).await?.checked_at;
 
-        if checked.is_none_or(|at| now - at >= CHECK_EVERY) {
+        if checked_at.is_none_or(|at| now - at.as_second() >= CHECK_EVERY) {
             self.update(house, now).await?;
         }
-        AuctionDay::condense(house, now, KEEP_DAYS).await
+        AuctionHouse::of(house)
+            .await?
+            .condense(now, KEEP_DAYS)
+            .await
     }
 
     /// Fetches a house now and stores a snapshot if its dumps changed, with what sold since the
     /// last one. Fails only on database errors; Battle.net's are stored for the house instead.
     #[tracing::instrument(name = "auction house update", skip_all, fields(region = %house.region, house = house.id))]
     pub async fn update(&self, house: House, now: i64) -> laravel::Result<()> {
-        let last = AuctionHouse::of(house).await?;
+        let mut following = AuctionHouse::of(house).await?;
+        let checked_at = Timestamp::from_second(now)?;
 
-        match self.fetch(house, &last, now).await {
-            Ok(None) => AuctionHouse::checked(house, now, None).await,
-            Ok(Some(fetched)) => store(house, now, fetched).await,
+        match self.fetch(house, &following, now).await {
+            Ok(None) => {
+                update!(following {
+                    checked_at,
+                    error: None
+                })
+                .await
+            }
+            Ok(Some(fetched)) => store(&mut following, now, fetched).await,
             Err(error) => {
                 let error = format!("{error:#}");
                 tracing::warn!(region = %house.region, house = house.id, "auction house fetch failed: {error}");
-                AuctionHouse::checked(house, now, Some(&error)).await
+                update!(following { checked_at, error }).await
             }
         }
     }
@@ -195,7 +205,7 @@ impl AuctionFollower {
     /// the rest too. A 429 isn't the item's fault, so it isn't stored: the round just stops, and
     /// nothing is sent until the `Retry-After` has passed.
     pub async fn learn_items(&self) -> laravel::Result<()> {
-        let now = UnixTime::now().0;
+        let now = laravel::now().timestamp();
         let (missing, failed) = (now - ASK_MISSING_AGAIN, now - ASK_FAILED_AGAIN);
 
         for id in Item::due(missing, failed, ITEMS_PER_ROUND).await? {
@@ -214,7 +224,7 @@ impl AuctionFollower {
 
     /// Asks Battle.net for the icons due, like [`Self::learn_items`].
     pub async fn learn_icons(&self) -> laravel::Result<()> {
-        let now = UnixTime::now().0;
+        let now = laravel::now().timestamp();
         let (missing, failed) = (now - ASK_MISSING_AGAIN, now - ASK_FAILED_AGAIN);
 
         for id in Item::icons_due(missing, failed, ITEMS_PER_ROUND).await? {
@@ -271,37 +281,42 @@ fn asked<T>(id: u32, answer: laravel::Result<T>) -> Option<Result<T, String>> {
 }
 
 /// Stores a house's snapshot with what sold since the one before.
-async fn store(house: House, now: i64, fetched: Fetched) -> laravel::Result<()> {
+async fn store(house: &mut AuctionHouse, now: i64, fetched: Fetched) -> laravel::Result<()> {
     let Fetched {
         snapshot,
         listings,
         taken,
         both_new,
-        ..
+        items_modified,
+        commodities_modified,
     } = fetched;
-    let before = AuctionListings::last(house).await?.filter(|_| both_new);
-    let taken = taken.unwrap_or(now);
+    let before = if both_new {
+        house.listings().first().await?
+    } else {
+        None
+    };
+    let taken_at = taken.unwrap_or(now);
     let (listings, sales) = task::spawn_blocking(move || -> laravel::Result<_> {
-        let sales = before.and_then(|before| sold_since(&before, &listings, taken));
+        let sales = before.and_then(|before| sold_since(&before, &listings, taken_at));
 
-        Ok((AuctionListings::pack(taken, &listings)?, sales))
+        Ok((AuctionListings::pack(&listings)?, sales))
     })
     .await??;
 
     let turnover = Turnover {
-        listings: &listings,
+        taken_at,
+        listings,
         sales: sales.as_ref(),
     };
-    let stored = AuctionSnapshot::store(house, now, &snapshot, Some(turnover)).await?;
-    AuctionHouse::set_modified(
-        house,
-        fetched.items_modified.as_deref(),
-        fetched.commodities_modified.as_deref(),
-    )
+    let stored = house.store(now, &snapshot, Some(turnover)).await?;
+    update!(house {
+        items_modified,
+        commodities_modified,
+    })
     .await?;
 
     tracing::info!(
-        region = %house.region, house = house.id, items = snapshot.items.len(), stored,
+        region = %house.region.0, house = house.number, items = snapshot.items.len(), stored,
         compared = sales.is_some(), "auction house checked"
     );
 
@@ -313,7 +328,7 @@ async fn store(house: House, now: i64, fetched: Fetched) -> laravel::Result<()> 
 /// compares.
 fn sold_since(before: &AuctionListings, listings: &[Listing], taken: i64) -> Option<Sales> {
     match before.unpack() {
-        Ok(then) => sales::compare(&then, listings, taken - before.taken),
+        Ok(then) => sales::compare(&then, listings, taken - before.taken_at.as_second()),
         Err(error) => {
             tracing::warn!("kept auction listings unreadable: {error:#}");
             None
