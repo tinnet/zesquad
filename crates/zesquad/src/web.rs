@@ -382,8 +382,13 @@ impl Nav {
     /// Log in, then come back here.
     #[must_use]
     pub fn login_link(&self) -> String {
-        format!("/auth/login?next={}", urlencode(&self.here))
+        login_link(&self.here)
     }
+}
+
+/// Log in with Battle.net, then go to `next`.
+fn login_link(next: &str) -> String {
+    format!("/auth/login?next={}", urlencode(next))
 }
 
 impl FromRequestParts<AppState> for Nav {
@@ -1225,25 +1230,25 @@ async fn privacy_page(nav: Nav) -> PrivacyPage {
 /// Your account, or the login when you aren't logged in.
 async fn account_page(State(state): State<AppState>, nav: Nav) -> Result<Response> {
     let Some(user) = &nav.user else {
-        return Ok(login_first(&state, &nav));
+        return Ok(login_first(&state, &nav.here));
     };
     let joined = ago(db::now() - db::user_created(&state.db, user.id).await?);
     let owned = db::inheritances(&state.db, user.id).await?;
     Ok(AccountPage { nav, joined, owned }.into_response())
 }
 
-/// Sends someone who isn't logged in to log in, and back here after; a 404 when logging in is
-/// off, since then nobody has an account.
-fn login_first(state: &AppState, nav: &Nav) -> Response {
+/// Sends someone who isn't logged in to log in, and to the page `next` after; a 404 when logging
+/// in is off, since then nobody has an account.
+fn login_first(state: &AppState, next: &str) -> Response {
     if state.login.is_none() {
         return AppError::NotFound.into_response();
     }
-    Redirect::to(&nav.login_link()).into_response()
+    Redirect::to(&login_link(next)).into_response()
 }
 
 async fn log_out_everywhere(State(state): State<AppState>, nav: Nav) -> Result<Response> {
     let Some(user) = &nav.user else {
-        return Ok(login_first(&state, &nav));
+        return Ok(login_first(&state, "/account"));
     };
     db::delete_sessions(&state.db, user.id).await?;
     Ok((
@@ -1255,7 +1260,7 @@ async fn log_out_everywhere(State(state): State<AppState>, nav: Nav) -> Result<R
 
 async fn delete_account(State(state): State<AppState>, nav: Nav) -> Result<Response> {
     let Some(user) = &nav.user else {
-        return Ok(login_first(&state, &nav));
+        return Ok(login_first(&state, "/account"));
     };
     db::delete_user(&state.db, user.id).await?;
     tracing::info!(user = user.id, "account deleted");
@@ -1976,7 +1981,7 @@ async fn join_page(
 ) -> Result<Response> {
     let squad = invited(&state, &token).await?;
     let Some(user) = &nav.user else {
-        return Ok(login_first(&state, &nav));
+        return Ok(login_first(&state, &nav.here));
     };
     if db::role(&state.db, &squad.id, user.id).await?.is_some() {
         return Ok(Redirect::to(&squad_path(&squad.id)).into_response());
@@ -1991,7 +1996,7 @@ async fn join(
 ) -> Result<Response> {
     let squad = invited(&state, &token).await?;
     let Some(user) = &nav.user else {
-        return Ok(login_first(&state, &nav));
+        return Ok(login_first(&state, &nav.here));
     };
     db::join(&state.db, &squad.id, user.id).await?;
     tracing::info!(user = user.id, squad = squad.id, "joined a squad");

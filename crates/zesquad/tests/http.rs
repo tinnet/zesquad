@@ -3808,15 +3808,13 @@ async fn your_account_shows_what_is_kept_and_can_go() {
     assert_eq!(set_cookie(&r, "zesquad_user").unwrap(), "zesquad_user=");
     assert_eq!(count("SELECT COUNT(*) FROM users").await, 0);
     assert_eq!(count("SELECT COUNT(*) FROM sessions").await, 0);
-    // Without a session, the account actions only send you to log in.
-    let r = app.post_with("/account/delete", "").await;
-    assert_eq!(r.status(), StatusCode::SEE_OTHER);
-    assert!(
-        r.headers()[header::LOCATION]
-            .to_str()
-            .unwrap()
-            .starts_with("/auth/login")
-    );
+    // Without a session, the account actions only send you to log in, and back to the page:
+    // the forms' own addresses aren't pages.
+    for form in ["/account/delete", "/account/sessions/delete"] {
+        let r = app.post_with(form, "").await;
+        assert_eq!(r.status(), StatusCode::SEE_OTHER, "{form}");
+        assert_eq!(r.headers()[header::LOCATION], "/auth/login?next=%2Faccount");
+    }
 }
 
 #[tokio::test]
