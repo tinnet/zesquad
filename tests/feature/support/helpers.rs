@@ -738,20 +738,24 @@ pub fn squad_posts(id: &str) -> Vec<(String, Vec<(&'static str, &'static str)>)>
 pub async fn squad_state(db: &sqlx::SqlitePool, squad: &str) -> String {
     let id = squad.strip_prefix("/s/").unwrap();
     let rows: Vec<(String, String, Option<String>)> = sqlx::query_as(
-        "SELECT s.name || ' ' || COALESCE(s.discord_webhook, ''), COALESCE(c.char_key, ''),
-                (SELECT group_concat(tag_key) FROM character_tags t WHERE t.character_id = c.id)
-         FROM squads s LEFT JOIN characters c ON c.squad_id = s.id WHERE s.id = ? ORDER BY c.id",
+        "SELECT s.name || ' ' || COALESCE(s.discord_webhook, ''), COALESCE(a.key, ''),
+                (SELECT group_concat(t.key) FROM character_tag ct JOIN tags t ON t.id = ct.tag_id
+                 WHERE ct.character_id = c.id)
+         FROM squads s LEFT JOIN characters c ON c.squad_id = s.id
+         LEFT JOIN armory_characters a ON a.id = c.armory_character_id
+         WHERE s.id = ? ORDER BY c.id",
     )
     .bind(id)
     .fetch_all(db)
     .await
     .unwrap();
-    let colours: Vec<String> =
-        sqlx::query_scalar("SELECT tag_key || colour FROM tag_colours WHERE squad_id = ?")
-            .bind(id)
-            .fetch_all(db)
-            .await
-            .unwrap();
+    let colours: Vec<String> = sqlx::query_scalar(
+        "SELECT key || colour FROM tags WHERE squad_id = ? AND colour IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_all(db)
+    .await
+    .unwrap();
     format!("{rows:?} {colours:?}")
 }
 
