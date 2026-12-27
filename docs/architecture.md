@@ -694,14 +694,17 @@ flow, `scope=openid`): zesquad keeps the account id and BattleTag in `users`, an
 Battle.net; `/auth/callback` checks the state, swaps the code for a player token, asks
 `/userinfo`, and throws the token away.
 
-Sessions are the framework's: a random id in the
-`zesquad_session` cookie (encrypted with `APP_KEY`, HttpOnly, `SameSite=Lax`, `Secure` when
-`APP_URL` is HTTPS) and a row in `sessions` with the user, the address, the browser, the last
-page and when it was last used. Pages people only read (`routes/visitor.rs`) go on with a
-session but don't start one (`resume_session`), so link previews and crawlers don't write to the
-database. Browsers that don't send `Sec-Fetch-Site` (old ones, and any over plain HTTP) still get
-one, as their forms need its token; `Accept-Language` tells them from bots. The row has the id itself, but without `APP_KEY` the database
-alone can't make a cookie of it. Sessions end 30 days after they were last used. Next to it, the
+Sessions are the framework's: a random id in the `zesquad_session` cookie (encrypted with
+`APP_KEY`, HttpOnly, `SameSite=Lax`, `Secure` when `APP_URL` is HTTPS) and a row in `sessions`
+with the user, the address, the browser and when it was last used. Only logging in or sending a
+form starts one; pages people only read (`routes/visitor.rs`) go on with it (`resume_session`).
+`services/sessions.rs` keeps the rows, and writes one only when it changed or an hour passed: the
+framework's own driver does on every page. The row has the id itself, but without `APP_KEY` the
+database alone can't make a cookie of it. Sessions end 30 days after they were last used.
+
+A form counts as ours when the browser says so in `Sec-Fetch-Site`, or in `Origin` where it
+doesn't send that (old ones, and any over plain HTTP; `recognise_own_forms`). Otherwise it needs
+the session's token, which every form carries once there's a session. Next to it, the
 `XSRF-TOKEN` cookie lets scripts send the token that shows a form came from here. **Log out**
 ends the session, and with it both this login and the shared-password one. `/account` shows your
 BattleTag and lets you log out everywhere (every session of yours deleted) or delete your account

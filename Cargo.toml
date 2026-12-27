@@ -22,6 +22,8 @@ s3 = ["laravel-rust/s3"]
 [dependencies]
 zesquad-core = { path = "crates/zesquad-core" }
 laravel-rust = { version = "0.7.0", default-features = false, features = ["database-sqlite", "minijinja", "opentelemetry"] }
+# Compresses pages. zlib-rs takes a third of the time of its default.
+flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 httpdate = "1.0.3"
 # musl's malloc is slow under concurrent load.
 mimalloc = "0.1.52"

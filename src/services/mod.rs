@@ -10,4 +10,5 @@ pub mod guild_sync;
 mod newest;
 pub mod profiles;
 pub mod rankings;
+pub mod sessions;
 pub mod site_password;

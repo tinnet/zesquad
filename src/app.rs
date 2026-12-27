@@ -15,11 +15,12 @@ use crate::config::limits::Limits;
 use crate::config::services::BattleNet;
 use crate::config::site::Site;
 use crate::http::middleware::{
-    Page, answer_health_checks, cache_assets, drop_cookies_when_public, follow_app_url,
-    plain_cookies, require_password, share_page,
+    Page, answer_health_checks, cache_assets, drop_cookies_when_public, plain_cookies,
+    recognise_own_forms, require_password, share_page,
 };
 use crate::models::Users;
 use crate::services::battlenet_login::BattleNetLogin;
+use crate::services::sessions::Sessions;
 use crate::{links, routes, version};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
@@ -35,6 +36,8 @@ pub fn configure() -> ApplicationBuilder {
             auth.session::<Users>();
         })
         .with_services(|app| {
+            app.sessions()
+                .extend("sessions", |_| async { Ok(Sessions) });
             app.social().extend("battlenet", |config| BattleNetLogin {
                 url: config.section::<BattleNet>().oauth_url.clone(),
             });
@@ -54,9 +57,9 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, config| {
             middleware
                 .trust_proxies(&config.section::<Site>().trusted_proxies)
-                .prepend(follow_app_url)
                 .prepend(answer_health_checks)
                 .replace(plain_cookies())
+                .append(recognise_own_forms)
                 .append(layer(CompressionLayer::new()))
                 .append(cache_assets)
                 .append(drop_cookies_when_public);
@@ -90,7 +93,8 @@ pub fn configure() -> ApplicationBuilder {
             views.share("version", version::short());
             views.share("asset_version", version::asset_tag());
             views.share("page", Page::default());
-            // Forms carry a token when there's a session to check it with (see `resume_session`).
+            // Forms carry a token when there's a session to check it with. The others don't need
+            // one (see `recognise_own_forms`).
             views.minijinja(|environment| {
                 link_without_host(environment);
                 environment.add_function("csrf_field", || {
