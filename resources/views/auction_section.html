@@ -1,0 +1,177 @@
+{% extends "layouts.app" %}
+{%- import "auction_macros" as mac %}
+{% block title %}{{ title }} · {{ house_label }} · Auction house · zesquad{% endblock %}
+{#- Tables of prices: they get the room. #}
+{% block body_class %} class="wide"{% endblock %}
+{% block meta %}
+  <meta name="description" content="{{ description }}">
+  <meta property="og:title" content="{{ preview_title }}">
+  <meta property="og:description" content="{{ description }}">
+{%- endblock %}
+
+{#- A processing table's rows, `rows` (`ProcessRow`s). -#}
+{%- macro process_rows(rows) %}
+<table class="data market processing decide">
+  <colgroup><col class="col-item"><col><col><col><col></colgroup>
+  <thead>
+    <tr><th>Makes</th><th class="num">Sells for</th><th class="num">Materials</th><th class="num"><span class="col-wide">Profit over selling your materials</span><span class="col-phone">Vs selling</span></th><th class="num"><span class="col-wide">Profit, buying them</span><span class="col-phone">Bought</span></th></tr>
+  </thead>
+  <tbody>
+    {%- for row in rows %}
+    <tr>
+      <th scope="row"{% if row.item.quality %} class="q-{{ row.item.quality }}"{% endif %}>{{ mac.item(row.item) }}</th>
+      <td class="num">{{ mac.coins(row.sells) }}</td>
+      <td class="num">{{ mac.coins(row.cost) }}</td>
+      {{ mac.figure(row.own) }}
+      {{ mac.figure(row.buying) }}
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+{%- endmacro -%}
+
+{#- A table of crafts, `rows` (`CraftRow`s): reagents, the result's price, and the profit
+    each way. -#}
+{%- macro craft_rows(rows, spark) %}
+<table class="data market decide">
+  <thead>
+    <tr><th>Craft</th><th class="num">Reagents</th><th class="num">Sells for</th><th class="num"><span class="col-wide">Profit over selling your reagents</span><span class="col-phone">Vs selling</span></th><th class="num"><span class="col-wide">Profit, buying them</span><span class="col-phone">Bought</span></th></tr>
+  </thead>
+  <tbody>
+    {%- for r in rows %}
+    <tr>
+      <th scope="row"{% if r.item.quality %} class="q-{{ r.item.quality }}"{% endif %}>{{ mac.item(r.item) }}</th>
+      <td class="num">{% if r.cost %}{{ mac.coins(r.cost) }}{% else %}<span class="sub">not on sale</span>{% endif %}</td>
+      {%- if r.sells %}
+{%- set c = r.sells %}
+      {% include "auction_price_cell" %}
+      {%- else %}
+      <td class="num"><span class="sub">not on sale</span></td>
+      {%- endif %}
+      {%- if r.own %}{{ mac.figure(r.own) }}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
+      {%- if r.buying %}{{ mac.figure(r.buying) }}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+{%- endmacro -%}
+
+{% block content %}
+<h1>Auction house</h1>
+
+{#- Searching leads to the overview's results, for this house. -#}
+<form id="auction-search" method="get" action="/auctions" class="add row" role="search">
+  <label class="grow">
+    <span class="visually-hidden">Search items</span>
+    <input type="search" name="q" placeholder="Search items by name" autocomplete="off" aria-keyshortcuts="/">
+  </label>
+  {%- for k, v in keep %}
+  <input type="hidden" name="{{ k }}" value="{{ v }}">
+  {%- endfor %}
+  <button type="submit">Search</button>
+</form>
+
+{{- mac.links(sections, " auction-pages") }}
+<h2>{{ title }} <span class="house-name">· {{ house_label }}, {{ region }}</span></h2>
+{{- mac.links(filters, "") }}
+{%- if ask %}
+<p class="hint">Showing the {{ house_label }} house. Pick the house you trade in: these pages remember it.</p>
+{%- endif %}
+{%- if fresh %}
+<p class="hint fresh">{{ fresh }}</p>
+{%- endif %}
+{{- mac.hint(hint, "") }}
+{%- if pending %}
+<p class="hint">{{ pending }}</p>
+{%- endif %}
+
+{%- if empty %}
+<p class="empty">{{ empty }}</p>
+{%- else %}
+{%- if kind == "cooldowns" %}
+<div class="table-wrap">{{ craft_rows(tables, spark) }}</div>
+{%- elif kind == "potions" %}
+<nav class="segmented jump" aria-label="Sections">
+  <span class="segmented-label">Jump to</span>
+  {%- for b in tables %}
+  <a class="segment" href="#{{ b.slug }}">{{ b.name }}</a>
+  {%- endfor %}
+</nav>
+{%- for b in tables %}
+<section class="overview-list" id="{{ b.slug }}">
+  <h3>{{ b.name }}</h3>
+  <div class="table-wrap">{{ craft_rows(b.rows, spark) }}</div>
+  {%- if b.unpriced > 0 %}
+  <p class="hint">{{ b.unpriced }} more {% if b.unpriced == 1 %}has{% else %}have{% endif %} neither {% if b.unpriced == 1 %}its{% else %}their{% endif %} reagents nor {% if b.unpriced == 1 %}its{% else %}their{% endif %} result on sale here.</p>
+  {%- endif %}
+</section>
+{%- endfor %}
+{%- elif kind == "processing" %}
+<nav class="segmented jump" aria-label="Groups">
+  <span class="segmented-label">Jump to</span>
+  {%- for g in tables %}
+  <a class="segment" href="#{{ g.slug }}">{{ g.name }}</a>
+  {%- endfor %}
+</nav>
+{%- for g in tables %}
+<section class="overview-list" id="{{ g.slug }}">
+  <h3>{{ g.name }}</h3>
+  {%- if not g.rows %}
+  <p class="empty">Nothing here pays in this house right now.</p>
+  {%- else %}
+  <div class="table-wrap">{{ process_rows(g.rows) }}</div>
+  {%- endif %}
+  {%- if g.losing %}
+  <details class="losing">
+    <summary>{{ g.losing|length }} that lose{% if g.losing|length == 1 %}s{% endif %} either way</summary>
+    <div class="table-wrap">{{ process_rows(g.losing) }}</div>
+  </details>
+  {%- endif %}
+</section>
+{%- endfor %}
+{%- elif kind == "waylaid" %}
+<div class="table-wrap">
+<table class="data market decide waylaid">
+  <thead>
+    <tr>
+      {%- for h in tables.heads %}
+      <th{% if h.num %} class="num"{% endif %}{% if h.on %} aria-sort="ascending"{% endif %}>
+        {%- if h.href %}<a href="{{ h.href }}">{% endif -%}
+        {%- if h.wide == h.phone %}{{ h.wide }}{% else %}<span class="col-wide">{{ h.wide }}</span><span class="col-phone">{{ h.phone }}</span>{% endif -%}
+        {%- if h.on %} <span class="sorted" aria-hidden="true">↑</span>{% endif -%}
+        {%- if h.href %}</a>{% endif -%}
+      </th>
+      {%- endfor %}
+    </tr>
+  </thead>
+  <tbody>
+    {%- for r in tables.rows %}
+    <tr>
+      <th scope="row"{% if r.item.quality %} class="q-{{ r.item.quality }}"{% endif %}>{{ mac.item(r.item) }}</th>
+      {{ mac.figure(r.favor) }}
+      <td class="num">{% if r.empty %}{{ mac.coins(r.empty) }}{% else %}<span class="sub">not on sale</span>{% endif %}</td>
+      {%- if r.bundle %}{{ mac.figure(r.bundle) }}{% else %}<td class="num"><span class="sub">not on sale</span></td>{% endif %}
+      {%- if r.found %}{{ mac.figure(r.found) }}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
+      {%- if r.bought %}{{ mac.figure(r.bought) }}{% else %}<td class="num"><span class="sub">—</span></td>{% endif %}
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+</div>
+{%- elif kind == "material" %}
+{%- set region_h = "" %}
+{%- set led = false %}
+{%- for section in tables %}
+<section class="overview-list one-house">
+  <h3>{{ section.name }}</h3>
+  {%- for r in section.regions %}
+  {%- if r.rows %}
+  {% include "auction_price_table" %}
+  {%- endif %}
+  {%- endfor %}
+</section>
+{%- endfor %}
+{%- endif %}
+{%- endif %}
+<script src="/js/search-key.js?v={{ asset_version }}" defer></script>
+{% endblock %}

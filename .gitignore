@@ -5,6 +5,7 @@
 
 /target/
 /data/
+/storage/*.db*
 .idea/
 .vscode/
 .DS_Store

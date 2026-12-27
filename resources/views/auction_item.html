@@ -1,0 +1,444 @@
+{% extends "layouts.app" %}
+{%- import "auction_macros" as mac %}
+{% block title %}{{ head.name }} · Auction house · zesquad{% endblock %}
+{#- The auction pages are tables and charts: they get the room. #}
+{% block body_class %} class="wide"{% endblock %}
+{% block meta %}
+  <meta name="description" content="{{ preview.description }}">
+  <meta property="og:title" content="{{ head.name }}">
+  <meta property="og:description" content="{{ preview.description }}">
+{%- endblock %}
+{% block card %}
+  {{- cards.meta(page.origin ~ preview.card if page.origin, preview.alt) }}
+{%- endblock %}
+
+
+{% block content %}
+{% include "auction_item_head" %}
+
+<div id="item-view">
+{%- for k, v in head.keep %}
+<input type="hidden" form="item-search" name="{{ k }}" value="{{ v }}">
+{%- endfor %}
+
+<section class="item-head">
+  <img class="item-icon big{% if head.quality %} q-{{ head.quality }}{% endif %}" src="{{ head.icon }}" width="40" height="40" alt="">
+  <div class="grow">
+    <h1{% if head.quality %} class="q-{{ head.quality }}"{% endif %}>{{ head.name }}</h1>
+    <p class="line sub">{{ head.place }}
+      {%- if head.vendor %} · vendor {{ mac.coins(head.vendor) }}{% endif %}
+      · <a href="{{ head.wowhead }}" target="_blank" rel="external noopener">Wowhead<span aria-hidden="true"> ↗</span></a></p>
+  </div>
+</section>
+
+<div class="overview-filters">
+  {%- for f in filters %}
+  <nav class="segmented" aria-label="{{ f.label }}">
+    <span class="segmented-label">{{ f.label }}</span>
+    {%- for c in f.choices %}
+    <a href="{{ c.href }}" class="segment{% if c.on %} on{% endif %}"{% if c.on %} aria-current="page"{% endif %}
+      hx-get="{{ c.href }}" hx-select="#item-view" hx-target="#item-view" hx-swap="outerHTML" hx-push-url="true">{{ c.label }}</a>
+    {%- endfor %}
+  </nav>
+  {%- endfor %}
+</div>
+
+<dl class="stats">
+  {%- for s in stats %}
+  <div class="stat-tile"><dt>{{ s.label }}</dt><dd{% if s.class %} class="{{ s.class }}"{% endif %}>{% if s.money %}{{ mac.coins(s.money) }}{% else %}{{ s.text }}{% endif %}</dd>{% if s.about %}<dd class="note about">{{ s.about }}</dd>{% endif %}{% if s.note %}<dd class="note">{% for part in s.note %}{% if not loop.first %} {% endif %}<span>{{ part }}</span>{% endfor %}</dd>{% endif %}</div>
+  {%- endfor %}
+</dl>
+
+{#- What to list it at first: the answer; the charts after it are the evidence. #}
+<section class="panel selling">
+  <h2>Listing it</h2>
+  {%- if selling.kind == "gear" %}
+  <p class="empty">No price to suggest for gear: buyers pick each piece for its stats, not the cheapest first, so there's no queue of listings to join.</p>
+  <ul class="gear-prices">
+    {%- if not selling.cheapest %}
+    <li>On sale now (listed {{ selling.taken }}): {{ selling.more }} auction{% if selling.more != 1 %}s{% endif %}, bids only.</li>
+    {%- else %}
+    <li>Cheapest on sale now (listed {{ selling.taken }}): {% for m in selling.cheapest %}{{ mac.coins(m) }}{% if not loop.last %}, {% endif %}{% endfor %}{% if selling.more > 0 %}, and {{ selling.more }} more{% endif %}.</li>
+    {%- endif %}
+    {%- if selling.gone %}
+    <li>Auctions gone over the last two weeks asked mostly {{ mac.coins(selling.gone[0]) }}{% if selling.gone[1] != selling.gone[0] %} to {{ mac.coins(selling.gone[1]) }}{% endif %}. Some may have been cancelled rather than bought, so it's a rough guide.</li>
+    {%- endif %}
+  </ul>
+  {%- elif selling.kind == "priced" %}
+  {%- if not selling.picks %}
+  <p class="empty">Everything on sale is dearer than buyers have paid in most hours, so there's no price to suggest.</p>
+  {%- else %}
+  <div class="picks">
+    {%- for p in selling.picks %}
+    <div class="pick">
+      <p class="pace">{{ p.label }}</p>
+      <p class="price">{{ mac.coins(p.money) }}</p>
+      <p class="why">{{ p.why }}{% if p.vendor_better %} <strong>A vendor pays as much as a sale leaves after the cut: sell it there.</strong>{% endif %}</p>
+    </div>
+    {%- endfor %}
+  </div>
+  {%- endif %}
+  {%- if selling.fewer %}
+  <p class="hint fewer">{{ selling.fewer }}</p>
+  {%- endif %}
+  <div class="beside">
+  <div class="table-wrap">
+  <table class="data ladder">
+    <caption>On sale now, cheapest first (listed {{ selling.taken }})</caption>
+    <thead><tr><th class="num">Price</th><th class="num">Units</th><th class="num">Cheaper</th><th>Buyers reach it</th><th class="col-wide"></th></tr></thead>
+    <tbody>
+      {%- for line in selling.rows %}
+      {%- if line.kind == "step" %}
+      <tr{% if line.picks %} class="picked"{% endif %}><td class="num">{{ mac.coins(line.money) }}</td><td class="num">{{ line.units }}</td><td class="num">{{ line.below }}</td><td>{{ line.wait }}{% if line.picks %}<span class="sub col-phone picked-as">← {{ line.picks }}</span>{% endif %}</td><td class="col-wide picked-as">{% if line.picks %}← {{ line.picks }}{% endif %}</td></tr>
+      {%- else %}
+      <tr class="more gap"><td colspan="4">… {{ line.units }} more, {{ mac.coins(line.from) }} to {{ mac.coins(line.to) }}</td><td class="col-wide"></td></tr>
+      {%- endif %}
+      {%- endfor %}
+      {%- if selling.more > 0 %}
+      <tr class="more"><td colspan="4">and {{ selling.more }} more, dearer</td><td class="col-wide"></td></tr>
+      {%- endif %}
+    </tbody>
+  </table>
+  </div>
+  <div class="notes">
+  <p class="hint">Buyers take the cheapest first and, at one price, the newest: match a price rather than undercut it. The waits are a best case.</p>
+  <details class="method">
+    <summary>How it's worked out</summary>
+    <p class="hint">A listing sells once the units under it are bought{% if selling.per_day %}: about {{ selling.per_day }} a day here over the last two weeks{% endif %}. That's the best case: others list under or alongside you meanwhile, and go ahead. Fast waits behind up to an hour of buying, typical up to eight hours, patient up to a day, never dearer than buyers have paid in most hours.</p>
+    <p class="hint doc">In full: <a href="https://github.com/tinnet/zesquad/blob/main/docs/selling.md">how the three prices are picked and what they can't know</a>, on GitHub.</p>
+  </details>
+  </div>
+  </div>
+  {%- else %}
+  <p class="empty">Not on sale in this house now, so nothing to price against.</p>
+  {%- endif %}
+</section>
+
+<section class="panel candles">
+  <h2>Typical price, units on sale and units sold</h2>
+  {%- if chart %}
+  <div class="beside">
+  <svg class="candle-chart" viewBox="0 0 {{ chart.wide.width }} {{ chart.wide.height }}" role="img"
+    aria-label="{{ head.name }}: the median price per unit as candles over {{ span }}, with units on sale and units sold under it">
+    <g class="grid">
+      {%- for t in chart.wide.prices %}
+      <line x1="0" x2="{{ chart.wide.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
+      <text x="{{ chart.wide.label_x }}" y="{{ t.pos }}" dy="4">{{ t.text }}</text>
+      {%- endfor %}
+      <line x1="0" x2="{{ chart.wide.plot_w }}" y1="{{ chart.wide.bottom }}" y2="{{ chart.wide.bottom }}"/>
+      {%- for t in chart.wide.times %}
+      <text x="{{ t.pos }}" y="{{ chart.wide.bottom }}" dy="16" text-anchor="{{ t.anchor }}">{{ t.text }}</text>
+      {%- endfor %}
+      <line x1="0" x2="{{ chart.wide.plot_w }}" y1="{{ chart.wide.supply_bottom }}" y2="{{ chart.wide.supply_bottom }}"/>
+      <text x="{{ chart.wide.label_x }}" y="{{ chart.wide.supply_top }}" dy="9">{{ chart.on_sale }}</text>
+      {%- if chart.wide.any_sold %}
+      <text x="{{ chart.wide.label_x }}" y="{{ chart.wide.volume_top }}" dy="9">{{ chart.sold }}</text>
+      {%- endif %}
+    </g>
+    <g class="supply">
+      <path class="area" d="{{ chart.wide.supply_area }}"/>
+      <path class="line" d="{{ chart.wide.supply }}"/>
+    </g>
+    <g class="last">
+      <line x1="0" x2="{{ chart.wide.plot_w }}" y1="{{ chart.wide.last }}" y2="{{ chart.wide.last }}"/>
+      <rect x="{{ chart.wide.plot_w }}" y="{{ chart.wide.last_top }}" width="{{ chart.wide.labels_w }}" height="18" rx="3"/>
+      <text x="{{ chart.wide.label_x }}" y="{{ chart.wide.last }}" dy="4">{{ chart.wide.last_label }}</text>
+    </g>
+    {%- for b in chart.wide.bars %}
+    <g class="bar {% if b.up %}up{% else %}down{% endif %}">
+      <title>{{ chart.tips[loop.index0] }}</title>
+      <rect class="slot" x="{{ b.slot_x }}" y="0" width="{{ b.slot_w }}" height="{{ chart.wide.bottom }}"/>
+      <line x1="{{ b.x }}" x2="{{ b.x }}" y1="{{ b.wick_top }}" y2="{{ b.wick_bottom }}"/>
+      <rect class="body" x="{{ b.body_x }}" y="{{ b.body_y }}" width="{{ b.body_w }}" height="{{ b.body_h }}"/>
+      {%- if b.sold %}
+      <rect class="vol" x="{{ b.body_x }}" y="{{ b.vol_y }}" width="{{ b.body_w }}" height="{{ b.vol_h }}"/>
+      {%- endif %}
+    </g>
+    {%- endfor %}
+  </svg>
+  {#- The same for a phone, without the hover figures: a narrower plot whose labels stay readable. #}
+  <svg class="candle-chart narrow" viewBox="0 0 {{ chart.narrow.width }} {{ chart.narrow.height }}" role="img"
+    aria-label="{{ head.name }}: the median price per unit as candles over {{ span }}, with units on sale and units sold under it">
+    <g class="grid">
+      {%- for t in chart.narrow.prices %}
+      <line x1="0" x2="{{ chart.narrow.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
+      <text x="{{ chart.narrow.label_x }}" y="{{ t.pos }}" dy="4">{{ t.text }}</text>
+      {%- endfor %}
+      <line x1="0" x2="{{ chart.narrow.plot_w }}" y1="{{ chart.narrow.bottom }}" y2="{{ chart.narrow.bottom }}"/>
+      {%- for t in chart.narrow.times %}
+      <text x="{{ t.pos }}" y="{{ chart.narrow.bottom }}" dy="17" text-anchor="{{ t.anchor }}">{{ t.text }}</text>
+      {%- endfor %}
+      <line x1="0" x2="{{ chart.narrow.plot_w }}" y1="{{ chart.narrow.supply_bottom }}" y2="{{ chart.narrow.supply_bottom }}"/>
+      <text x="{{ chart.narrow.label_x }}" y="{{ chart.narrow.supply_top }}" dy="10">{{ chart.on_sale }}</text>
+      {%- if chart.narrow.any_sold %}
+      <text x="{{ chart.narrow.label_x }}" y="{{ chart.narrow.volume_top }}" dy="10">{{ chart.sold }}</text>
+      {%- endif %}
+    </g>
+    <g class="supply">
+      <path class="area" d="{{ chart.narrow.supply_area }}"/>
+      <path class="line" d="{{ chart.narrow.supply }}"/>
+    </g>
+    <g class="last">
+      <line x1="0" x2="{{ chart.narrow.plot_w }}" y1="{{ chart.narrow.last }}" y2="{{ chart.narrow.last }}"/>
+      <rect x="{{ chart.narrow.plot_w }}" y="{{ chart.narrow.last_top }}" width="{{ chart.narrow.labels_w }}" height="20" rx="3"/>
+      <text x="{{ chart.narrow.label_x }}" y="{{ chart.narrow.last }}" dy="4.5">{{ chart.narrow.last_label }}</text>
+    </g>
+    {%- for b in chart.narrow.bars %}
+    <g class="k bar {% if b.up %}up{% else %}down{% endif %}"><line x1="{{ b.x }}" x2="{{ b.x }}" y1="{{ b.wick_top }}" y2="{{ b.wick_bottom }}"/><rect class="body" x="{{ b.body_x }}" y="{{ b.body_y }}" width="{{ b.body_w }}" height="{{ b.body_h }}"/>{% if b.sold %}<rect class="vol" x="{{ b.body_x }}" y="{{ b.vol_y }}" width="{{ b.body_w }}" height="{{ b.vol_h }}"/>{% endif %}</g>
+    {%- endfor %}
+  </svg>
+  <div class="notes">
+  <p class="hint">Over {{ span }}, times in UTC: hollow green candles closed higher, solid red ones lower. Hover a candle for its figures, or show them as a table under the chart.</p>
+  <details class="method">
+    <summary>How it's worked out</summary>
+    <p class="hint">Each candle opens where the one before closed and closes at the last snapshot's median; the wicks reach the highest and lowest median in between. Under it, units on sale at each candle's end (a day's average, for days older than a week), then units sold, estimated from auctions gone between hourly dumps.</p>
+    <p class="hint doc">In full: <a href="https://github.com/tinnet/zesquad/blob/main/docs/architecture.md#an-items-page">how an item's page is made</a> and <a href="https://github.com/tinnet/zesquad/blob/main/docs/architecture.md#sales">how sales are estimated</a>, on GitHub.</p>
+  </details>
+  </div>
+  </div>
+  {#- The tooltips' figures, for keyboards, touch and screen readers. #}
+  <details class="figures">
+    <summary>Show the figures</summary>
+    <div class="table-wrap">
+    <table class="data figures">
+      <caption>{% if chart.candles > chart.figures|length %}The last {{ chart.figures|length }} of {{ chart.candles }} candles{% else %}Every candle{% endif %}, newest first</caption>
+      <thead><tr><th>Candle (UTC)</th><th class="num">Open</th><th class="num">High</th><th class="num">Low</th><th class="num">Close</th><th class="num">Lowest listing</th><th class="num">On sale</th><th class="num">Sold</th></tr></thead>
+      <tbody>
+        {%- for f in chart.figures %}
+        <tr><th scope="row">{{ f.when }}</th><td class="num">{{ mac.coins(f.open) }}</td><td class="num">{{ mac.coins(f.high) }}</td><td class="num">{{ mac.coins(f.low) }}</td><td class="num">{{ mac.coins(f.close) }}</td><td class="num">{{ mac.coins(f.lowest) }}</td><td class="num">{{ f.on_sale }}</td><td class="num">{{ f.sold }}</td></tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+    </div>
+  </details>
+  {%- else %}
+  <p class="empty">Nothing collected for this item in this house over {{ span }}.</p>
+  {%- endif %}
+</section>
+
+<section class="panel hours"{% if zone_guessed %} data-tz-guessed{% endif %}>
+  <h2>Time of day</h2>
+  {%- if hours %}
+  {%- if hours.band %}
+{%- set bw = hours.band.wide %}
+{%- set bn = hours.band.narrow %}
+  <div class="beside">
+  <svg class="hours-chart" viewBox="0 0 {{ bw.width }} {{ bw.height }}" role="img"
+    aria-label="{{ head.name }}: how far the lowest listing and the median were from the 24 hours around them at each hour of the day, in {{ zone }}, with units sold an hour under it">
+    <g class="grid">
+      {%- for t in bw.levels %}
+      <line x1="0" x2="{{ bw.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
+      <text x="{{ bw.label_x }}" y="{{ t.pos }}" dy="4">{{ t.text }}</text>
+      {%- endfor %}
+      <line class="zero" x1="0" x2="{{ bw.plot_w }}" y1="{{ bw.zero }}" y2="{{ bw.zero }}"/>
+      <line x1="0" x2="{{ bw.plot_w }}" y1="{{ bw.bottom }}" y2="{{ bw.bottom }}"/>
+      {%- for t in bw.hours %}
+      <text x="{{ t.pos }}" y="{{ bw.bottom }}" dy="16" text-anchor="{{ t.anchor }}">{{ t.text }}</text>
+      {%- endfor %}
+      {%- if hours.sold %}
+      <text x="{{ bw.label_x }}" y="{{ bw.sold_top }}" dy="9">{{ hours.sold }}</text>
+      {%- endif %}
+      {%- if hours.house %}
+      <text class="house" x="{{ bw.label_x }}" y="{{ bw.sold_top }}" dy="22">{{ hours.house }}</text>
+      {%- endif %}
+    </g>
+    <path class="band" d="{{ bw.middle_half }}"/>
+    <path class="median" d="{{ bw.median }}"/>
+    <path class="line" d="{{ bw.line }}"/>
+    {%- for s in bw.slots %}
+    <g class="hour">
+      <title>{{ hours.tips[loop.index0] }}</title>
+      <rect class="slot" x="{{ s.x }}" y="0" width="{{ s.w }}" height="{{ bw.bottom }}"/>
+      {%- if s.sold %}
+      <rect class="vol" x="{{ s.bar_x }}" y="{{ s.bar_y }}" width="{{ s.bar_w }}" height="{{ s.bar_h }}"/>
+      {%- endif %}
+    </g>
+    {%- endfor %}
+    <path class="house" d="{{ bw.house }}"/>
+  </svg>
+  <svg class="hours-chart narrow" viewBox="0 0 {{ bn.width }} {{ bn.height }}" role="img"
+    aria-label="{{ head.name }}: how far the lowest listing and the median were from the 24 hours around them at each hour of the day, in {{ zone }}, with units sold an hour under it">
+    <g class="grid">
+      {%- for t in bn.levels %}
+      <line x1="0" x2="{{ bn.plot_w }}" y1="{{ t.pos }}" y2="{{ t.pos }}"/>
+      <text x="{{ bn.label_x }}" y="{{ t.pos }}" dy="4">{{ t.text }}</text>
+      {%- endfor %}
+      <line class="zero" x1="0" x2="{{ bn.plot_w }}" y1="{{ bn.zero }}" y2="{{ bn.zero }}"/>
+      <line x1="0" x2="{{ bn.plot_w }}" y1="{{ bn.bottom }}" y2="{{ bn.bottom }}"/>
+      {%- for t in bn.hours %}
+      <text x="{{ t.pos }}" y="{{ bn.bottom }}" dy="17" text-anchor="{{ t.anchor }}">{{ t.text }}</text>
+      {%- endfor %}
+      {%- if hours.sold %}
+      <text x="{{ bn.label_x }}" y="{{ bn.sold_top }}" dy="10">{{ hours.sold }}</text>
+      {%- endif %}
+      {%- if hours.house %}
+      <text class="house" x="{{ bn.label_x }}" y="{{ bn.sold_top }}" dy="25">{{ hours.house }}</text>
+      {%- endif %}
+    </g>
+    <path class="band" d="{{ bn.middle_half }}"/>
+    <path class="median" d="{{ bn.median }}"/>
+    <path class="line" d="{{ bn.line }}"/>
+    {%- for s in bn.slots %}
+    {%- if s.sold %}
+    <rect class="vol" x="{{ s.bar_x }}" y="{{ s.bar_y }}" width="{{ s.bar_w }}" height="{{ s.bar_h }}"/>
+    {%- endif %}
+    {%- endfor %}
+    <path class="house" d="{{ bn.house }}"/>
+  </svg>
+  <div class="notes">
+  <p class="hint">Each hour of the day in {{ zone }}. Where the shaded band sits wholly under 0%, that hour is reliably cheaper to buy in; wholly over it, dearer. Hover an hour for its figures, or show them as a table under the chart.</p>
+  <details class="method">
+    <summary>How it's worked out</summary>
+    <p class="hint">Over the snapshots kept (about two weeks), every snapshot is measured against the median of the 24 hours around it, so a price drifting over the week doesn't read as a time of day. The line is the lowest listing's typical distance from that, across the days, and the band its middle half. The dashed line is the median listing's. Under it, units of this item sold an hour (estimated, see the candles), and the whole house's as a line on its own scale, for when people trade at all.</p>
+    <p class="hint doc">In full: <a href="https://github.com/tinnet/zesquad/blob/main/docs/time-of-day.md">how the time of day is read and what it can't show</a>, on GitHub.</p>
+  </details>
+  </div>
+  </div>
+  <details class="figures">
+    <summary>Show the figures</summary>
+    <div class="table-wrap">
+    <table class="data figures">
+      <caption>Each hour of the day in {{ zone }}: the lowest listing's and the median's typical distance from the 24 hours around them, with the middle half under it</caption>
+      <thead><tr><th>Hour</th><th class="num">Lowest listing</th><th class="num">Median</th><th class="num">On sale</th><th class="num">Sold an hour</th><th class="num">House sold an hour</th></tr></thead>
+      <tbody>
+        {%- for f in hours.hour_figures %}
+        <tr><th scope="row">{{ f.hour }}</th>
+          <td class="num">{{ f.lowest[0] }}{% if f.lowest[1] %}<span class="sub">{{ f.lowest[1] }}</span>{% endif %}</td>
+          <td class="num">{{ f.median[0] }}{% if f.median[1] %}<span class="sub">{{ f.median[1] }}</span>{% endif %}</td>
+          <td class="num">{{ f.on_sale }}</td><td class="num">{{ f.sold }}</td><td class="num">{{ f.house_sold }}</td></tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+    </div>
+  </details>
+  {%- endif %}
+  {%- if hours.heat %}
+{%- set hw = hours.heat.wide %}
+{%- set hn = hours.heat.narrow %}
+  <div class="beside">
+  <svg class="heatmap" viewBox="0 0 {{ hw.width }} {{ hw.height }}" role="img"
+    aria-label="{{ head.name }}: the lowest listing against the 24 hours around it, a row a day and a column an hour, in {{ zone }}">
+    <g class="grid">
+      {%- for t in hw.rows %}
+      <text x="{{ hw.label_x }}" y="{{ t.pos }}" dy="4" text-anchor="end">{{ t.text }}</text>
+      {%- endfor %}
+      {%- for t in hw.hours %}
+      <text x="{{ t.pos }}" y="{{ hw.cells_h }}" dy="16" text-anchor="middle">{{ t.text }}</text>
+      {%- endfor %}
+    </g>
+    <g transform="translate({{ hw.left }} 0)">
+      {%- for c in hw.cells %}
+      <g class="cell {{ c.class }}">
+        <title>{{ hours.heat_tips[loop.index0] }}</title>
+        <rect class="base" x="{{ c.x }}" y="{{ c.y }}" width="{{ hw.cell_w }}" height="{{ hw.cell_h }}"/>
+        <rect class="tint" x="{{ c.x }}" y="{{ c.y }}" width="{{ hw.cell_w }}" height="{{ hw.cell_h }}" fill-opacity="{{ c.strength }}" style="--s: {{ c.strength }}"/>
+      </g>
+      {%- endfor %}
+    </g>
+  </svg>
+  <svg class="heatmap narrow" viewBox="0 0 {{ hn.width }} {{ hn.height }}" role="img"
+    aria-label="{{ head.name }}: the lowest listing against the 24 hours around it, a row a day and a column an hour, in {{ zone }}">
+    <g class="grid">
+      {%- for t in hn.rows %}
+      <text x="{{ hn.label_x }}" y="{{ t.pos }}" dy="4" text-anchor="end">{{ t.text }}</text>
+      {%- endfor %}
+      {%- for t in hn.hours %}
+      <text x="{{ t.pos }}" y="{{ hn.cells_h }}" dy="17" text-anchor="middle">{{ t.text }}</text>
+      {%- endfor %}
+    </g>
+    <g transform="translate({{ hn.left }} 0)">
+      {%- for c in hn.cells %}
+      <g class="c {{ c.class }}"><rect class="base" x="{{ c.x }}" y="{{ c.y }}" width="{{ hn.cell_w }}" height="{{ hn.cell_h }}"/><rect class="tint" x="{{ c.x }}" y="{{ c.y }}" width="{{ hn.cell_w }}" height="{{ hn.cell_h }}" fill-opacity="{{ c.strength }}" style="--s: {{ c.strength }}"/></g>
+      {%- endfor %}
+    </g>
+  </svg>
+  <div class="notes">
+  <p class="hint"><span class="swatch cheap"></span> Cheaper, <span class="swatch dear"></span> dearer, full colour at {{ hours.heat_scale }} or more. A pattern that holds shows as a column; one odd day as a single row.</p>
+  <details class="method">
+    <summary>How it's worked out</summary>
+    <p class="hint">Each cell is the lowest listing at that hour of that day against the 24 hours around it. Blank cells weren't on sale, weren't collected, or are within nine hours of the first or last snapshot kept.</p>
+    <p class="hint doc">In full: <a href="https://github.com/tinnet/zesquad/blob/main/docs/time-of-day.md">how the time of day is read and what it can't show</a>, on GitHub.</p>
+  </details>
+  </div>
+  </div>
+  <details class="figures">
+    <summary>Show the figures</summary>
+    <div class="table-wrap">
+    <table class="data figures heat">
+      <caption>The lowest listing against the 24 hours around it, a row a day and a column an hour, in {{ zone }}; blank where nothing was measured</caption>
+      <thead><tr><th>Day</th>{% for hour in range(24) %}<th class="num">{{ "0" if hour < 10 }}{{ hour }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {%- for day, cells in hours.heat_figures %}
+        <tr><th scope="row">{{ day }}</th>{% for c in cells %}<td class="num">{{ c }}</td>{% endfor %}</tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+    </div>
+  </details>
+  {%- endif %}
+  {%- elif thin %}
+  <p class="empty">Not enough trade in this item in this house to read the time of day: under {{ min_auctions }} auctions on sale or {{ min_sold }} sold a day, a few sellers' or buyers' habits would pass for a pattern.</p>
+  {%- else %}
+  <p class="empty">Not enough snapshots of this item in this house yet to read the time of day.</p>
+  {%- endif %}
+</section>
+
+{%- if crafting %}
+<section class="panel crafting">
+  <h2>Crafting it</h2>
+  <p class="line sub">{{ crafting.skill }}{% if crafting.makes > 1 %} · makes {{ crafting.makes }}{% endif %}</p>
+  <div class="table-wrap">
+  <table class="data reagents">
+    <thead><tr><th>Reagent</th><th class="num">Count</th><th class="num">Each</th><th class="num">Total</th></tr></thead>
+    <tbody>
+      {%- for r in crafting.rows %}
+      <tr>
+        <th scope="row"><span class="item"><img class="item-icon{% if r.quality %} q-{{ r.quality }}{% endif %}" src="{{ r.icon }}" width="18" height="18" alt="" loading="lazy"><span class="item-text"><a href="{{ r.href }}"{% if r.quality %} class="q-{{ r.quality }}"{% endif %}>{{ r.name }}</a><span class="sub">{{ r.from }}</span></span></span></th>
+        <td class="num">{{ r.count }}</td>
+        <td class="num">{% if r.each %}{{ mac.coins(r.each) }}{% else %}not on sale{% endif %}</td>
+        <td class="num">{% if r.total %}{{ mac.coins(r.total) }}{% endif %}</td>
+      </tr>
+      {%- endfor %}
+    </tbody>
+    <tfoot>
+      <tr><th scope="row" colspan="3">Reagents</th><td class="num">{% if crafting.cost %}{{ mac.coins(crafting.cost) }}{% else %}unknown{% endif %}</td></tr>
+      <tr><th scope="row" colspan="3">Sells for (cheapest listing{% if crafting.makes > 1 %}, all {{ crafting.makes }}{% endif %})</th><td class="num">{% if crafting.sells_for %}{{ mac.coins(crafting.sells_for) }}{% else %}not on sale{% endif %}</td></tr>
+      <tr class="profit"><th scope="row" colspan="3">Profit buying the reagents</th><td class="num {% if crafting.buying %}{{ crafting.buying.class }}{% endif %}">{% if crafting.buying %}{{ crafting.buying.text }}{% if crafting.buying.money %}{{ mac.coins(crafting.buying.money) }}{% endif %}{% else %}unknown{% endif %}</td></tr>
+      <tr class="profit"><th scope="row" colspan="3">Gain over selling your own reagents</th><td class="num {% if crafting.own %}{{ crafting.own.class }}{% endif %}">{% if crafting.own %}{{ crafting.own.text }}{% if crafting.own.money %}{{ mac.coins(crafting.own.money) }}{% endif %}{% else %}unknown{% endif %}</td></tr>
+    </tfoot>
+  </table>
+  </div>
+  <p class="hint">Per craft, at what's on sale in this house now, after the auction house's cut. If you farmed the reagents, read the gain over selling them.</p>
+  <details class="method">
+    <summary>How it's worked out</summary>
+    <p class="hint">Reagents cost what buying them takes from the cheapest listing up; the product, and your own reagents, sell at the cheapest listing. The cut is 5% of each sale: Classic's, not verified on Forever. Deposits aren't counted. The cooldowns and processing pages work it out the same way.</p>
+    <p class="hint doc">In full: <a href="https://github.com/tinnet/zesquad/blob/main/docs/crafting.md">how a craft's profit is worked out and what it can't know</a>, on GitHub.</p>
+  </details>
+</section>
+{%- endif %}
+
+<h2 class="section">In every house</h2>
+<div class="table-wrap">
+<table class="data houses-now">
+  <thead>
+    <tr><th>House</th><th class="num">Typical price</th><th class="num">Lowest listing</th><th class="num">On sale</th><th class="col-wide">Snapshot</th></tr>
+  </thead>
+  <tbody>
+    {%- for h in houses %}
+    <tr{% if h.on %} class="on"{% endif %}>
+      <th scope="row"><a href="{{ h.href }}"{% if h.on %} aria-current="page"{% endif %}>{{ h.region }} <span class="faction-{{ h.faction }}">{{ h.label }}</span></a>{% if h.now %}<span class="sub col-phone">{{ h.now[3] }}</span>{% endif %}</th>
+      {%- if h.now %}
+      <td class="num">{{ mac.coins(h.now[0]) }}</td>
+      <td class="num">{{ mac.coins(h.now[1]) }}</td>
+      <td class="num">{{ h.now[2] }}</td>
+      <td class="col-wide"><span class="sub">{{ h.now[3] }}</span></td>
+      {%- else %}
+      <td class="num" colspan="4"><span class="sub">not on sale</span></td>
+      {%- endif %}
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+</div>
+</div>
+{% endblock %}

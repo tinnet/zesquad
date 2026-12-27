@@ -4,9 +4,9 @@ Crafts are priced in four places, all from `zesquad_core::crafting::RECIPES` and
 way (`crafting::price`, below), so they agree:
 
 - An item's page made by one of them has a **Crafting it** panel: the reagents, what the
-  product sells for, and the profit (laid out in `web.rs`).
+  product sells for, and the profit (`http/presenters/auctions/crafting.rs`).
 - `/auctions/cooldowns` prices each cooldown craft in the house picked, with what it comes to
-  a day over its cooldown (`web/auction_pages.rs`).
+  a day over its cooldown (`http/presenters/auctions/sections/`).
 - `/auctions/processing` asks of each processing recipe whether processing a material pays
   better than selling it as it is, in the house picked.
 - `/auctions/potions` prices each flask, potion, elixir and draught in the house picked: what
@@ -16,7 +16,7 @@ way (`crafting::price`, below), so they agree:
 
 A vendor's reagent that's never listed, such as Salt, has no item details to take its price
 from until something asks: the cooldowns and processing pages queue the ones they lack
-(`db::want_items`), and the auction task looks them up with the items seen at houses.
+(`Item::want`), and the auction task looks them up with the items seen at houses.
 
 ## The recipes
 

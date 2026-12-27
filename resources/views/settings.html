@@ -1,0 +1,146 @@
+{% extends "layouts.app" %}
+{% block title %}{% if not private %}{{ squad.name }} settings · {% endif %}zesquad{% endblock %}
+{% block meta %}
+  <meta property="og:title" content="zesquad">
+{%- endblock %}
+{% block content %}
+<section class="settings">
+  <p class="back"><a href="{{ path }}">← Back to the squad</a></p>
+  <h1>{{ squad.name }} · settings</h1>
+
+  {%- if can.configure %}
+  <h2>Name</h2>
+  <form method="post" action="{{ path }}/name" class="row">{{ csrf_field() }}
+    <label class="grow">
+      <span class="visually-hidden">Squad name</span>
+      <input name="name" value="{{ squad.name }}" required maxlength="64">
+    </label>
+    <button type="submit">Rename</button>
+  </form>
+  {%- endif %}
+
+  {%- if roster %}
+  <div id="tag-colours" class="tag-colours">
+  <h2>Tag colours</h2>
+  {%- if not (roster.typed_tags or roster.groups) %}
+  <p class="hint">Tags get colours once characters have some.</p>
+  {%- else %}
+  <p class="hint">Chips and filters show tags in these colours. Class tags start in the game's class colours.</p>
+  {% if colour_error %}<p class="error" role="alert">{{ colour_error }}</p>{% endif %}
+  {%- set typed = roster.typed_tags %}
+  {%- if typed %}
+  <h3>Your tags</h3>
+  <ul class="plain colour-list">
+    {%- for t in typed %}
+    {% include "colour_row" %}
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  {%- for group in roster.groups %}
+  <h3>{{ group.label }}</h3>
+  <ul class="plain colour-list">
+    {%- for t in group.tags %}
+    {% include "colour_row" %}
+    {%- endfor %}
+  </ul>
+  {%- endfor %}
+  {%- endif %}
+  </div>
+  {%- endif %}
+
+  {%- if invite %}
+  <h2>Invite link</h2>
+  <p class="share-label">Anyone with this link can join and edit</p>
+  <div class="share row">
+    <label class="grow">
+      <span class="visually-hidden">Invite link</span>
+      <input id="invite-link" value="{{ page.origin|default("", true) }}{{ invite }}" readonly>
+    </label>
+    <button type="button" class="quiet" data-copy="invite-link" hidden>Copy</button>
+    {%- if can.own %}
+    <form method="post" action="{{ path }}/invite/reset" onsubmit="return confirm('Make a new invite link? The old one stops working.')">{{ csrf_field() }}
+      <button type="submit" class="quiet" title="Make a new invite link; the old one stops working">Reset</button>
+    </form>
+    {%- endif %}
+  </div>
+  <p class="hint">Send it only to friends: they log in with Battle.net and join.</p>
+  {%- endif %}
+
+  {%- if can.own %}
+  <h2>Who can see it</h2>
+  <form method="post" action="{{ path }}/visibility">{{ csrf_field() }}
+    <fieldset class="plain">
+      <legend class="visually-hidden">Who can see this squad</legend>
+      {%- for v in choices %}
+      <label class="choice">
+        <input type="radio" name="visibility" value="{{ v.id }}"{% if v.id == squad.visibility %} checked{% endif %}>
+        <span><strong>{{ v.label }}</strong>
+        {%- if v.id == "private" %} · others get "not found", even with the link
+        {%- elif v.id == "unlisted" %} · they can look, not edit
+        {%- elif v.id == "public" %} · listed on <a href="/squads">Squads</a>; they can look, not edit
+        {%- endif %}</span>
+      </label>
+      {%- endfor %}
+    </fieldset>
+    <button type="submit">Save</button>
+  </form>
+  {%- endif %}
+
+  {%- if members %}
+  <h2>Members ({{ members|length }})</h2>
+  <ul class="plain members-list">
+    {%- for m in members %}
+    <li class="row">
+      <span class="grow"><strong>{{ m.battletag }}</strong>{% if m.owner %} · owner{% endif %}{% if m.you %} · you{% endif %}</span>
+      <span class="hint">joined {{ m.joined }}</span>
+      {%- if not m.owner and can.own %}
+      <form method="post" action="{{ path }}/members/{{ m.user_id }}/delete" onsubmit="return confirm('Take this member out of the squad? The invite link changes too, so they can\'t rejoin with the old one.')">{{ csrf_field() }}
+        <button type="submit" class="quiet danger">Remove</button>
+      </form>
+      {%- elif not m.owner and m.you %}
+      <form method="post" action="{{ path }}/leave" onsubmit="return confirm('Leave this squad?')">{{ csrf_field() }}
+        <button type="submit" class="quiet danger">Leave</button>
+      </form>
+      {%- endif %}
+    </li>
+    {%- endfor %}
+  </ul>
+  <p class="hint">Members see each other's BattleTags; nobody else does.</p>
+  {%- endif %}
+
+  {%- if can.configure %}
+  {%- if webhook_hint %}
+  <h2>Posting to Discord</h2>
+  <div class="row">
+    <p class="grow">New characters and level-ups go to a Discord channel (webhook {{ webhook_hint }}).</p>
+    <form method="post" action="{{ path }}/discord/delete">{{ csrf_field() }}
+      <button type="submit" class="quiet danger">Stop posting</button>
+    </form>
+  </div>
+  {%- else %}
+  <h2>Post to Discord</h2>
+  <p class="hint">
+    Post new characters and level-ups to a channel in your Discord server: in the channel's
+    settings, open Integrations, then Webhooks, make a new webhook and copy its URL.
+  </p>
+  <form method="post" action="{{ path }}/discord" class="row">{{ csrf_field() }}
+    <label class="grow">
+      <span class="visually-hidden">Discord webhook URL</span>
+      <input name="webhook" type="url" placeholder="https://discord.com/api/webhooks/…" required autocomplete="off">
+    </label>
+    <button type="submit">Start posting</button>
+  </form>
+  {%- endif %}
+  {% if discord_error %}<p class="error" role="alert">{{ discord_error }}</p>{% endif %}
+  {%- endif %}
+
+  {%- if can.own %}
+  <h2 class="danger-zone">Delete squad</h2>
+  <p class="hint">Its characters, tags, colours and members go with it, for everyone. This can't be undone.</p>
+  <form method="post" action="{{ path }}/delete" onsubmit="return confirm('Delete this squad for everyone?')">{{ csrf_field() }}
+    <button type="submit" class="quiet danger">Delete squad</button>
+  </form>
+  {%- endif %}
+</section>
+<script src="/js/share.js?v={{ asset_version }}" defer></script>
+{% endblock %}

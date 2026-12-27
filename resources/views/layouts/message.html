@@ -1,0 +1,9 @@
+{% extends "layouts.app" %}
+{% block title %}{{ self.heading() }} · zesquad{% endblock %}
+{% block content %}
+<section class="intro">
+  <h1>{% block heading %}{% endblock %}</h1>
+  <p>{% block message %}{% endblock %}</p>
+  <p><a href="/">Start a squad</a></p>
+</section>
+{% endblock %}

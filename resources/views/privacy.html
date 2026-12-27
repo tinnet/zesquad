@@ -1,0 +1,37 @@
+{% extends "layouts.app" %}
+{% block title %}Privacy · zesquad{% endblock %}
+{% block content %}
+<section class="intro prose">
+  <h1>Privacy</h1>
+  <p>zesquad keeps as little as it can. This is all of it.</p>
+
+  <h2>Every visit</h2>
+  <ul>
+    <li>A <strong>session</strong>, logged in or not: a random id in a cookie (<code>zesquad_session</code>) and, on the server, your address, your browser's name and version, the page you last opened (or go back to after logging in), whether you're logged in, and when you were last here. It's over 30 days after you last used it.</li>
+    <li>A second cookie (<code>XSRF-TOKEN</code>) that shows a form sent here came from here. It lasts as long as the session.</li>
+  </ul>
+
+  <h2>If you log in</h2>
+  <ul>
+    <li>Your <strong>Battle.net account id</strong> and <strong>BattleTag</strong>, and when you first and last logged in. Battle.net gives zesquad nothing else: no email, no name, no characters.</li>
+    <li>Which squads you started or joined, and when. Members of a squad see each other's BattleTags; nobody else does.</li>
+  </ul>
+  <p>You can log out everywhere or delete your account on <a href="/account">your account page</a>.</p>
+
+  <h2>Squads</h2>
+  <ul>
+    <li>Squads hold what people type in: a name, character names and tags. Character details come from the public Battle.net Armory.</li>
+    <li>A squad can post to a Discord channel. Then zesquad keeps that channel's webhook and sends it the names of characters who join and their new levels, nothing else.</li>
+    <li>A cookie (<code>zesquad_recent</code>) remembers which squads this browser opened, so the front page can list them. It never leaves your browser except to come back here.</li>
+  </ul>
+
+  <h2>Guilds</h2>
+  <ul>
+    <li>Opening a guild's page makes zesquad keep a copy of what the public Battle.net Armory says about it: its name, faction, and each member's name, level, class, race and rank. It's refreshed while people keep opening the page. The copy doesn't say who opened it.</li>
+  </ul>
+
+  <h2>Nothing else</h2>
+  <p>If you pick a light or dark theme in the header, a cookie (<code>zesquad_theme</code>) remembers it. Picking Auto removes it.</p>
+  <p>No ads, no trackers, no analytics. The server's logs record requests (address, page, time) to keep it running. To slow down anyone hammering it, the server also counts logins, changes and newly opened guilds per address or account, in memory only, for an hour at most. zesquad is open source: <a href="https://github.com/tinnet/zesquad">github.com/tinnet/zesquad</a>.</p>
+</section>
+{% endblock %}

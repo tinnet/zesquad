@@ -47,7 +47,9 @@ jobs:
         run: |
           mkdir -p "dist/linux-${{ matrix.docker }}"
           cp target/${{ matrix.target }}/release/zesquad "dist/linux-${{ matrix.docker }}/"
-          tar -czf "zesquad-${{ matrix.name }}.tar.gz" -C target/${{ matrix.target }}/release zesquad
+          # The binary with the views and static files it reads from the directory it runs in.
+          tar -czf "zesquad-${{ matrix.name }}.tar.gz" --exclude=public/README.md public resources/views \
+            -C target/${{ matrix.target }}/release zesquad
       - uses: actions/upload-artifact@v7.0.2
         with:
           path: zesquad-${{ matrix.name }}.tar.gz

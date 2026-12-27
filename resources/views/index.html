@@ -1,0 +1,32 @@
+{% extends "layouts.app" %}
+{% block content %}
+<section class="intro home">
+  <h1>Tools for WoW: Forever</h1>
+  <p class="lead">Keep track of the characters you play with, and see what things sell for at the auction house.</p>
+</section>
+
+<div class="home-cards">
+  <section class="home-card">
+    <h2><a href="/squads">Squads</a></h2>
+    <p>A squad is a page of the characters you play with, tagged however you like: <code>raid</code>, <code>alts</code>, <code>tank</code>. Level, class, guild, talents, gear and professions come from the Battle.net Armory and refresh every hour, and level-ups and new gear can be posted to Discord.</p>
+    <p class="actions"><a href="/squads" class="button">
+      {%- if your_squads > 0 %}Your squads ({{ your_squads }}){% else %}Start a squad{% endif %}</a>
+</p>
+  </section>
+  <section class="home-card">
+    <h2><a href="/auctions">Auction house</a></h2>
+    <p>Hourly prices for every item at the Europe and Americas auction houses: a market overview of what moved, two years of price charts, the hours an item is cheapest, what to list it at, and what crafting it costs.</p>
+    <p class="actions"><a href="/auctions" class="button">See prices</a></p>
+  </section>
+</div>
+
+<section class="example" aria-labelledby="example-title">
+  <h2 id="example-title">What a squad looks like</h2>
+  <p class="hint">{{ roster.summary }} (made-up characters)</p>
+  <ul class="members">
+    {% for m in roster.members %}
+    {% include "member" %}
+    {% endfor %}
+  </ul>
+</section>
+{% endblock %}

@@ -1,0 +1,148 @@
+{% extends "layouts.app" %}
+{%- import "auction_macros" as mac %}
+{% block title %}Auction house · zesquad{% endblock %}
+{#- The auction pages are tables and charts: they get the room. #}
+{% block body_class %} class="wide"{% endblock %}
+{% block meta %}
+  <meta name="description" content="What items sell for on WoW: Forever's auction houses, hour by hour: what's rising and falling, what sells most, and what cooldown crafts make.">
+  <meta property="og:title" content="Auction house">
+  <meta property="og:description" content="What items sell for on WoW: Forever's auction houses, hour by hour: what's rising and falling, what sells most, and what cooldown crafts make.">
+{%- endblock %}
+
+
+
+{#- One of the overview's lists: its title, its hint when it has its own, its rows. -#}
+{%- macro list(l) %}
+<section class="overview-list" id="list-{{ l.key }}">
+  <h3>{{ l.title }}</h3>
+  {{- mac.hint(l.hint, "") }}
+  {%- if not l.rows %}
+  <p class="empty">{{ l.empty }}</p>
+  {%- else %}
+  <div class="table-wrap">
+  <table class="data market">
+    <thead>
+      <tr><th>Item</th>{% for h in l.heads %}<th class="num">{{ h }}</th>{% endfor %}</tr>
+    </thead>
+    <tbody>
+      {%- for row in l.rows %}
+      <tr>
+        <th scope="row"{% if row.quality %} class="q-{{ row.quality }}"{% endif %}><span class="item"><img class="item-icon" src="{{ row.icon }}" width="18" height="18" alt="" loading="lazy"><span class="item-text">
+          <a href="{{ row.link }}">{{ row.name }}</a>
+          {%- if row.note %}<span class="sub note">{{ row.note }}</span>{% endif %}
+          {%- if row.place %}<span class="sub {{ row.place_class }}">{{ row.place }}</span>{% endif %}</span></span></th>
+        {%- for f in row.figures %}
+        <td class="num {{ f.class }}">{{ f.text }}{% if f.money %}{{ mac.coins(f.money) }}{% endif %}
+          {%- if f.sub %} <span class="sub">{{ f.sub }}</span>{% endif %}
+          {%- if f.was %} <span class="sub was">from {{ mac.coins(f.was) }}</span>{% endif %}</td>
+        {%- endfor %}
+      </tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  </div>
+  {%- if l.toggle %}
+  {#- Reloads the overview at the list without script; htmx swaps just the list in. #}
+  <p class="toggle"><a id="toggle-{{ l.key }}" href="{{ l.toggle.href }}"
+    hx-get="{{ l.toggle.get }}" hx-select="#list-{{ l.key }}" hx-target="#list-{{ l.key }}" hx-swap="outerHTML" hx-push-url="true">{{ l.toggle.label }}</a></p>
+  {%- endif %}
+  {%- endif %}
+  {%- if l.page %}
+  <p class="toggle"><a href="{{ l.page[0] }}">{{ l.page[1] }} →</a></p>
+  {%- endif %}
+</section>
+{%- endmacro -%}
+
+{% block content %}
+<h1>Auction house</h1>
+{%- if not enabled %}
+<p class="hint">Price collection is off. Set <code>AUCTIONS_ENABLED=true</code> (with the Battle.net credentials) to start it; what was collected before is shown below.</p>
+{%- endif %}
+
+<form id="auction-search" method="get" action="/auctions" class="add row" role="search"
+  hx-get="/auctions" hx-select="#prices" hx-target="#prices" hx-swap="outerHTML" hx-push-url="true"
+  hx-trigger="input changed delay:300ms from:find input[name=q], submit">
+  <label class="grow">
+    <span class="visually-hidden">Search items</span>
+    <input type="search" name="q" value="{% if results %}{{ results.query }}{% endif %}" placeholder="Search items by name" autocomplete="off" aria-keyshortcuts="/">
+  </label>
+  <button type="submit">Search</button>
+</form>
+
+<section id="prices">
+{#- The overview's filters ride along with a search, so its way back keeps them; inside
+    `#prices`, so a filter picked since is what's sent. -#}
+{%- for k, v in keep %}
+<input type="hidden" form="auction-search" name="{{ k }}" value="{{ v }}">
+{%- endfor %}
+{%- if results %}
+{%- set found = results %}
+<h2>Items matching “{{ found.query }}”</h2>
+{%- if found.regions[0].rows %}
+<p class="back"><a href="{{ found.back }}">← Market overview</a></p>
+{%- endif %}
+{%- set region_h = "h3" %}
+{% include "auction_results" %}
+{%- elif overview %}
+{#- The other auction pages, for the region and houses picked. -#}
+{{- mac.links(overview.sections, " auction-pages") }}
+<h2>Market overview</h2>
+{%- if overview.fresh %}
+<p class="hint fresh">{{ overview.fresh }}</p>
+{%- endif %}
+{#- Plain links, so they work without script; htmx swaps just the prices in, like a search. -#}
+<div class="overview-filters">
+  {%- for f in overview.filters %}
+  <nav class="segmented" aria-label="{{ f.label }}">
+    <span class="segmented-label">{{ f.label }}</span>
+    {%- for c in f.choices %}
+    <a href="{{ c.href }}" class="segment{% if c.on %} on{% endif %}"{% if c.on %} aria-current="page"{% endif %}
+      hx-get="{{ c.href }}" hx-select="#prices" hx-target="#prices" hx-swap="outerHTML" hx-push-url="true">{{ c.label }}</a>
+    {%- endfor %}
+  </nav>
+  {%- endfor %}
+</div>
+<div class="overview-grid">
+<div class="overview-pair">
+  {{- mac.hint(overview.moves.hint, " shared") }}
+  {%- for l in overview.moves.lists %}{{ list(l) }}{% endfor %}
+</div>
+{%- for l in overview.lists %}{{ list(l) }}{% endfor %}
+</div>
+{%- endif %}
+</section>
+
+{#- How collecting goes is for the curious, so it's folded away; a failing house still shows. -#}
+<details class="collecting">
+<summary>How prices are collected
+  {%- if failing > 0 %} <span class="error">· {{ failing }} house{% if failing != 1 %}s{% endif %} failing</span>{% endif %}</summary>
+{%- if enabled %}
+<p class="hint">Prices are collected from Battle.net about hourly. Snapshots are kept for two weeks, then only daily prices. Sales are estimated by matching each auction from one hourly dump to the next.</p>
+{%- endif %}
+<p class="hint doc">In full, on GitHub: <a href="https://github.com/tinnet/zesquad/blob/main/docs/architecture.md#auction-prices">how prices are collected and ranked</a>, <a href="https://github.com/tinnet/zesquad/blob/main/docs/architecture.md#sales">how sales are estimated</a> and <a href="https://github.com/tinnet/zesquad/blob/main/docs/battlenet-api.md#auction-houses">what Battle.net's auction data holds</a>.</p>
+<div class="table-wrap">
+<table class="data">
+  <thead>
+    <tr><th class="col-wide">Region</th><th>House</th><th>Last checked</th><th class="num">Snapshots</th><th class="num">Items in latest</th></tr>
+  </thead>
+  <tbody>
+    {%- for h in houses %}
+    <tr>
+      <td class="col-wide">{{ h.region }}</td>
+      <td>{{ h.label }} <span class="sub col-phone">{{ h.region }}</span><span class="sub">house {{ h.id }}</span></td>
+      <td>
+        {%- if h.checked %}{{ h.checked }}{% else %}never{% endif %}
+        {%- if h.error %}<span class="sub error">{{ h.error }}</span>{% endif %}
+      </td>
+      <td class="num">{{ h.snapshots }}{% if h.since %}<span class="sub">first {{ h.since }}</span>{% endif %}</td>
+      <td class="num">{{ h.last_items }}</td>
+    </tr>
+    {%- endfor %}
+  </tbody>
+</table>
+</div>
+<p class="hint">Item details: {{ items.forever + items.classic }} of {{ items.seen }} known ({{ items.forever }} from Forever's item data, {{ items.classic }} from Classic's), {{ items.missing }} in neither, {{ items.icons }} with icons
+{%- if items.failed > 0 %}, {{ items.failed }} not looked up yet after an error{% endif %}.</p>
+</details>
+<script src="/js/search-key.js?v={{ asset_version }}" defer></script>
+{% endblock %}

@@ -1,0 +1,65 @@
+{% import "components.cards" as cards %}
+<!doctype html>
+<html lang="en"{% if page.theme != "auto" %} data-theme="{{ page.theme }}"{% endif %}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}zesquad{% endblock %}</title>
+  {#- What a link preview (Discord, chat apps) shows. #}
+  {%- block meta %}
+  <meta name="description" content="Squads and auction prices for WoW: Forever: the characters you play with, with their Armory details, and what items sell for.">
+  <meta property="og:title" content="zesquad">
+  <meta property="og:description" content="Squads and auction prices for WoW: Forever: the characters you play with, with their Armory details, and what items sell for.">
+  {%- endblock %}
+  {%- block card %}
+  {{- cards.meta(page.origin ~ "/card.png?v=" ~ version|urlencode if page.origin else none, "zesquad: squads and auction prices for WoW: Forever") }}
+  {%- endblock %}
+  <meta property="og:site_name" content="zesquad">
+  <meta property="og:type" content="website">
+  {#- The browser's own bar: the system's colours, or the picked theme's (theme.js swaps these). #}
+  <meta name="theme-color" content="#f6f4ef" data-for="light" media="{{ {"auto": "(prefers-color-scheme: light)", "light": "all", "dark": "not all"}[page.theme] }}">
+  <meta name="theme-color" content="#15140f" data-for="dark" media="{{ {"auto": "(prefers-color-scheme: dark)", "light": "not all", "dark": "all"}[page.theme] }}">
+  <link rel="icon" href="/favicon.svg?v={{ asset_version }}" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css?v={{ asset_version }}">
+  {%- if page.forms %}
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  {%- endif %}
+  <script src="/js/htmx-2.0.11.min.js?v={{ asset_version }}" defer></script>
+  <script src="/js/slow-down.js?v={{ asset_version }}" defer></script>
+  <script src="/js/time-zone.js?v={{ asset_version }}" defer></script>
+  <script src="/js/theme.js?v={{ asset_version }}" defer></script>
+</head>
+<body{% block body_class %}{% endblock %}>
+  <header class="site">
+    <a href="/" class="brand">zesquad</a>
+    <span class="tagline">squads and auction prices for WoW: Forever</span>
+    <nav class="site-nav"><a href="/squads">Squads</a><a href="/auctions">Auction house</a></nav>
+    <div class="account">
+      {%- if page.user %}
+      <a href="/account" class="battletag" title="Your account">{{ page.user.battletag }}</a>
+      {%- elif page.login %}
+      <a href="{{ page.login_link }}" class="login">Log in with Battle.net</a>
+      {%- endif %}
+      {%- if page.user or page.password %}
+      <form method="post" action="/logout">{{ csrf_field() }}<button type="submit" class="quiet">Log out</button></form>
+      {%- endif %}
+    </div>
+    {%- if page.forms %}
+    <form method="post" action="/theme" class="theme-switch" role="group" aria-label="Colour theme">
+      {{ csrf_field() }}
+      <input type="hidden" name="next" value="{{ page.here }}">
+      {%- for theme, label in [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]] %}
+      <button type="submit" name="theme" value="{{ theme }}" class="theme-option{% if page.theme == theme %} on{% endif %}" aria-pressed="{{ page.theme == theme }}">{{ label }}</button>
+      {%- endfor %}
+    </form>
+    {%- endif %}
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer class="site">
+    <a href="/privacy">Privacy</a>
+    <a href="https://github.com/tinnet/zesquad">Source</a>
+  </footer>
+</body>
+</html>

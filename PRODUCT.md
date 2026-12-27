@@ -54,10 +54,10 @@ along from Discord. Success for auctions: a trader gets a price decision answere
 
 ## Capabilities and Constraints
 
-- Server-rendered HTML (Rust, axum, askama) with htmx as an enhancement. Every action is
+- Server-rendered HTML (Laravel for Rust, MiniJinja) with htmx as an enhancement. Every action is
   currently a plain form POST that works without JavaScript; the user has not made this a
   binding commitment, but it's how the product works today.
-- One small hand-written stylesheet (`crates/zesquad/static/style.css`); no build step for
+- One small hand-written stylesheet (`public/css/style.css`); no build step for
   front-end assets, everything embedded in the binary.
 - Regions: squads in `eu`, `us`, `tw`; auctions on EU and US houses.
 - Terminology: *squad*, *character* (`Name-Surname`), *tag*, *guild roster*, *looks* (kept
@@ -73,7 +73,7 @@ along from Discord. Success for auctions: a trader gets a price decision answere
 ## Evidence on Hand
 
 - Example squad on the front page, made-up characters only.
-- Privacy page (`templates/privacy.html`) states exactly what's stored: no ads, trackers or
+- Privacy page (`resources/views/privacy.html`) states exactly what's stored: no ads, trackers or
   analytics.
 - No testimonials, user counts or press. Don't invent any. The repo is public: never use real
   character, guild or player names anywhere, including design mocks.

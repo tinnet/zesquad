@@ -1,0 +1,60 @@
+//! The squads a browser opened lately, kept in its `zesquad_recent` cookie.
+
+use laravel::cookie::Cookie;
+use laravel::prelude::*;
+use zesquad_core::access::{Action, allows};
+use zesquad_core::recent::Recent;
+
+use crate::models::{Squad, SquadSummary};
+
+pub const COOKIE: &str = "zesquad_recent";
+
+pub fn opened(request: &Request) -> Recent {
+    request
+        .cookie(COOKIE)
+        .map_or_else(Recent::default, |cookie| Recent::parse(&cookie))
+}
+
+/// Writes `recent` back to the browser; an empty list clears the cookie.
+pub fn remember(request: &Request, response: Response, recent: &Recent) -> Response {
+    if recent.is_empty() {
+        response.without_cookie(COOKIE)
+    } else {
+        response.with_cookie(
+            Cookie::new(COOKIE, recent.to_cookie())
+                .max_age(365.days())
+                .secure(request.is_secure()),
+        )
+    }
+}
+
+/// The squads a browser opened that you aren't in but can still see.
+pub struct RecentSquads {
+    pub squads: Vec<SquadSummary>,
+    /// What to write back when some of them are gone.
+    changed: Option<Recent>,
+}
+
+impl RecentSquads {
+    pub async fn of(request: &Request, mine: &[SquadSummary]) -> laravel::Result<Self> {
+        let mut recent = opened(request);
+        let mut squads = Squad::summaries(recent.ids()).await?;
+        let gone = squads.len() < recent.ids().len();
+        recent.retain(|id| squads.iter().any(|s| s.id == id));
+        squads.retain(|s| {
+            !mine.iter().any(|m| m.id == s.id) && allows(*s.visibility, None, Action::View)
+        });
+
+        Ok(Self {
+            squads,
+            changed: gone.then_some(recent),
+        })
+    }
+
+    pub fn remember(&self, request: &Request, response: Response) -> Response {
+        match &self.changed {
+            Some(recent) => remember(request, response, recent),
+            None => response,
+        }
+    }
+}

@@ -1,3 +1,54 @@
+[package]
+name = "zesquad"
+description = "Friend squads for WoW: Forever, with characters looked up on the Battle.net Armory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+default-run = "zesquad"
+
+# Laravel's macros and CLI expect the application's library to be called `app`.
+[lib]
+name = "app"
+
+[dependencies]
+zesquad-core = { path = "crates/zesquad-core" }
+laravel-rust = { version = "0.7.0", default-features = false, features = ["database-sqlite", "minijinja", "opentelemetry", "s3"] }
+httpdate = "1.0.3"
+# musl's malloc is slow under concurrent load.
+mimalloc = "0.1.52"
+# Draws link-preview cards (SVG to PNG): text with the fonts in resources/fonts (no system fonts,
+# so the server needs none), and the JPEG item icons Blizzard serves.
+resvg = { version = "0.51.0", default-features = false, features = ["fontdb", "raster-images"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.1"
+# No git2 (libgit2): build.rs asks the git CLI, which keeps the build free of C dependencies.
+shadow-rs = { version = "2.0.0", default-features = false }
+subtle = "2"
+thiserror = "2"
+tokio = { version = "1.54.1", features = ["macros", "sync"] }
+tower-http = { version = "0.7.1", features = ["compression-gzip"] }
+tracing = "0.1.44"
+# Compresses archived auction dumps; bundles libzstd (C, like libsqlite3).
+zstd = "0.14.4"
+
+[build-dependencies]
+shadow-rs = { version = "2.0.0", default-features = false, features = ["build"] }
+
+# The black-box tests play Battle.net, Discord and a bucket, and look into the database.
+[dev-dependencies]
+axum = "0.8.9"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json", "form", "gzip", "multipart"] }
+sqlx = { version = "0.9.0", default-features = false, features = ["runtime-tokio", "sqlite", "macros"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+
+[lints]
+workspace = true
+
 [workspace]
 resolver = "3"
 members = ["crates/*"]
@@ -15,9 +66,13 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 pedantic = { level = "warn", priority = -1 }
+# Handlers, commands and jobs all return laravel::Result, which the framework turns into a
+# response or a report: saying "on database errors" on each of them tells nobody anything.
+missing_errors_doc = "allow"
+must_use_candidate = "allow"
 
 [profile.release]
-# Thin rather than full LTO: rebuilding our crates on top of cached dependencies takes ~25s
-# instead of ~80s (16 cores; CI's 4 are slower), for a binary ~20% larger (16.4 MB, not 13.8).
+# Thin rather than full LTO: rebuilding our crates on top of cached dependencies is much faster,
+# for a binary somewhat larger.
 lto = "thin"
 strip = true

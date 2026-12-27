@@ -461,7 +461,7 @@ launch. Now the path is routed: real characters return data, and unknown ones ge
   race, class, faction, guild, last login, avatar, talents, professions, gear and pets (not
   item levels, see the summary above). A 404 on the summary shows "not on
   the Armory": a typo, or a character that hasn't logged out since it was created.
-- With `ZESQUAD_AUCTIONS`, a second background job follows auction houses 110, 111, 113 and 114
+- With `AUCTIONS_ENABLED`, a second background job follows auction houses 110, 111, 113 and 114
   in EU and US (both factions, PvP and PvE). It reads both dumps of a house about hourly and
   keeps prices per item (lowest, median by units, quantity, auctions) for a week, and condensed
   per day for good. Not yet: the roleplay and Blackwater houses, item names.

@@ -1,0 +1,21 @@
+{% extends "layouts.app" %}
+{%- import "auction_macros" as mac %}
+{% block title %}{{ head.name }} · Auction house · zesquad{% endblock %}
+{#- The auction pages are tables and charts: they get the room. #}
+{% block body_class %} class="wide"{% endblock %}
+
+
+{% block content %}
+{% include "auction_item_head" %}
+
+<div id="item-view">
+{%- for k, v in head.keep %}
+<input type="hidden" form="item-search" name="{{ k }}" value="{{ v }}">
+{%- endfor %}
+{#- The page's heading now: what was searched for, with the way back to the item. -#}
+<h1>Items matching “{{ found.query }}”</h1>
+<p class="back"><a href="{{ head.here }}">← Back to {{ head.name }}</a></p>
+{%- set region_h = "h2" %}
+{% include "auction_results" %}
+</div>
+{% endblock %}

@@ -1,0 +1,140 @@
+{#- One character's row in a roster, `m`: who they are at a glance, the rest behind Details.
+    Read-only rosters (the front page's example) leave out the forms and links. #}
+{%- set base = roster.base %}
+<li class="member class-{{ m.class_key }}{% if m.unresolved %} unresolved{% endif %}" id="member-{{ m.id }}">
+  <span class="portrait">{% if m.avatar_url %}<img src="{{ m.avatar_url }}" alt="" width="40" height="40" loading="lazy">{% endif %}</span>
+  <div class="who">
+    <div class="title-line">
+      <h2 class="name">{% if m.link %}<a href="{{ m.link }}">{{ m.name }} <span class="surname">{{ m.surname }}</span></a>{% else %}{{ m.name }} <span class="surname">{{ m.surname }}</span>{% endif %}</h2>
+      {%- if m.guild %}
+      {% if m.guild_link %}<a href="{{ m.guild_link }}" class="guild" title="{{ m.guild }}">&lt;{{ m.guild }}&gt;</a>{% else %}<span class="guild" title="{{ m.guild }}">&lt;{{ m.guild }}&gt;</span>{% endif %}
+      {%- endif %}
+    </div>
+    {% if m.has_profile %}
+    <p class="line">
+      {%- if m.level is not none %}<span class="level">Level {{ m.level }}</span>{% endif %}
+      {%- if m.race %} {% if m.link and m.race_slug %}<a href="{{ roster.base }}?tag={{ m.race_slug }}{{ roster.sort_suffix }}" class="word">{{ m.race }}</a>{% else %}{{ m.race }}{% endif %}{% endif %}
+      {%- if m.class %} {% if m.link and m.class_slug %}<a href="{{ roster.base }}?tag={{ m.class_slug }}{{ roster.sort_suffix }}" class="word class">{{ m.class }}</a>{% else %}<span class="class">{{ m.class }}</span>{% endif %}{% endif %}
+      {%- if m.faction %} {% if m.link and m.faction_slug %}<a href="{{ roster.base }}?tag={{ m.faction_slug }}{{ roster.sort_suffix }}" class="faction {{ m.faction }}">{{ m.faction }}</a>{% else %}<span class="faction {{ m.faction }}">{{ m.faction }}</span>{% endif %}{% endif %}
+      {%- if m.level_gain is not none %} <span class="gain" title="Levels gained in the last 7 days">+{{ m.level_gain }} level{% if m.level_gain != 1 %}s{% endif %} this week</span>{% endif %}
+    </p>
+    {% endif %}
+    {% if m.status == "not_found" %}
+    <p class="line status">Not on the Armory: check the spelling{% if roster.editable %} (fix it under Details){% endif %}, or log the character out once so Battle.net publishes it.</p>
+    {% elif m.status == "failed" %}
+    <p class="line status">Couldn't reach the Armory{% if m.checked %} ({{ m.checked }}){% endif %}{% if m.has_profile %}, so this is what it said before{% endif %}; trying again soon.</p>
+    {% elif m.status == "pending" %}
+    {% if roster.armory_enabled %}<p class="line status">{% if m.has_profile %}Updating from{% else %}Looking up on{% endif %} the Armory…</p>{% endif %}
+    {% endif %}
+  </div>
+
+  {%- set typed = m.typed_tags %}
+  {%- if typed %}
+  <div class="tags">
+    {%- for c in typed %}
+    {% if not roster.editable %}
+    <span class="chip tag{{ c.class }}" style="{{ c.style }}">{{ c.label }}</span>
+    {% else %}
+    <form method="post" action="{{ base }}/characters/{{ m.id }}/tags/{{ c.slug }}/delete" class="chip tag{{ c.class }}" style="{{ c.style }}"
+      hx-post="{{ base }}/characters/{{ m.id }}/tags/{{ c.slug }}/delete" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button">{{ csrf_field() }}
+      <input type="hidden" name="filter" value="{{ roster.filter|default("", true) }}"><input type="hidden" name="sort" value="{{ roster.sort }}">
+      <a href="{{ roster.base }}?tag={{ c.slug }}{{ roster.sort_suffix }}">{{ c.label }}</a>
+      <button type="submit" class="x" aria-label="Remove tag {{ c.label }}">×</button>
+    </form>
+    {% endif %}
+    {%- endfor %}
+  </div>
+  {%- endif %}
+
+  <p class="seen">
+    {%- if m.last_login %}<span>played {{ m.last_login }}</span>{% endif %}
+    {%- if m.has_profile %}{% if m.checked %}<span class="checked" title="When the Armory last answered; Battle.net updates a character when it logs out">updated {{ m.checked }}</span>{% endif %}{% endif -%}
+  </p>
+
+  {%- set details = m.details %}
+  {% if roster.editable or m.has_details or details or m.armory_link %}
+  {%- set row_error = roster.form.row_error if roster.form.row_error and roster.form.row_error.id == m.id else none %}
+  <details class="more"{% if row_error %} open{% endif %}>
+    <summary><span>Details</span><span class="visually-hidden"> for {{ m.name }} {{ m.surname }}</span></summary>
+    <div class="more-body">
+      {%- set ruleset = m.ruleset %}
+      {% if details or ruleset or m.armory_link %}
+      <p class="line sub">
+        {%- if details %}Talents {{ details }}{% endif %}
+        {%- if ruleset %} <span class="ruleset" title="Ruleset">{{ ruleset }}</span>{% endif %}
+        {%- if m.armory_link %}{% if details or ruleset %} · {% endif %}<a href="{{ m.armory_link }}" class="armory" target="_blank" rel="external noopener" title="This character on Blizzard's Armory">Armory<span aria-hidden="true"> ↗</span></a>{% endif -%}
+      </p>
+      {% endif %}
+      {#- With a character page, gear and professions are there, not here twice. #}
+      {% if m.link %}
+      <p class="line"><a href="{{ m.link }}">Gear, professions and history<span aria-hidden="true"> →</span></a></p>
+      {% else %}
+      {% if m.pets %}
+      <h3>Pets</h3>
+      <ul class="plain">
+        {% for p in m.pets %}<li>{{ p.name }}{% if p.creature %} ({{ p.creature }}){% endif %}{% if p.level is not none %}, level {{ p.level }}{% endif %}{% if p.active %} · active{% endif %}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      {% if m.professions %}
+      <h3>Professions</h3>
+      <ul class="plain">
+        {% for p in m.professions %}<li>{{ p.name }} {{ p.skill }}/{{ p.max }}</li>{% endfor %}
+      </ul>
+      {% endif %}
+      {% if m.gear %}
+      <h3>Gear</h3>
+      <table class="gear">
+        {% for i in m.gear %}<tr><th scope="row">{{ i.slot }}</th><td class="q-{{ i.quality }}">{% if i.url %}<a href="{{ i.url }}" target="_blank" rel="external noopener" title="On Wowhead">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</td><td class="num">{% if i.level is not none %}{{ i.level }}{% endif %}</td></tr>{% endfor %}
+      </table>
+      {% endif %}
+      {% endif %}
+
+      {% if roster.editable %}
+      {%- if m.unresolved %}
+      {%- set name_error = row_error if row_error and row_error.field == "name" else none %}
+      <form method="post" action="{{ base }}/characters/{{ m.id }}/name" class="fix-name row"
+        hx-post="{{ base }}/characters/{{ m.id }}/name" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button">{{ csrf_field() }}
+        <input type="hidden" name="filter" value="{{ roster.filter|default("", true) }}"><input type="hidden" name="sort" value="{{ roster.sort }}">
+        <label class="grow"><span class="fix-label">Fix the name; the tags stay</span>
+          <input name="character" placeholder="Name-Surname" autocomplete="off" required
+            value="{% if name_error %}{{ name_error.input }}{% else %}{{ m.name }}-{{ m.surname }}{% endif %}"
+            {%- if name_error %} aria-invalid="true" aria-describedby="name-error-{{ m.id }}" autofocus{% endif %}>
+        </label>
+        <button type="submit" class="quiet">Look up</button>
+      </form>
+      {%- if name_error %}
+      <p class="error" role="alert" id="name-error-{{ m.id }}">{{ name_error.message }}</p>
+      {%- endif %}
+      {%- endif %}
+      {%- set tags_error = row_error if row_error and row_error.field == "tags" else none %}
+      <div class="manage">
+        <form method="post" action="{{ base }}/characters/{{ m.id }}/tags" class="add-tag"
+          hx-post="{{ base }}/characters/{{ m.id }}/tags" hx-target="#roster" hx-swap="outerHTML">{{ csrf_field() }}
+          <input type="hidden" name="filter" value="{{ roster.filter|default("", true) }}"><input type="hidden" name="sort" value="{{ roster.sort }}">
+          <input name="tags" placeholder="Add tags, comma-separated" aria-label="Add tags to {{ m.name }}" autocomplete="off" required
+            {%- if tags_error %} value="{{ tags_error.input }}" aria-invalid="true" aria-describedby="tags-error-{{ m.id }}" autofocus{% endif %}>
+          {%- if tags_error %}
+          <p class="error" role="alert" id="tags-error-{{ m.id }}">{{ tags_error.message }}</p>
+          {%- endif %}
+        </form>
+        <div class="actions">
+          {% if roster.armory_enabled %}
+          <form method="post" action="{{ base }}/characters/{{ m.id }}/refresh"
+            hx-post="{{ base }}/characters/{{ m.id }}/refresh" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button">{{ csrf_field() }}
+            <input type="hidden" name="filter" value="{{ roster.filter|default("", true) }}"><input type="hidden" name="sort" value="{{ roster.sort }}">
+            <button type="submit" class="quiet" title="{% if m.checked %}checked {{ m.checked }}{% endif %}">Refresh</button>
+          </form>
+          {% endif %}
+          <form method="post" action="{{ base }}/characters/{{ m.id }}/delete"
+            hx-post="{{ base }}/characters/{{ m.id }}/delete" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button"
+            hx-confirm="Remove {{ m.name }} {{ m.surname }} from the squad?">{{ csrf_field() }}
+            <input type="hidden" name="filter" value="{{ roster.filter|default("", true) }}"><input type="hidden" name="sort" value="{{ roster.sort }}">
+            <button type="submit" class="quiet danger">Remove</button>
+          </form>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+  </details>
+  {% endif %}
+</li>

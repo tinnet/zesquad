@@ -5,7 +5,8 @@
 ```sh
 just setup                 # mise install (Rust, just, lefthook, betterleaks, git-cliff) + git hooks
 cp .env.example .env       # add Battle.net client credentials (optional for most work)
-just run                   # http://127.0.0.1:8080, database in data/
+cargo run -- key:generate  # writes APP_KEY to .env
+just run                   # http://localhost:8000, database in storage/
 ```
 
 `just` lists every task.
@@ -13,7 +14,7 @@ just run                   # http://127.0.0.1:8080, database in data/
 ## Tests
 
 - `just test`: unit and property tests in `zesquad-core`, and black-box HTTP tests in
-  `crates/zesquad/tests/http.rs`. Those start the real app on a random port with a temporary
+  `tests/feature/`. Those start the real app on a random port with a temporary
   database and a fake Battle.net in the same process, serving the made-up character in
   `crates/zesquad-core/fixtures/`. No network needed.
 - `just network-test`: calls the real API with `.env`'s credentials. Set
@@ -67,10 +68,11 @@ signed tag. `.github/workflows/release.yml` then:
 1. builds `x86_64-unknown-linux-musl` and `aarch64-unknown-linux-musl` on native runners and
    runs CI's smoke test on them, plus a check that `zesquad --version` prints the tag's version
    (shadow-rs reads it from git);
-2. publishes `zesquad-linux-<arch>.tar.gz`, `SHA256SUMS` and build provenance as a GitHub
+2. publishes `zesquad-linux-<arch>.tar.gz` (the binary, `public/` and `resources/views/`), `SHA256SUMS` and build provenance as a GitHub
    release with the git-cliff notes;
 3. pushes `ghcr.io/tinnet/zesquad:<version>` and `:latest` for amd64 and arm64. The
-   `Dockerfile` only copies the prebuilt binaries onto distroless.
+   `Dockerfile` only copies the prebuilt binaries, `public/` and `resources/views/` onto
+   distroless.
 
 `Cargo.toml`'s `version` stays `0.1.0`; untagged builds report `dev`.
 

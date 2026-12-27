@@ -1,0 +1,91 @@
+{%- set base = roster.base -%}
+<section id="roster"{% if roster.total > 0 %} class="has-members"{% endif %}
+  {#- The poll swaps the whole section, so it waits while someone is typing into it or has a
+      character's Details open, which the swap would close. Inputs inside Details count only
+      through that: the name fix comes filled in. #}
+  {%- if roster.polling %} hx-get="{{ base }}/roster{{ roster.query }}" hx-swap="outerHTML"
+    hx-trigger="every 3s [!this.querySelector('input:not([type=hidden]):focus, input:not([type=hidden]):not(:placeholder-shown):not(details *), details.more[open]')]"{% endif %}>
+  {#- Adding: on a phone it goes below the characters, once there are some. #}
+  <div class="adding">
+  {%- if roster.editable %}
+  <form method="post" action="{{ base }}/characters" class="add row"
+    hx-post="{{ base }}/characters" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button">{{ csrf_field() }}
+    <input type="hidden" name="filter" value="{{ roster.filter|default("", true) }}"><input type="hidden" name="sort" value="{{ roster.sort }}">
+    <label class="grow">
+      <span class="visually-hidden">Character</span>
+      <input name="character" value="{{ roster.form.character_input }}" placeholder="Name-Surname" required autocomplete="off"
+        {%- if roster.form.error_on == "character" %} aria-invalid="true" aria-describedby="add-error"{% endif %}>
+    </label>
+    <label class="grow">
+      <span class="visually-hidden">Tags</span>
+      <input name="tags" value="{{ roster.form.tags_input }}" placeholder="tags (optional), e.g. raid, tank" autocomplete="off"
+        {%- if roster.form.error_on == "tags" %} aria-invalid="true" aria-describedby="add-error"{% endif %}>
+    </label>
+    <button type="submit">Add</button>
+  </form>
+  {%- else %}
+  <p class="hint">Ask a member for the invite link to edit.</p>
+  {%- endif %}
+  {% if roster.form.error %}<p class="error" role="alert" id="add-error">{{ roster.form.error }}</p>{% endif %}
+  {% if roster.form.added %}<p class="notice" role="status">Added {{ roster.form.added }}.{% if roster.armory_enabled %} Looking them up on the Armory.{% endif %}</p>{% endif %}
+  {% if not roster.armory_enabled %}<p class="hint">Armory lookups are off on this server, so only names and tags are shown.</p>{% endif %}
+  </div>
+
+  {% if roster.typed_tags or roster.groups %}
+  <div class="filters">
+    <div class="filter-row">
+      <nav class="filter-tags" aria-label="Filter by tag">
+        <a href="{{ roster.all_link }}" class="chip{% if not roster.filter %} on{% endif %}">all</a>
+        {%- for t in roster.typed_tags %}
+        <a href="{{ roster.base }}?tag={{ t.slug }}{{ roster.sort_suffix }}" class="chip{{ t.class }}{% if roster.filter == t.key %} on{% endif %}" style="{{ t.style }}">{{ t.label }}</a>
+        {%- endfor %}
+      </nav>
+      {%- if roster.editable %}
+      <a href="{{ base }}/settings#tag-colours" class="colours-link">Tag colours</a>
+      {%- endif %}
+    </div>
+    {%- set groups = roster.groups %}
+    {%- if groups %}
+    <details class="more-filters"{% if roster.filtering_by_auto %} open{% endif %}>
+      <summary>From the Armory: {{ roster.groups_label }}</summary>
+      <nav aria-label="Filter by the Armory's tags">
+      <dl class="filter-groups">
+        {%- for group in groups %}
+        <div>
+          <dt>{{ group.label }}</dt>
+          <dd>
+            {%- for t in group.tags %}
+            <a href="{{ roster.base }}?tag={{ t.slug }}{{ roster.sort_suffix }}" class="chip{{ t.class }}{% if roster.filter == t.key %} on{% endif %}" style="{{ t.style }}">{{ t.label }}</a>
+            {%- endfor %}
+          </dd>
+        </div>
+        {%- endfor %}
+      </dl>
+      </nav>
+    </details>
+    {%- endif %}
+  </div>
+  {% endif %}
+
+  {% if roster.total > 0 %}
+  <div class="overview row">
+    <p class="summary grow">{{ roster.summary }}</p>
+    <nav class="sorts segmented" aria-label="Sort by">
+      <span class="segmented-label" aria-hidden="true">Sort</span>
+      {%- for s in roster.sorts %}
+      <a href="{{ s.link }}" class="segment{% if s.on %} on{% endif %}"{% if s.on %} aria-current="true"{% endif %}>{{ s.label }}</a>
+      {%- endfor %}
+    </nav>
+  </div>
+  {% endif %}
+
+  {% if not roster.members %}
+  <p class="empty">{% if roster.filter %}No one has that tag.{% else %}No characters yet.{% if roster.editable %} Add the first one above.{% endif %}{% endif %}</p>
+  {% else %}
+  <ul class="members">
+    {% for m in roster.members %}
+    {% include "member" %}
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>

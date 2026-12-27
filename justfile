@@ -26,9 +26,9 @@ lint:
     cargo clippy --workspace --all-targets -- -D warnings
     for f in docs/*.md; do merman-cli lint "$f" >/dev/null || exit 1; done
 
-# Serve the app on http://127.0.0.1:8080 with a database in data/
-run *args:
-    cargo run --quiet -- serve {{ args }}
+# Serve the app on http://localhost:8000 with a database in storage/; needs .env
+run:
+    cargo run --quiet -- start
 
 # GET a Battle.net API path with the app token and print the response, e.g. `just api /data/wow/region/index dynamic-forever-eu`
 api path namespace="profile-forever-eu":

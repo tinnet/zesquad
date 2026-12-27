@@ -1,0 +1,31 @@
+{% extends "layouts.app" %}
+{% block title %}Your account · zesquad{% endblock %}
+{% block content %}
+<section class="intro">
+  <h1>Your account</h1>
+  <p>You're logged in with Battle.net as <strong>{{ page.user.battletag }}</strong>, since {{ joined }}.</p>
+  <p class="hint">zesquad keeps your Battle.net account id and BattleTag, and nothing else about you. See <a href="/privacy">privacy</a>.</p>
+
+  <h2>Sessions</h2>
+  <p>Logged in somewhere you shouldn't be? This logs you out on every device, this one too.</p>
+  <form method="post" action="/account/sessions/delete">
+    {{ csrf_field() }}
+    <button type="submit" class="quiet">Log out everywhere</button>
+  </form>
+
+  <h2>Delete your account</h2>
+  <p>Removes your account id and BattleTag from zesquad, and takes you out of every squad you're in.</p>
+  {%- if owned %}
+  <p>Squads you own:</p>
+  <ul>
+    {%- for s in owned %}
+    <li><a href="/s/{{ s.squad_id }}">{{ s.name }}</a>: {% if s.heir_battletag %}goes to <strong>{{ s.heir_battletag }}</strong>, who's been in it longest{% else %}<strong>deleted</strong>, with its characters, since nobody else is in it{% endif %}</li>
+    {%- endfor %}
+  </ul>
+  {%- endif %}
+  <form method="post" action="/account/delete" onsubmit="return confirm('Delete your zesquad account?')">
+    {{ csrf_field() }}
+    <button type="submit" class="quiet danger">Delete my account</button>
+  </form>
+</section>
+{% endblock %}

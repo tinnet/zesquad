@@ -1,0 +1,110 @@
+use laravel::Application;
+use laravel::cookie::EncryptCookies;
+use laravel::foundation::{ApplicationBuilder, Host};
+use laravel::http::layer;
+use laravel::prelude::*;
+use laravel::rate_limit::TooManyAttempts;
+use tower_http::compression::CompressionLayer;
+use zesquad_core::limit::wait_text;
+use zesquad_core::theme;
+
+use crate::config::auctions::Auctions;
+use crate::config::services::BattleNet;
+use crate::config::site::Site;
+use crate::http::handlers::auctions::HOUSE_COOKIE;
+use crate::http::middleware::{
+    Page, cache_assets, drop_cookies_when_public, require_password, share_page,
+};
+use crate::http::recent;
+use crate::models::Users;
+use crate::services::armory::refresh_armory;
+use crate::services::auctions::follow_auctions;
+use crate::services::battlenet_login::BattleNetLogin;
+use crate::services::guild_sync::refresh_guilds;
+use crate::{routes, version};
+
+laravel::db::migrations!(fn migrations = "database/migrations");
+
+pub fn configure() -> ApplicationBuilder {
+    Application::configure()
+        .with_migrations(migrations())
+        .with_logging(|logging, _| {
+            // Strangers don't get to pick our trace ids or what's sampled.
+            logging.continue_incoming_traces(false);
+        })
+        .with_auth(|auth, _| {
+            auth.session::<Users>();
+        })
+        .with_services(|app| {
+            app.social().extend("battlenet", |config| BattleNetLogin {
+                url: config.section::<BattleNet>().oauth_url.clone(),
+            });
+        })
+        .with_routing(|routing, _| {
+            routing.web(routes::web::routes).health("/healthz");
+        })
+        .with_middleware(|middleware, config| {
+            middleware
+                .trust_proxies(&config.section::<Site>().trusted_proxies)
+                // Scripts read and write the first two; the others are no secret, and browsers
+                // already have them.
+                .replace(EncryptCookies::except([
+                    theme::COOKIE,
+                    "zesquad_tz",
+                    recent::COOKIE,
+                    HOUSE_COOKIE,
+                ]))
+                .append(layer(CompressionLayer::new()))
+                .append(cache_assets)
+                .append(drop_cookies_when_public);
+            middleware.web(|web| {
+                web.append(require_password).append(share_page);
+            });
+        })
+        .with_errors(|errors, _| {
+            errors.render(|limited: &TooManyAttempts, _, status| {
+                let seconds = limited.retry_after().as_secs();
+                let page = view("errors.429", data! { wait => wait_text(seconds) });
+
+                Some((status, page).with_header("retry-after", seconds))
+            });
+            // htmx doesn't swap a 403, but it does follow HX-Refresh on a 200: the reload shows
+            // the page as this person may see it (their session ended, or their membership).
+            errors.respond(|response, _, request| {
+                if response.status() == 403 && request.header("hx-request").is_some() {
+                    Response::new("").with_header("hx-refresh", "true")
+                } else {
+                    response
+                }
+            });
+        })
+        .with_ticks(|ticks, config| {
+            // Whatever is added or asked for in between is looked up at once.
+            ticks
+                .every(1.minute(), refresh_armory)
+                .immediately()
+                .name("refresh-armory")
+                .when(Host::is_server);
+            ticks
+                .every(1.minute(), refresh_guilds)
+                .immediately()
+                .name("refresh-guilds")
+                .when(Host::is_server);
+            if config.section::<Auctions>().enabled && config.section::<BattleNet>().is_enabled() {
+                ticks
+                    .every(1.minute(), follow_auctions)
+                    .immediately()
+                    .name("follow-auctions")
+                    .when(Host::is_server);
+            }
+        })
+        .with_views(|views, _| {
+            views.share("version", version::short());
+            views.share("asset_version", version::asset_tag());
+            views.share("page", Page::default());
+        })
+}
+
+pub fn create() -> Application {
+    configure().create()
+}

@@ -8,10 +8,12 @@
   the tags and tag colours that come from it; the auction houses followed and turning their
   dumps into prices per item and per day.
   Parsing is lenient because Forever's responses are undocumented.
-- `zesquad`: the binary. `cli` (clap, every option also an env var), `db` (sqlx + SQLite, all
-  queries), `armory` (Battle.net client), `sync` (background refresh), `auctions` (background
-  auction prices), `web` (axum handlers,
-  askama templates), `assets` (CSS and htmx embedded with rust-embed).
+- `zesquad`: the binary, a Laravel for Rust app at the repo's root. `src/app.rs` puts it
+  together; `routes/web.rs` lists the pages, `http/` has their handlers, middleware and
+  presenters (what a view shows), `models/` the queries (SQLite), `services/` everything longer
+  or in the background (the Battle.net client, the syncs, cards), `console/` the commands and
+  `config/` every setting, read from the environment. Views are MiniJinja templates in
+  `resources/views/`, CSS and scripts are in `public/`; both ship next to the binary.
 
 ## Data
 
@@ -32,7 +34,7 @@ erDiagram
 
 - A squad has a region (`eu`, `us`, `tw`), picked when it's made and fixed after; its characters
   are looked up there, with that region's host, namespace and locale. Squads from before
-  regions took their characters' region, or `ZESQUAD_BNET_REGION` when empty.
+  regions took their characters' region, or `SITE_REGION` when empty.
 - A character belongs to one squad; the same character in two squads is two rows.
 - `armory` holds one row per `(region, char_key)`, shared by every squad with that character, so
   each character is fetched once. Rows for characters no squad has any more are kept but not
@@ -71,7 +73,7 @@ at later. Unchanged refreshes add nothing, but the summary changes on every logi
 (`last_login_timestamp`), so it's most of the rows. Snapshots have no foreign key to `armory`
 and stay when a character leaves every squad. The migration seeded them with the documents
 stored at the time. Nothing reads them yet except the Discord gear posts, which ask for every
-item id a character was seen wearing (`db::worn_items`).
+item id a character was seen wearing (`ArmoryCharacter::worn_items`).
 
 Renders are kept the same way, in `armory_renders`: the full-body render cropped to the
 character (see the Discord section), a PNG of about 100 KB, with the level at the time.
@@ -104,18 +106,18 @@ level, class and race (as ids, named in `zesquad_core::guild`). Members aren't l
 one: that would be 5-6 requests each, 4,000 or more for a big guild. Battle.net sends the
 whole roster at once, even 800 members (about 650 KB).
 
-The first time anyone opens a guild it's added to `guilds` as pending and the Armory sync is
-woken; the page polls itself (htmx, `hx-select`) until it's there. Opening guilds nobody opened
-before counts towards a limit of its own (10 an hour per client), so links can't make the
-server fetch any number of guilds. After that the sync refreshes a guild like a character
-(same interval and `refresh::is_due`), but only while someone opened its page in the last 7
-days (`viewed_at`, written at most hourly). A 404 on the guild shows "not on the Armory" with a
+The first time anyone opens a guild it's added to `guilds` as pending and fetched right away in
+the background; the page polls itself (htmx, `hx-select`) until it's there. Opening guilds
+nobody opened before counts towards a limit of its own (10 an hour per client), so links can't
+make the server fetch any number of guilds. After that `guild_sync`, a task apart from the
+characters' that runs every minute, refreshes a guild like a character (same interval and
+`refresh::is_due`), but only while someone opened its page in the last 7 days (`viewed_at`, written at most hourly). A 404 on the guild shows "not on the Armory" with a
 404 status, and links to the same slug in the other regions. Until the Armory has named the
 guild, the page is titled with a guess from the slug (`Slug::name_guess`: `order-of-the-lantern`
 is "Order of the Lantern"), marked as from the link.
 
 The roster is parsed once per fetch, off the async threads, and kept in memory
-(`db::GuildCache`, the same kind of cache as the characters'). Searching, the filters (class,
+(`guild_rosters`, the same kind of cache as the characters'). Searching, the filters (class,
 level band: 60 or levelling, and rank number), sorting (rank, name, level) and paging are
 `zesquad_core::guild::page`, done per request on the parsed roster: every word typed has to
 appear in `name surname`. Ranks are numbers only, 0 the guild master: the roster doesn't name
@@ -127,7 +129,7 @@ roster (tied to the form with `form=`), so they're swapped in with it.
 
 ## Auction prices
 
-With `ZESQUAD_AUCTIONS` (and credentials), a second task follows the big PvP and PvE houses of
+With `AUCTIONS_ENABLED` (and credentials), a second task follows the big PvP and PvE houses of
 both factions in EU and US (`zesquad_core::auctions::HOUSES`; the rest is a TODO there). It runs
 apart from the Armory sync so a 50 MB dump never delays a character. Every minute it goes
 through the houses:
@@ -175,7 +177,7 @@ lightness as well as colour (gold a full coin, silver a ring, copper a smaller d
 their letters are there for screen readers and copying. A search made from a filtered overview
 puts the filtered houses first in each table, underlined, and the overview's region first; one
 made from an item's page leads with the house it was on. `/` jumps to the search box and Escape
-empties it (`static/search-key.js`); without script it's a plain form.
+empties it (`public/js/search-key.js`); without script it's a plain form.
 
 Each list and chart on the auction pages has a hint that says in a sentence how to read it;
 how it's worked out (thresholds, estimates, caveats) is folded under it in a native
@@ -266,7 +268,7 @@ check; the house's snapshots stay.
 
 ### Cooldowns, processing, potions, Waylaid crates and materials
 
-More pages hang off `/auctions` (`web/auction_pages.rs`), linked from a row above the
+More pages hang off `/auctions` (`http/presenters/auctions/sections/`), linked from a row above the
 overview and from each other. Each shows one house: a character trades in one house and can't
 move its materials to another, so the pages answer for that house rather than compare houses.
 Visitors switch house with the Region and House links (`?region=&faction=&ruleset=`); the
@@ -331,7 +333,7 @@ their notes beside them.
   weekly (from Monday) over two years. Each opens at the close before, closes at its last
   reading, and its wicks reach the highest and lowest median, the open included. Readings are
   the snapshots as far back as they're kept, then condensed days before that
-  (`db::item_history`, looking the item up by key per day and per snapshot), whose wicks are
+  (`models/auction_history.rs`, looking the item up by key per day and per snapshot), whose wicks are
   their lowest and highest median. A day without its lowest median gets no wicks at all, as one
   only up would read as never lower; its `min_price` is the lowest listing, not the lowest
   median, so it doesn't stand in.
@@ -347,9 +349,9 @@ their notes beside them.
   twice, the second with a narrower plot (fewer times along it, no `<title>`s) that the
   stylesheet shows instead on a phone, where the wide one's labels would scale down past
   reading; the panes' tops are kept short (`market::short`: `1.2k on sale`, `house 294k/h`).
-- Time of day (`zesquad_core::time_of_day`, `db::item_hours`): the two weeks' snapshots by
+- Time of day (`zesquad_core::time_of_day`, `models/auction_history.rs`): the two weeks' snapshots by
   hour of the day on the visitor's clock (picked with `?tz=`, else the browser's from
-  `static/time-zone.js`, else realm time). Each snapshot is measured against
+  `public/js/time-zone.js`, else realm time). Each snapshot is measured against
   the median of the 24 hours around it. A band chart shows each hour's spread across the days,
   with units sold an hour (the item's and the whole house's) under it, and a heatmap has a row
   a day. The reasoning is in [`time-of-day.md`](time-of-day.md).
@@ -414,19 +416,17 @@ six hours compared (`zesquad_core::market::MIN_COMPARED`); the overview has Most
 
 ### Raw dumps
 
-With `ZESQUAD_ARCHIVE_DIR`, every dump Battle.net says is new is also kept as it was sent, for
+With `AUCTIONS_ARCHIVE`, every dump Battle.net says is new is also kept as it was sent, for
 uses nobody has thought of yet (the snapshots drop single auctions, bids and item variants). A
 dump only fetched again to complete a snapshot isn't kept twice. Each is written, before it's
 read (so a dump we can't read is kept too), as zstd-compressed JSON at
 `{region}/{house}/{YYYY-MM-DD}/{Last-Modified as 20261120T202348Z}-{items|commodities}.json.zst`
 (`zesquad_core::archive`); the fetch time stands in when Battle.net sends no `Last-Modified`.
 
-With a bucket (`ZESQUAD_ARCHIVE_S3_*`: R2, Hetzner or anything else S3-compatible), the folder
-is only a queue: after each round of houses the files there are uploaded, oldest first, and
+With a bucket (`AWS_BUCKET` and the other `AWS_*`: R2, Hetzner or anything else S3-compatible),
+the folder is only a queue: after each round of houses the files there are uploaded, oldest first, and
 removed. A failed upload stops the round and the rest wait for the next one, so an outage
-loses nothing. `s3.rs` presigns each PUT with rusty-s3 (Signature Version 4, sans-IO) and
-sends it with reqwest, rather than pulling in an SDK; the signed URLs live five minutes and are
-kept out of errors, since each is a credential for its upload. Without a bucket, the folder is
+loses nothing. The upload goes through the framework's `s3` disk. Without a bucket, the folder is
 the archive.
 
 Sizes: a house's two dumps are about 2.6 MB gzipped (see `docs/battlenet-api.md`); level 9 zstd
@@ -445,7 +445,7 @@ character loses the automatic tag. Since tags aren't all in the database, the ro
 by tag after loading the squad.
 
 A typed tag's key the squad already has keeps the spelling it was first given there: adding
-`TANK` where there's a `tank` adds `tank` (`db::insert_tag`). Other squads keep their own. Tags added to a
+`TANK` where there's a `tank` adds `tank` (`Character::tag`). Other squads keep their own. Tags added to a
 character that are too long are reported in its row, open, with what was typed kept to
 shorten; the others are added (`split_tags`). A character the Armory hasn't answered for can
 have its name fixed in its row (`/s/{squad}/characters/{id}/name`): same row, tags and page,
@@ -464,7 +464,7 @@ by the form, through htmx.
 
 Each row says how many levels the character gained in the last week (`web::CHANGES_DAYS`),
 counted from the last summary snapshot before then, or the first after the squad added it if
-that's later (`db::levels_since`). Gear and profession ranks are on the character's page:
+that's later (`ArmoryCharacter::levels_since`). Gear and profession ranks are on the character's page:
 working them out reads every equipment snapshot, too much for a roster polled every 3
 seconds. Level is the
 default. Item levels aren't sorted by or shown at all: the Armory stopped giving them, and
@@ -488,14 +488,14 @@ While any character is still pending, the roster polls itself every 3 seconds, s
 while someone is typing into it or has a character's Details open, since the swap would undo
 either.
 
-Static files are served under `/static/<version>/` with a one-year cache in release builds, so a
-new version is never stuck behind old CSS.
+Static files are linked with `?v=<version>` and served with a one-year cache in release builds,
+so a new version is never stuck behind old CSS.
 
 Every colour in `style.css` is a `light-dark()` pair, so the page follows the system's light or
 dark setting. The header's switch (Auto, Light, Dark; `zesquad_core::theme`) pins one: it posts
 to `/theme`, which keeps the pick in a `zesquad_theme` cookie for a year (Auto clears it) and
 redirects back, and pages then render `data-theme` on `<html>`, which sets `color-scheme`, and
-the matching `theme-color`. `static/theme.js` does the same in place, without the round trip,
+the matching `theme-color`. `public/js/theme.js` does the same in place, without the round trip,
 so a squad page being polled isn't reloaded. `/theme` needs no session, so the shared-password
 page has the switch too.
 
@@ -513,7 +513,7 @@ squad adding the character at its level then; the newest 60 are shown, the addin
 them, with a line for how many earlier ones are left out, and each day said once. Below it, the renders
 kept since, newest first like the history ("Looks"), served from `armory_renders` at
 `/s/{squad}/c/{id}/looks/{render}.png` with a year's private cache, since a kept render never
-changes; each links to itself at full size, and `static/lightbox.js` opens it in a `<dialog>`
+changes; each links to itself at full size, and `public/js/lightbox.js` opens it in a `<dialog>`
 instead, stepping through the others with the arrow keys. Roster names and Discord card titles
 link to it.
 
@@ -527,7 +527,7 @@ characters. Hovering or focusing a worn item (tapping it on a phone) shows its t
 game words it, from the stored equipment document (`armory::item_tips`): binding, slot and kind,
 weapon damage, armor, stats, enchants and equip effects in green, the set and which of its
 bonuses hold, the level needed and the flavour text; not durability, price or transmog. The
-tips are in the page as hidden popovers; `static/tooltip.js` shows the one an element's
+tips are in the page as hidden popovers; `public/js/tooltip.js` shows the one an element's
 `data-tip` names beside it, in the top layer (the talent tooltips use the same `.tip` markup).
 Without script they stay hidden.
 Under each bar are the talents taken in that tree with their ranks, as buttons
@@ -539,7 +539,7 @@ until then a slot is an empty frame in the item's quality. A squad row's Details
 instead of repeating gear and professions; the front page's example, which has no pages,
 keeps them.
 
-A squad page has a **Copy link** button by its name for its full link (`static/share.js`; the
+A squad page has a **Copy link** button by its name for its full link (`public/js/share.js`; the
 button stays hidden without script, when the address bar has the same link). On a phone the
 roster comes before the form to add a character, once the squad has any. The link is built from the request's `X-Forwarded-Host`
 or `Host` and `X-Forwarded-Proto`, only if the host looks like one (`link.rs` in core); else
@@ -547,7 +547,7 @@ it's just the path.
 
 Pages carry a favicon, `theme-color` and Open Graph tags, so a squad link pasted into a chat
 previews as the squad's name and character count. The preview shows nothing the page doesn't.
-With `ZESQUAD_PASSWORD` set, previews get the login page instead.
+With `SITE_PASSWORD` set, previews get the login page instead.
 
 ### Link-preview cards
 
@@ -562,7 +562,7 @@ class, once the Armory has sent the roster), a character's page its
 professions, the squad, and its newest render), and everything else the site's card. Text is
 laid out with Inter's advance widths kept in `card.rs` (measured by drawing them; a test checks
 them against resvg), so names shrink or get cut before they run into anything. `zesquad_core::card` draws them as SVG and `cards.rs` renders that to PNG with
-resvg, in Inter (`fonts/`, OFL), built into the binary so the server needs no fonts. Images
+resvg, in Inter (`resources/fonts/`, OFL), built into the binary so the server needs no fonts. Images
 come only from what the server hands over (an item's icon, fetched from Blizzard and kept, or a
 character's kept render); the SVG can't name files.
 
@@ -602,7 +602,7 @@ webhook's path is kept in `squads.discord_webhook`, and pages only ever show the
 since the token is a secret. Setting one up posts a hello and waits for it, so a wrong or
 deleted webhook is refused on the spot; later posts go in the background and a failure is only
 logged. Messages turn mentions off (`allowed_mentions`) and escape Markdown, so names can't
-ping anyone or add links, and they link the squad when `ZESQUAD_PUBLIC_URL` is set. Group DMs
+ping anyone or add links, and they link the squad on `APP_URL`. Group DMs
 can't have webhooks, so it's a server channel or one of its threads (`?thread_id=`).
 
 A hello is a line of text. A join waits for the character's first Armory fetch
@@ -646,35 +646,38 @@ the character's class or anyone; one about loot for gear; one about crafting (or
 profession card. The line is picked by hashing the
 name and level (or the items) rather than at random, so the same event always reads the same.
 
-With `ZESQUAD_PUBLIC_URL` and Battle.net credentials, people can log in with Battle.net
-(`login.rs`, authorization code flow, `scope=openid`): zesquad keeps the account id and
-BattleTag in `users`, and nothing else. `/auth/login` puts a random `state` and the page to
-return to in a short-lived cookie (`zesquad_login`, path `/auth`) and redirects to Battle.net;
-`/auth/callback` checks the state, swaps the code for a player token, asks `/userinfo`, and
-throws the token away. A session is a random token in `zesquad_user` (HttpOnly,
-`SameSite=Lax`, `Secure` when the public URL is HTTPS); `sessions` keeps its SHA-256, so the
-database alone can't log anyone in. Sessions last 30 days and are extended when used in their
-second half (`login::load`, a middleware that also puts the user in the request). **Log out**
-ends both this session and the shared-password one. `/account` shows your BattleTag and lets you log out
-everywhere (every session of yours deleted) or delete your account (the `users` row, and
-through foreign keys everything hanging off it; squads you own are handed on, see below). `/privacy`, linked from every page, lists
-everything zesquad keeps.
+With `BATTLENET_LOGIN` and Battle.net credentials, people can log in with Battle.net
+(`services/battlenet_login.rs`, a provider for the framework's social login; authorization code
+flow, `scope=openid`): zesquad keeps the account id and BattleTag in `users`, and nothing else.
+`/auth/login` keeps a random `state` and the page to return to in the session and redirects to
+Battle.net; `/auth/callback` checks the state, swaps the code for a player token, asks
+`/userinfo`, and throws the token away.
+
+Sessions are the framework's, one for every visitor, logged in or not: a random id in the
+`zesquad_session` cookie (encrypted with `APP_KEY`, HttpOnly, `SameSite=Lax`, `Secure` when
+`APP_URL` is HTTPS) and a row in `sessions` with the user, the address, the browser, the last
+page and when it was last used. The row has the id itself, but without `APP_KEY` the database
+alone can't make a cookie of it. Sessions end 30 days after they were last used. Next to it, the
+`XSRF-TOKEN` cookie lets scripts send the token that shows a form came from here. **Log out**
+ends the session, and with it both this login and the shared-password one. `/account` shows your
+BattleTag and lets you log out everywhere (every session of yours deleted) or delete your account
+(the `users` row, and through foreign keys everything hanging off it; squads you own are handed
+on, see below). `/privacy`, linked from every page, lists everything zesquad keeps.
 
 With accounts on, a squad has members (`squad_members`): one `owner`, who started it, and
 `member`s. A squad's `visibility` says who else sees it: `private` (only members), `unlisted`
 (anyone with the link can look) or `public` (also listed). Squads from before accounts are
 `open`: anyone with the link sees and edits them, and nobody owns them, until someone logged
 in opens one: they become its owner, and it turns `unlisted` with an invite token
-(`db::claim`, guarded so only the first gets it). What a role may do
+(`Squad::claim`, guarded so only the first gets it). What a role may do
 with a squad of a given visibility is one function, `access::allows` in core. Starting a squad
 takes a login; it starts `unlisted`, with a random invite token (`squads.invite_token`). With
 accounts off, squads are made `open` and stay that way. Nobody has a role then, so squads made
 while accounts were on keep their visibility but can't be changed until accounts are back: a
 private one stays a 404, an unlisted one read-only. Turning logins off never exposes a squad.
 
-Every squad route takes one of the extractors in `web.rs` (`CanView`, `CanEdit`,
-`CanConfigure`, …), which loads the squad and your role and applies the rule; `db::Squad` itself
-isn't an extractor, so a new route can't skip the check. A squad you can't see is a 404, the
+Every squad handler starts by asking `SquadPolicy` (`view`, `edit`, `configure`, …), which looks
+up your role and applies the rule. A squad you can't see is a 404, the
 same as one that doesn't exist. One you can see but not change is a 403; for htmx it's a 200
 with `HX-Refresh` instead, since htmx doesn't swap a 403, and the reload shows the page as you
 may see it. Members change the roster; renaming and the Discord channel are the owner's. Anyone
@@ -703,7 +706,7 @@ BattleTags. The owner can remove members (which also resets the invite link, sin
 it as members) and **Delete squad** (its characters, tags, colours
 and members go through the foreign keys); a member can **Leave**; the owner can't leave, only
 delete. Deleting your account hands each squad you own to the member who's been in it
-longest, and deletes squads with nobody else in them (`db::delete_user`, one transaction);
+longest, and deletes squads with nobody else in them (`User::leave`, one transaction);
 `/account` lists which before you confirm.
 
 `/squads` (**Squads** in the header, with accounts on) lists the public squads by name, with
@@ -711,24 +714,22 @@ their character count and region.
 
 Each client may start 10 logins a minute (Battle.net or the shared password), 10 squads an hour
 and 60 other changes (any other form post) a minute; pages, polling and logging out aren't
-limited (`limits.rs`, counting in `zesquad_core::limit`). Over a limit is a 429 with
+limited (`http/middleware/throttle.rs`, numbers in `config/limits.rs`). An allowance fills up
+again steadily rather than at once. Over a limit is a 429 with
 `Retry-After` and a page saying how long to wait; htmx doesn't swap that, so `slow-down.js`
-says so in an alert. A client is an IPv4 address or an IPv6 /64. Behind a reverse proxy every
-request comes from the proxy, so `ZESQUAD_TRUST_PROXY` names where the proxy puts the client's
-address: `cloudflare` reads `CF-Connecting-IP`, which only Cloudflare sets; `forwarded-for`
-reads the last `X-Forwarded-For` entry across all its header lines, the one the proxy added
-(HAProxy adds a line of its own rather than appending). Trusting a header no proxy sets would
-let clients pick their address, so it's off by default; with it off, the first request that
-carries proxy headers logs a warning, since then everyone shares the proxy's limits. The counts
-live in memory and a restart forgets them; finished windows are dropped once 10,000 clients are
-counted, at most once a second.
+says so in an alert. A client is whoever is logged in with Battle.net, else an IPv4 address or an
+IPv6 /64. Behind a reverse proxy every request comes from the proxy, so `TRUSTED_PROXIES` names
+the networks whose `X-Forwarded-For` is believed: the client is the last address in it that isn't
+a trusted proxy's. Trusting a header no proxy sets would let clients pick their address, so it's
+off by default; then everyone behind a proxy shares its limits. The counts live in memory and a
+restart forgets them.
 
 A squad's id, a random UUID v4 written in Crockford base32 (`squad_id.rs` in core), is the
 secret of an `open` squad, and the view link of the others; squads made before that have the dashed UUID form, which still works. Anything that
-changes a squad checks the character belongs to that squad. Optionally, `ZESQUAD_PASSWORD`
-puts one shared password in front of everything (`auth.rs`, an axum middleware). Logging in sets an HttpOnly, `SameSite=Lax` cookie holding
-`sha256(key, 0, password)`, where the key is random and kept in the `settings` table: sessions
-survive restarts, the cookie isn't the password, and changing the password logs everyone out.
+changes a squad checks the character belongs to that squad. Optionally, `SITE_PASSWORD`
+puts one shared password in front of everything (`services/site_password.rs` and the middleware
+`require_password`). Logging in keeps
+`sha256(APP_KEY, 0, password)` in the session, so sessions survive restarts, the password itself
+isn't stored, and changing the password logs everyone out.
 `/login`, `/logout`, `/healthz`, `/version` and static files stay open. htmx requests without a
-session get `HX-Redirect` to the login page. A wrong password costs 750 ms, to slow guessing. The cookie is `Secure` when the proxy says
-the request came over HTTPS (`X-Forwarded-Proto`).
+session get `HX-Redirect` to the login page. A wrong password costs 750 ms, to slow guessing.

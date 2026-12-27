@@ -1,0 +1,139 @@
+{% extends "layouts.app" %}
+{% import "components.cards" as cards %}
+{% block title %}{{ guild.title }} · zesquad{% endblock %}
+{% block meta %}
+  <meta name="description" content="{{ guild.about }}">
+  <meta property="og:title" content="{{ guild.title }}">
+  <meta property="og:description" content="{{ guild.about }}">
+{%- endblock %}
+{% block card %}
+  {%- if guild.card and page.origin %}
+  {{- cards.meta(page.origin ~ guild.card.link, guild.card.alt) }}
+  {%- else %}
+  {{- super() }}
+  {%- endif %}
+{%- endblock %}
+{#- A member's class, a link to show just that class unless it's the one shown. #}
+{%- macro class_word(m) %}
+{%- if m.class %}{% if m.class_link %}<a href="{{ m.class_link }}" class="word">{{ m.class }}</a>{% else %}{{ m.class }}{% endif %}{% endif %}
+{%- endmacro %}
+{#- One of a filter's or sort's choices. #}
+{%- macro segment(choice, title="") %}
+      <a href="{{ choice.link }}" class="segment{% if choice.on %} on{% endif %}"{% if choice.on %} aria-current="true"{% endif %}{% if title %} title="{{ title }}"{% endif %}>{{ choice.label }}</a>
+{%- endmacro %}
+{% block content %}
+{#- While the first lookup is waiting, the whole page polls itself and swaps this part in. #}
+<div id="guild"{% if guild.polling %} hx-get="{{ guild.link }}" hx-select="#guild" hx-target="this" hx-swap="outerHTML" hx-trigger="every 3s"{% endif %}>
+<section class="squad-head">
+  <h1 class="squad-name">{{ guild.title }}</h1>
+  {%- if guild.answered %}
+  <p class="hint">{{ guild.facts }}{% if guild.checked %} · checked {{ guild.checked }}{% endif %}</p>
+  {%- elif guild.guessed %}
+  <p class="hint">Named from the link{% if guild.status == "pending" %} until the Armory says{% endif %} · {{ guild.region }}</p>
+  {%- endif %}
+</section>
+
+{%- if guild.status == "not_found" %}
+<p class="empty">Not on the Armory: no guild is called that in {{ guild.region }}, or it was disbanded.</p>
+<p class="ways">Look for it in
+  {%- for name, href in guild.elsewhere %}{% if not loop.first %}{% if loop.last %} or{% else %},{% endif %}{% endif %} <a href="{{ href }}">{{ name }}</a>{% endfor %},
+  or go back to <a href="/squads">your squads</a>.</p>
+{%- elif guild.status == "pending" %}
+{%- if not guild.answered %}<p class="empty">Looking up the guild on the Armory…</p>{% endif %}
+{%- elif guild.status == "failed" %}
+<p class="hint">Couldn't reach the Armory{% if guild.answered %}, so this is what it said before{% endif %}; trying again soon.</p>
+{%- endif %}
+
+{%- with roster = guild.roster %}
+{%- if roster %}
+<form method="get" action="{{ guild.link }}" class="add row guild-search" id="guild-search" role="search"
+  hx-get="{{ guild.link }}" hx-select="#guild-roster" hx-target="#guild-roster" hx-swap="outerHTML" hx-push-url="true"
+  hx-trigger="input changed delay:300ms from:find input[name=q], submit">
+  <label class="grow">
+    <span class="visually-hidden">Search members</span>
+    <input type="search" name="q" value="{{ roster.search }}" placeholder="Search members by name" autocomplete="off">
+  </label>
+  <button type="submit">Search</button>
+</form>
+
+{#- Its links are plain links; htmx swaps just this part in, like a search, and keeps the place. #}
+<section id="guild-roster" hx-boost="true" hx-select="#guild-roster" hx-target="#guild-roster" hx-swap="outerHTML show:none">
+  {#- The filters a search keeps, in the search form though they're here. #}
+  {%- for name, value in roster.kept %}
+  <input type="hidden" form="guild-search" name="{{ name }}" value="{{ value }}">
+  {%- endfor %}
+  {#- Quiet: a dot in the class's colour and a muted count; the chosen one filled in it. #}
+  <nav class="filters class-filters" aria-label="Filter by class">
+    {%- for c in roster.classes %}
+    <a href="{{ c.link }}" class="chip{% if c.key %} class-{{ c.key }}{% endif %}{% if c.style %} coloured{% endif %}{% if c.on %} on{% elif c.key and c.count == 0 %} none{% endif %}"{% if c.style %} style="{{ c.style }}"{% endif %}{% if c.on %} aria-current="true"{% endif %}>{{ c.label }} <span class="n">{{ c.count }}</span></a>
+    {%- endfor %}
+  </nav>
+
+  <div class="overview-filters guild-filters">
+    <nav class="segmented" aria-label="Level">
+      <span class="segmented-label" aria-hidden="true">Level</span>
+      {%- for level in roster.levels %}{{ segment(level) }}{% endfor %}
+    </nav>
+    {%- if roster.ranks %}
+    <nav class="segmented" aria-label="Rank" aria-describedby="rank-hint">
+      <span class="segmented-label" aria-hidden="true">Rank</span>
+      {%- for rank in roster.ranks %}{{ segment(rank, "Guild Master" if rank.label == "0") }}{% endfor %}
+    </nav>
+    <p class="hint" id="rank-hint">Battle.net gives rank numbers, not names; 0 is the guild master.</p>
+    {%- endif %}
+  </div>
+
+  <div class="overview row">
+    <p class="summary grow">
+      {%- for text, link in roster.summary %}{% if not loop.first %} · {% endif %}
+      {%- if link %}<a href="{{ link }}">{{ text }}</a>{% else %}{{ text }}{% endif %}
+      {%- endfor %}</p>
+    <nav class="sorts segmented" aria-label="Sort by">
+      <span class="segmented-label" aria-hidden="true">Sort</span>
+      {%- for sort in roster.sorts %}{{ segment(sort) }}{% endfor %}
+    </nav>
+  </div>
+
+  {%- if not roster.members %}
+  <p class="empty">{{ roster.nobody }}
+    {%- for text, href in roster.widen %}{% if loop.first %} {% else %} · {% endif %}<a href="{{ href }}">{{ text }}</a>{% endfor %}</p>
+  {%- else %}
+  <div class="table-wrap">
+    <table class="data guild-roster">
+      <thead><tr><th scope="col">Name</th><th scope="col" class="num">Level</th><th scope="col" class="col-wide">Class</th><th scope="col" class="col-wide">Race</th><th scope="col">Rank</th></tr></thead>
+      <tbody>
+        {%- for m in roster.members %}
+        {#- A phone folds the race and class under the name, as "Night Elf Rogue". #}
+        <tr class="class-{{ m.class_key }}">
+          <th scope="row">{{ m.name }} <span class="surname">{{ m.surname }}</span>
+            {%- if m.race or m.class %}<span class="sub col-phone">{% if m.race %}{{ m.race }} {% endif %}{% if m.class %}<span class="class">{{ class_word(m) }}</span>{% endif %}</span>{% endif %}</th>
+          <td class="num">{% if m.level is not none %}{{ m.level }}{% endif %}</td>
+          <td class="class col-wide">{{ class_word(m) }}</td>
+          <td class="col-wide">{% if m.race %}{{ m.race }}{% endif %}</td>
+          <td>{{ m.rank }}</td>
+        </tr>
+        {%- endfor %}
+      </tbody>
+    </table>
+  </div>
+  {%- endif %}
+
+  {%- if roster.pager %}
+  <nav class="pager row" aria-label="Pages" hx-swap="outerHTML show:#guild-roster:top">
+    {%- if roster.pager.previous %}<a href="{{ roster.pager.previous }}" rel="prev">← Previous</a>{% endif %}
+    <span class="pages">
+      {%- for n in roster.pager.pages %}
+      {%- if not n %}<span class="gap" aria-hidden="true">…</span>
+      {%- elif n.on %}<span class="page on" aria-current="page">{{ n.label }}</span>
+      {%- else %}<a href="{{ n.link }}" class="page">{{ n.label }}</a>
+      {%- endif %}
+      {%- endfor %}
+    </span>
+    {%- if roster.pager.next %}<a href="{{ roster.pager.next }}" rel="next">Next →</a>{% endif %}
+  </nav>
+  {%- endif %}
+</section>
+{%- endif %}
+{%- endwith %}
+</div>
+{% endblock %}

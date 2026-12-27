@@ -1,0 +1,16 @@
+{#- A price cell, `c` (a `PriceCell`): the price now, its line over the last days, its lowest
+    and highest, and sales. Needs `spark`, the line's size. -#}
+{%- import "auction_macros" as mac %}
+      <td class="num" title="{{ c.summary }}">
+        {{ mac.coins(c.now) }}
+        {%- if c.line %}
+        <svg class="spark" width="{{ spark[0] }}" height="{{ spark[1] }}" viewBox="0 0 {{ spark[0] }} {{ spark[1] }}" role="img" aria-label="{{ c.summary }}">
+          <path d="{{ c.line.path }}"/>
+          <circle cx="{{ c.line.last_x }}" cy="{{ c.line.last_y }}" r="2.5"/>
+        </svg>
+        {%- endif %}
+        {%- if c.range %}
+        <span class="sub range">{{ mac.coins(c.range[0]) }} – {{ mac.coins(c.range[1]) }}</span>
+        {%- endif %}
+        {%- if c.sold %}<span class="sub sold">{{ c.sold }} sold a day</span>{% endif %}
+      </td>

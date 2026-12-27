@@ -3,7 +3,7 @@
 An item's page starts with three prices to list it at, fast, typical and patient, the way
 in-game helpers such as TSM or Goldwright suggest them, but from the hourly snapshots rather
 than a scan. This explains how they're made and what they can't know.
-(`zesquad_core::pricing`, laid out in `web.rs`.)
+(`zesquad_core::pricing`, laid out in `http/presenters/auctions/selling.rs`.)
 
 ## The model
 

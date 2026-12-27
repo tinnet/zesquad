@@ -15,7 +15,7 @@ just setup         # mise install + lefthook install
 just test          # unit, property and HTTP tests; Battle.net is faked
 just ci            # what CI runs: format check, clippy, tests
 just fmt           # rustfmt + `just --fmt`
-just run           # serve on http://127.0.0.1:8080, database in data/
+just run           # serve on http://localhost:8000, database in storage/ (needs .env)
 just api <path>    # GET a Battle.net path with the app token (needs .env)
 ```
 
@@ -25,13 +25,14 @@ Run `just ci` before declaring work done. Battle.net credentials go in `.env` (c
 ## Code
 
 - `crates/zesquad-core`: pure logic (names, tags, refresh timing, parsing Battle.net JSON). No
-  I/O. `crates/zesquad`: the server, database, Battle.net client and templates.
+  I/O. `src/`: the server, a Laravel for Rust app (routes, handlers,
+  models, services, console commands); its views are in `resources/views/`.
 - Clippy pedantic, warnings fail the build. Fix the cause; don't `#[allow]` without a comment
   saying why. `unsafe` is forbidden.
-- New behaviour gets a test that drives it over real HTTP (`crates/zesquad/tests/`), against
+- New behaviour gets a test that drives it over real HTTP (`tests/feature/`), against
   the fake Battle.net server there. Parsing and validation get unit and property tests in core.
 - Battle.net facts go in `docs/battlenet-api.md` with their source.
-- Schema changes are new files in `crates/zesquad/migrations/`; never edit an applied one.
+- Schema changes are new files in `database/migrations/`; never edit an applied one.
 
 ## Privacy
 

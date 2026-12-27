@@ -1,0 +1,178 @@
+{% extends "layouts.app" %}
+{% block title %}{{ m.name }} {{ m.surname }} · zesquad{% endblock %}
+{% block meta %}
+  {#- A preview names the character only where it may name the squad. #}
+  <meta property="og:title" content="{% if private %}zesquad{% else %}{{ m.name }} {{ m.surname }}{% endif %}">
+  {%- if card_path %}
+  <meta property="og:description" content="{{ card_alt }}, in {{ squad.name }}.">
+  {%- endif %}
+{%- endblock %}
+{% block card %}
+  {%- if card_path %}
+  {{- cards.meta(page.origin ~ card_path if page.origin else none, card_alt) }}
+  {%- else %}
+  {{- super() }}
+  {%- endif %}
+{%- endblock %}
+{% block content %}
+<p class="crumbs"><a href="{{ squad_path }}">{{ squad.name }}</a> › {{ m.name }} {{ m.surname }}</p>
+
+<section class="char-head class-{{ m.class_key }}">
+  <span class="portrait big">{% if m.avatar_url %}<img src="{{ m.avatar_url }}" alt="" width="72" height="72">{% endif %}</span>
+  <div class="who">
+    <div class="title-line">
+      <h1 class="char-name">{{ m.name }} <span class="surname">{{ m.surname }}</span></h1>
+      {%- if m.guild %}
+      {% if m.guild_link %}<a href="{{ m.guild_link }}" class="guild" title="{{ m.guild }}">&lt;{{ m.guild }}&gt;</a>{% else %}<span class="guild" title="{{ m.guild }}">&lt;{{ m.guild }}&gt;</span>{% endif %}
+      {%- endif %}
+    </div>
+    {% if m.has_profile %}
+    <p class="line">
+      {%- if m.level is not none %}Level {{ m.level }}{% endif %}
+      {%- if m.race %} {{ m.race }}{% endif %}
+      {%- if m.class %} <span class="class">{{ m.class }}</span>{% endif %}
+      {%- if m.faction %} <span class="faction {{ m.faction }}">{{ m.faction }}</span>{% endif %}
+      {%- if m.ruleset %} <span class="ruleset" title="Ruleset">{{ m.ruleset }}</span>{% endif %}
+      {%- if m.level_gain is not none %} <span class="gain" title="Levels gained in the last {{ changes_days }} days">+{{ m.level_gain }} level{% if m.level_gain != 1 %}s{% endif %} this week</span>{% endif %}
+    </p>
+    {% endif %}
+    {% if m.status == "not_found" %}
+    <p class="line status">Not on the Armory: check the spelling, or log the character out once so Battle.net publishes it. A misspelled one can be removed on <a href="{{ squad_path }}">{{ squad.name }}</a> and added again.</p>
+    {% elif m.status == "failed" %}
+    <p class="line status">Couldn't reach the Armory{% if m.checked %} ({{ m.checked }}){% endif %}{% if m.has_profile %}, so this is what it said before{% endif %}; trying again soon.</p>
+    {% elif m.status == "pending" %}
+    <p class="line status">{% if m.has_profile %}Updating from{% else %}Looking up on{% endif %} the Armory…</p>
+    {% endif %}
+      <p class="line sub">
+      {{- freshness }}{% if freshness and m.armory_link %} · {% endif %}
+      {%- if m.armory_link %}<a href="{{ m.armory_link }}" class="armory" target="_blank" rel="external noopener" title="This character on Blizzard's Armory">Armory<span aria-hidden="true"> ↗</span></a>{% endif %}
+      {%- if not private %}<button type="button" class="quiet copy-link" data-copy-text="{{ page.origin|default("", true) }}{{ path }}" hidden>Copy link</button>{% endif -%}
+    </p>
+    {%- if not private %}<script src="/js/share.js?v={{ asset_version }}" defer></script>{% endif %}
+    {%- set typed = m.typed_tags %}
+    {%- if typed %}
+    <div class="tags head-tags">
+      {%- for c in typed %}
+      <a href="{{ squad_path }}?tag={{ c.slug }}" class="chip{{ c.class }}" style="{{ c.style }}">{{ c.label }}</a>
+      {%- endfor %}
+    </div>
+    {%- endif %}
+  </div>
+  {%- if m.has_profile %}
+  <div class="since">
+    <p class="since-label">Since {{ squad.name }} added {{ m.name }}, <span class="nowrap">{{ story.since.added }}</span></p>
+    {%- set figures = story.since.figures %}
+    <p class="since-figures">{% if not figures %}Nothing new yet{% else %}{{ figures|join(" · ") }}{% endif %}</p>
+  </div>
+  {%- endif %}
+</section>
+
+<div class="story">
+{% if m.has_profile %}
+<section class="sheet class-{{ m.class_key }}" aria-labelledby="gear-heading">
+  <h2 id="gear-heading" class="visually-hidden">Gear</h2>
+  {%- for column in sheet.doll %}
+  <ul class="slots slots-{{ loop.index }}">
+    {%- for s in column %}
+    {%- if s.item %}
+    <li class="slot q-{{ s.item.quality }}"{% if s.tip %} data-tip="{{ s.tip_id }}"{% if not s.item.url %} tabindex="0"{% endif %}{% endif %}>
+      {%- if s.icon %}<img class="icon" src="{{ s.icon }}" alt="" width="32" height="32" loading="lazy">{% else %}<i class="icon" aria-hidden="true"></i>{% endif -%}
+      <span class="n">
+      {%- if s.item.url %}<a href="{{ s.item.url }}" target="_blank" rel="external noopener" title="On Wowhead">{{ s.item.name }}</a>{% else %}{{ s.item.name }}{% endif -%}
+      {%- if s.new %} <span class="new-mark" title="First worn in the last {{ changes_days }} days">new</span>{% endif -%}
+      <span class="visually-hidden">, </span><span class="s">{{ s.name }}</span></span>
+      {%- if s.tip %}
+      {%- include "item_tip" %}
+      {%- endif %}</li>
+    {%- else %}
+    <li class="slot empty"><i class="icon" aria-hidden="true"></i><span class="n"><span class="s">{{ s.name }}</span><span class="visually-hidden">: empty</span></span></li>
+    {%- endif %}
+    {%- endfor %}
+  </ul>
+  {%- if loop.last %}
+  {%- set empty = sheet.empty_slots %}
+  {%- if empty %}
+  <p class="empty-slots">Empty: {{ empty }}</p>
+  {%- endif %}
+  {%- endif %}
+  {%- if loop.first %}
+  <div class="figure{% if looks %} render{% endif %}">{% set src = (looks[0].url if looks else m.avatar_url) %}{% if src is not none %}<img src="{{ src }}" alt="{{ m.name }} {{ m.surname }}">{% endif %}</div>
+  {%- endif %}
+  {%- endfor %}
+</section>
+<script src="/js/tooltip.js?v={{ asset_version }}" defer></script>
+{% endif %}
+
+<section class="panel history class-{{ m.class_key }}">
+  <h2>History</h2>
+  <p class="hint history-note">From when {{ squad.name }} added {{ m.name }}: Battle.net keeps no history, so zesquad does.</p>
+  <ol class="timeline">
+    {% for e in story.history %}
+    <li class="{{ e.kind }}"><span class="when">{{ e.when }}</span><i class="dot" aria-hidden="true"></i><span class="what">{{ e.text }}
+      {%- for i in e.gear %}{% if not loop.first %},{% endif %} <span class="q-{{ i.quality }}">{% if i.url %}<a href="{{ i.url }}" target="_blank" rel="external noopener">{{ i.name }}</a>{% else %}{{ i.name }}{% endif %}</span>{% endfor %}</span></li>
+    {% endfor %}
+  </ol>
+  {%- if story.history_earlier > 0 %}
+  <p class="hint">And {{ story.history_earlier }} earlier, not shown.</p>
+  {%- endif %}
+  {% if looks|length > 1 %}
+  <h2>Looks</h2>
+  <div class="looks">
+    {% for l in looks %}
+    <figure class="look"><a href="{{ l.url }}" title="Full size" data-look data-caption="{{ l.caption }}"><img src="{{ l.url }}" alt="{{ m.name }} {{ m.surname }}, {{ l.caption }}" loading="lazy"></a><figcaption>{{ l.caption }}</figcaption></figure>
+    {% endfor %}
+  </div>
+  <script src="/js/lightbox.js?v={{ asset_version }}" defer></script>
+  {% endif %}
+</section>
+</div>
+
+{% if m.has_profile %}
+<div class="char-grid">
+  {% if sheet.professions %}
+  <section class="panel">
+    <h2>Professions</h2>
+    {% for pr in sheet.professions %}
+    <div class="bar">
+      <div class="top">{{ pr.name }} <span>{% if pr.rank %}<span class="rank">{{ pr.rank }}</span> · {% endif %}{{ pr.skill }} / {{ pr.max }}</span></div>
+      <div class="track"><i class="cap" style="width: {{ pr.max_pct }}%"></i><i class="fill" style="width: {{ pr.skill_pct }}%"></i><i class="tick" style="left: 25%"></i><i class="tick" style="left: 50%"></i><i class="tick" style="left: 75%"></i></div>
+    </div>
+    {% endfor %}
+    <p class="hint">Bars run to 300; the light part is what the rank allows.</p>
+  </section>
+  {% endif %}
+  {% if m.pets %}
+  <section class="panel pets">
+    <h2>Pets</h2>
+    <ul class="plain">
+      {% for pet in m.pets %}<li>{{ pet.name }}{% if pet.creature %} ({{ pet.creature }}){% endif %}{% if pet.level is not none %}, level {{ pet.level }}{% endif %}{% if pet.active %} · active{% endif %}</li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {% if sheet.talents %}
+  <section class="panel talents class-{{ m.class_key }}">
+    <h2>Talents</h2>
+    {% for t in sheet.talents %}
+    {% set tree = loop.index0 %}
+    <div class="bar"><div class="top">{{ t.tree }} <span>{{ t.points }}</span></div><div class="track"><i class="fill" style="width: {{ t.pct }}%"></i></div></div>
+    {% if t.taken %}
+    <div class="talent-list">
+      {% for x in t.taken %}
+      <button type="button" class="talent-chip" data-tip="tip-talent-{{ tree }}-{{ loop.index0 }}" aria-describedby="tip-talent-{{ tree }}-{{ loop.index0 }}">{{ x.name }}{% if x.rank is not none %} <span class="talent-rank">{{ x.rank }}</span>{% endif %}</button>
+      <div class="tip" id="tip-talent-{{ tree }}-{{ loop.index0 }}" popover="manual" role="tooltip">
+        <div class="tip-title">{{ x.name }}</div>
+        {% if x.rank is not none %}<div class="tip-muted">Rank {{ x.rank }}</div>{% endif %}
+        {% if x.power_cost or x.range %}<div class="talent-spell"><span>{% if x.power_cost %}{{ x.power_cost }}{% endif %}</span><span>{% if x.range %}{{ x.range }}{% endif %}</span></div>{% endif %}
+        {% if x.cast_time or x.cooldown %}<div class="talent-spell"><span>{% if x.cast_time %}{{ x.cast_time }}{% endif %}</span><span>{% if x.cooldown %}{{ x.cooldown }}{% endif %}</span></div>{% endif %}
+        {% if x.description %}<p class="talent-desc">{{ x.description }}</p>{% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% endfor %}
+    <p class="hint">Out of {{ sheet.talent_tree_max }} points a tree.</p>
+  </section>
+  {% endif %}
+</div>
+{% endif %}
+{% endblock %}

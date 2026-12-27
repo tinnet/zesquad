@@ -1,0 +1,56 @@
+{#- An item's in-game tooltip: `s` the slot, with its item and tip. Hidden until
+    js/tooltip.js shows it, so without script it's never seen. #}
+<div class="tip tip-gear" id="{{ s.tip_id }}" popover="manual" role="tooltip">
+  <p class="tip-title q-{{ s.item.quality }}">{{ s.item.name }}</p>
+  {%- if s.tip.binding %}
+  <p>{{ s.tip.binding }}</p>
+  {%- endif %}
+  {%- if s.tip.unique %}
+  <p>{{ s.tip.unique }}</p>
+  {%- endif %}
+  {%- if s.tip.worn or s.tip.kind %}
+  <p class="tip-gear-pair"><span>{% if s.tip.worn %}{{ s.tip.worn }}{% endif %}</span><span>{% if s.tip.kind %}{{ s.tip.kind }}{% endif %}</span></p>
+  {%- endif %}
+  {%- if s.tip.damage or s.tip.speed %}
+  <p class="tip-gear-pair"><span>{% if s.tip.damage %}{{ s.tip.damage }}{% endif %}</span><span>{% if s.tip.speed %}{{ s.tip.speed }}{% endif %}</span></p>
+  {%- endif %}
+  {%- if s.tip.dps %}
+  <p>{{ s.tip.dps }}</p>
+  {%- endif %}
+  {%- if s.tip.armor %}
+  <p>{{ s.tip.armor }}</p>
+  {%- endif %}
+  {%- if s.tip.block %}
+  <p>{{ s.tip.block }}</p>
+  {%- endif %}
+  {%- for stat in s.tip.stats %}
+  <p>{{ stat }}</p>
+  {%- endfor %}
+  {%- for e in s.tip.enchants %}
+  <p class="tip-green tip-gear-enchant">{{ e }}</p>
+  {%- endfor %}
+  {%- if s.tip.requires %}
+  <p>{{ s.tip.requires }}</p>
+  {%- endif %}
+  {%- for e in s.tip.effects %}
+  <p class="tip-green">{{ e }}</p>
+  {%- endfor %}
+  {%- if s.tip.set %}
+  <div class="tip-gear-set">
+    <p class="tip-gear-set-name">{{ s.tip.set.name }}</p>
+    {%- if s.tip.set.pieces %}
+    <ul class="tip-gear-pieces">
+      {%- for piece, worn in s.tip.set.pieces %}
+      <li{% if not worn %} class="tip-muted"{% endif %}>{{ piece }}</li>
+      {%- endfor %}
+    </ul>
+    {%- endif %}
+    {%- for bonus, active in s.tip.set.bonuses %}
+    <p class="{% if active %}tip-green{% else %}tip-muted{% endif %}">{{ bonus }}</p>
+    {%- endfor %}
+  </div>
+  {%- endif %}
+  {%- if s.tip.description %}
+  <p class="tip-gear-flavour">“{{ s.tip.description }}”</p>
+  {%- endif %}
+</div>

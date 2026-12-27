@@ -5,8 +5,8 @@ this item cheaper or dearer at some hours than others, and when do people actual
 For example: is a player in North America on an EU house losing out by trading in their late
 evening, which is the small hours of the morning in Europe?
 
-The code is `zesquad_core::time_of_day` (the maths and the SVG layout), `db::item_hours` (the
-rows) and `web::hours_chart` (the tooltips). This page explains the choices behind them.
+The code is `zesquad_core::time_of_day` (the maths and the SVG layout), `models/auction_history.rs`
+(the rows) and `charts::hours_chart` (the tooltips). This page explains the choices behind them.
 
 ## What's on it
 
@@ -118,7 +118,7 @@ Snapshots are stored in UTC. The hours are read on, in order of preference:
 1. **A clock picked on the page** (`?tz=`): a preset's slug (`cet`, `utc`, `et`, `ct`, `mt`,
    `pt`) or any IANA time zone name (`Europe/London`), so a link can carry anyone's clock. It
    stays in the page's links (region, house and resolution).
-2. **The visitor's own**, which `static/time-zone.js` reads from the browser
+2. **The visitor's own**, which `public/js/time-zone.js` reads from the browser
    (`Intl.DateTimeFormat().resolvedOptions().timeZone`) and keeps in the `zesquad_tz` cookie for
    a year. It is offered first in the picker as "London (yours)". The cookie holds only the
    zone's name, which a request's language and the hours people play give away anyway.
