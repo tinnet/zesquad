@@ -7735,6 +7735,29 @@ async fn the_owner_can_reset_the_invite_link() {
 }
 
 #[tokio::test]
+async fn an_invite_reset_while_someone_joins_keeps_them_out() {
+    let app = app_with_login(None).await;
+    let owner = log_in_as(&app, GOOD_CODE, "/").await;
+    let friend = log_in_as(&app, FRIEND_CODE, "/").await;
+    let squad = app.squad_as(&owner, "Thursday raiders").await;
+    let invite = invite_path(&app.page_as(&owner, &format!("{squad}/settings")).await.1);
+    // The reset has the database while the friend, whose link still works, is let in.
+    let db = app.db().await;
+    let mut reset = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    sqlx::query("UPDATE squads SET invite_token = 'new'")
+        .execute(&mut *reset)
+        .await
+        .unwrap();
+    tokio::join!(app.post_as(&friend, &invite, &[]), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        reset.commit().await.unwrap();
+    });
+    // They can look, like anyone with the squad's link, and no more.
+    let (_, page) = app.page_as(&friend, &squad).await;
+    assert!(page.contains("Ask a member for the invite link"), "{page}");
+}
+
+#[tokio::test]
 async fn without_accounts_there_are_no_invites() {
     let app = app(false).await;
     let squad = app.squad("Thursday raiders").await;

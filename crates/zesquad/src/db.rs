@@ -711,23 +711,27 @@ pub async fn squad_by_invite(db: &SqlitePool, token: &str) -> anyhow::Result<Opt
     .await?)
 }
 
-/// Makes `user_id` a member of a squad; nothing changes if they're in it already.
+/// Makes `user_id` a member of the squad this invite token is for at this very moment. `false`
+/// when nothing changed: they're in it already, or the token was reset just now.
 ///
 /// # Errors
 ///
 /// On database errors.
 #[tracing::instrument(skip_all)]
-pub async fn join(db: &SqlitePool, squad_id: &str, user_id: i64) -> anyhow::Result<()> {
-    sqlx::query(
-        "INSERT INTO squad_members (squad_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)
+pub async fn join(db: &SqlitePool, token: &str, user_id: i64) -> anyhow::Result<bool> {
+    let joined = sqlx::query(
+        "INSERT INTO squad_members (squad_id, user_id, role, joined_at)
+         SELECT id, ?, 'member', ? FROM squads WHERE invite_token = ?
          ON CONFLICT DO NOTHING",
     )
-    .bind(squad_id)
     .bind(user_id)
     .bind(now())
+    .bind(token)
     .execute(db)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected()
+        == 1;
+    Ok(joined)
 }
 
 /// Makes `user_id` the owner of an `open` squad (one from before accounts): it turns unlisted
