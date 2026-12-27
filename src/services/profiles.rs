@@ -5,16 +5,17 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 
 use laravel::container::singleton;
+use laravel::time::Timestamp;
+use zesquad_core::refresh::Status;
 
-use crate::models::{Armory, ArmoryCharacter};
+use crate::models::{Armory, ArmoryCharacter, ArmoryDocument};
 
-/// When the documents were fetched, in seconds, and the status, which tells apart two fetches
-/// in the same second that stored different results (found, then not found).
-type Version = (i64, Option<String>);
+/// When the documents were fetched, and what came of it.
+type Version = (Timestamp, Status);
 
-/// One entry per character ever shown; a character is a few KB parsed.
+/// By the character's id; one entry per character ever shown, a few KB parsed.
 #[derive(Default)]
-pub struct Profiles(Mutex<HashMap<ArmoryCharacter, (Version, Armory)>>);
+pub struct Profiles(Mutex<HashMap<i64, (Version, Armory)>>);
 
 #[singleton]
 async fn profiles() -> laravel::Result<Profiles> {
@@ -22,25 +23,53 @@ async fn profiles() -> laravel::Result<Profiles> {
 }
 
 impl Profiles {
-    pub async fn of(&self, who: ArmoryCharacter, version: Version) -> laravel::Result<Armory> {
-        if let Some(armory) = self.kept(&who, &version) {
-            return Ok(armory);
+    /// What the stored documents of these characters say, by the character's id. The ones never
+    /// fetched have none and are left out.
+    pub async fn of(
+        &self,
+        characters: impl IntoIterator<Item = &ArmoryCharacter>,
+    ) -> laravel::Result<HashMap<i64, Armory>> {
+        let mut armories = HashMap::new();
+        let mut newer = HashMap::new();
+        for character in characters {
+            let Some(fetched_at) = character.fetched_at else {
+                continue;
+            };
+            let version = (fetched_at, *character.status);
+            if let Some(armory) = self.kept(character.id, version) {
+                armories.insert(character.id, armory);
+            } else {
+                newer.insert(character.id, (version, Vec::new()));
+            }
+        }
+        if newer.is_empty() {
+            return Ok(armories);
         }
 
-        let armory = who.load().await?;
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(who, (version, armory.clone()));
+        let documents = ArmoryDocument::query()
+            .filter(ArmoryDocument::armory_character_id.is_in(newer.keys()))
+            .get()
+            .await?;
+        for document in documents {
+            if let Some((_, documents)) = newer.get_mut(&document.armory_character_id) {
+                documents.push((document.endpoint.0, document.body));
+            }
+        }
+        let mut kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for (id, (version, documents)) in newer {
+            let armory = Armory::parse(documents);
+            kept.insert(id, (version, armory.clone()));
+            armories.insert(id, armory);
+        }
 
-        Ok(armory)
+        Ok(armories)
     }
 
-    fn kept(&self, who: &ArmoryCharacter, version: &Version) -> Option<Armory> {
+    fn kept(&self, id: i64, version: Version) -> Option<Armory> {
         let kept = self.0.lock().unwrap_or_else(PoisonError::into_inner);
 
-        kept.get(who)
-            .filter(|(of, _)| of == version)
+        kept.get(&id)
+            .filter(|(of, _)| *of == version)
             .map(|(_, armory)| armory.clone())
     }
 }

@@ -4,8 +4,7 @@ use laravel::auth::Auth;
 use laravel::prelude::*;
 use serde::Deserialize;
 
-use crate::http::presenters::visible_renders;
-use crate::models::{ArmoryCharacter, Character, Squad, User};
+use crate::models::{Character, Squad, User};
 use crate::policies::SquadPolicy;
 
 #[derive(Deserialize)]
@@ -21,21 +20,17 @@ pub async fn show(
 ) -> laravel::Result<Response> {
     auth.authorize(SquadPolicy::view, &squad).await?;
 
-    let character = Character::on_page(&squad, &params.page).await?;
-    let known = ArmoryCharacter::from(&character);
-    let look: Option<i64> = params
+    let on_page = squad
+        .characters()
+        .filter(Character::page_id.eq(&params.page));
+    let character = on_page.first_or_fail().await?;
+    let look: i64 = params
         .look
         .strip_suffix(".png")
-        .and_then(|id| id.parse().ok());
-    let visible = visible_renders(&known, character.added_at).await?;
-    let render = visible
-        .iter()
-        .find(|render| Some(render.id) == look)
+        .and_then(|id| id.parse().ok())
         .ok_or_else(|| laravel::abort(404))?;
-    let png = known
-        .render(render.id)
-        .await?
-        .ok_or_else(|| laravel::abort(404))?;
+    let render = character.visible_renders().find_or_fail(look).await?;
+    let png = render.png().await?.ok_or_else(|| laravel::abort(404))?;
 
     Ok(png.with_headers([
         ("content-type", "image/png"),

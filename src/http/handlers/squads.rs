@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use laravel::auth::Auth;
 use laravel::config::Section;
 use laravel::http::StatusCode;
-use laravel::model::update;
+use laravel::model::{Joined, update};
 use laravel::prelude::*;
 use laravel::view::View;
 use laravel::view::minijinja::Value;
@@ -18,7 +18,7 @@ use crate::config::site::Site;
 use crate::http::presenters::{Outcome, Roster, RosterView};
 use crate::http::recent::{self, RecentSquads};
 use crate::links;
-use crate::models::{Squad, SquadSummary, User};
+use crate::models::{Membership, Squad, User};
 use crate::policies::{SquadAccess, SquadPolicy};
 
 /// Your squads shown a page.
@@ -50,7 +50,7 @@ struct Pager {
 #[derive(Serialize)]
 struct PublicSquads {
     search: String,
-    squads: Vec<SquadSummary>,
+    squads: Vec<Squad>,
     /// How many there are, on every page.
     total: u64,
     pages: Option<Pager>,
@@ -106,7 +106,7 @@ async fn list(
     draft: Draft,
 ) -> laravel::Result<Response> {
     let mine = match user {
-        Some(user) => Squad::of_member(user).await?,
+        Some(user) => user.joined_squads().await?,
         None => Vec::new(),
     };
     let recent = RecentSquads::of(request, &mine).await?;
@@ -119,7 +119,7 @@ async fn list(
     let page = Page::new(mine.len() as u64, MINE_PER_PAGE, query.mine);
     let public_page = query.page.unwrap_or(1);
     let mine_pages = Pager::new(page, |n| links::squads(n, public_page, &search));
-    let mine: Vec<SquadSummary> = mine
+    let mine: Vec<Joined<Squad, Membership>> = mine
         .into_iter()
         .skip(usize::try_from(page.offset).unwrap_or(usize::MAX))
         .take(MINE_PER_PAGE as usize)
@@ -168,12 +168,21 @@ async fn public_squads(
     asked: Option<u32>,
     mine: u32,
 ) -> laravel::Result<PublicSquads> {
-    let total = u64::try_from(Squad::count_public(&search).await?).unwrap_or_default();
+    let listed = Squad::query().filter(Squad::listed(&search));
+    let total = listed.clone().count().await?;
     // A page past the last shows the last.
     let page = Page::new(total, PUBLIC_PER_PAGE, asked);
+    let squads = listed
+        .with_count(Squad::characters)
+        .order_by(Squad::name)
+        .order_by(Squad::id)
+        .limit(page.per.into())
+        .offset(page.offset)
+        .get()
+        .await?;
 
     Ok(PublicSquads {
-        squads: Squad::public(&search, PUBLIC_PER_PAGE, page.offset).await?,
+        squads,
         pages: Pager::new(page, |n| links::squads(mine, n, &search)),
         total,
         search,
@@ -231,13 +240,14 @@ impl RosterQuery {
 
 pub async fn show(
     auth: Auth<User>,
-    squad: Squad,
+    mut squad: Squad,
     Query(query): Query<RosterQuery>,
     request: Request,
 ) -> laravel::Result<Response> {
     auth.authorize(SquadPolicy::view, &squad).await?;
 
     let access = SquadAccess::of(auth.user().await?.as_ref(), &squad).await?;
+    squad.load_roster().await?;
     let roster = Roster::of(&squad, access.edit, query.view(), Outcome::default()).await?;
     let mut recent = recent::opened(&request);
     recent.visit(&squad.id);
@@ -262,7 +272,8 @@ pub fn page(squad: &Squad, access: SquadAccess, roster: &Roster) -> View {
     view(
         "squad",
         data! {
-            squad,
+            // Not all of it: that has the loaded characters.
+            squad => data! { name => squad.name },
             can => access,
             private => squad.is_private(),
             path => links::squad(&squad.id),

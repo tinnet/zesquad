@@ -23,7 +23,8 @@ async fn squads_with_an_old_uuid_link_still_open() {
     let old = "3f2b9c1e-8a4d-4e7f-9b21-6c0d5a7e8f13";
     let db = db::open(&app.dir.path().join("zesquad.db")).await;
     sqlx::query(
-        "INSERT INTO squads (id, name, region, created_at) VALUES (?, 'Old raiders', 'eu', 0)",
+        "INSERT INTO squads (id, name, region, created_at, updated_at)
+         VALUES (?, 'Old raiders', 'eu', '2020-01-01 00:00:00', '2020-01-01 00:00:00')",
     )
     .bind(old)
     .execute(&db)
@@ -446,8 +447,9 @@ async fn only_members_change_a_squad() {
     // A member edits the roster, but renaming and Discord are the owner's.
     let friend = log_in_as(&app, FRIEND_CODE, "/").await;
     sqlx::query(
-        "INSERT INTO squad_members (squad_id, user_id, role, joined_at)
-         SELECT ?, id, 'member', 0 FROM users WHERE battletag = 'Friendly#5678'",
+        "INSERT INTO squad_members (squad_id, user_id, role, created_at, updated_at)
+         SELECT ?, id, 'member', created_at, created_at FROM users
+         WHERE battletag = 'Friendly#5678'",
     )
     .bind(squad.strip_prefix("/s/").unwrap())
     .execute(&db)
@@ -511,7 +513,8 @@ async fn open_squads_stay_editable_by_anyone_with_the_link() {
     let app = app_with_login(None).await;
     let db = app.db().await;
     sqlx::query(
-        "INSERT INTO squads (id, name, region, created_at) VALUES ('oldsquad', 'Old raiders', 'eu', 0)",
+        "INSERT INTO squads (id, name, region, created_at, updated_at)
+         VALUES ('oldsquad', 'Old raiders', 'eu', '2020-01-01 00:00:00', '2020-01-01 00:00:00')",
     )
     .execute(&db)
     .await
@@ -659,7 +662,7 @@ async fn friends_join_with_the_invite_link() {
     app.post_as(&owner, &invite, &[]).await;
     let db = app.db().await;
     let roles: Vec<String> =
-        sqlx::query_scalar("SELECT role FROM squad_members ORDER BY joined_at, role DESC")
+        sqlx::query_scalar("SELECT role FROM squad_members ORDER BY created_at, role DESC")
             .fetch_all(&db)
             .await
             .unwrap();
@@ -722,7 +725,8 @@ async fn squads_from_before_accounts_go_to_whoever_opens_them_first() {
     let app = app_with_login(None).await;
     let db = app.db().await;
     sqlx::query(
-        "INSERT INTO squads (id, name, region, created_at) VALUES ('oldsquad', 'Old raiders', 'eu', 0)",
+        "INSERT INTO squads (id, name, region, created_at, updated_at)
+         VALUES ('oldsquad', 'Old raiders', 'eu', '2020-01-01 00:00:00', '2020-01-01 00:00:00')",
     )
     .execute(&db)
     .await
@@ -734,6 +738,10 @@ async fn squads_from_before_accounts_go_to_whoever_opens_them_first() {
         "{page}"
     );
     let me = log_in_as(&app, GOOD_CODE, "/").await;
+    // Opening it claims it, and the browser asks again for the page of what's now theirs.
+    let r = app.get_with("/s/oldsquad/settings", &me).await;
+    assert_eq!(r.status(), StatusCode::TEMPORARY_REDIRECT);
+    assert_eq!(r.headers()[header::LOCATION], "/s/oldsquad/settings");
     let (_, page) = app.page_as(&me, "/s/oldsquad/settings").await;
     assert!(
         page.contains("Anyone with this link can join and edit"),
@@ -995,7 +1003,7 @@ async fn the_owner_can_delete_a_squad() {
     assert_eq!(app.page_as(&owner, &squad).await.0, StatusCode::NOT_FOUND);
     let db = app.db().await;
     let left: i64 = sqlx::query_scalar(
-        "SELECT (SELECT COUNT(*) FROM characters) + (SELECT COUNT(*) FROM character_tags)
+        "SELECT (SELECT COUNT(*) FROM characters) + (SELECT COUNT(*) FROM tags) + (SELECT COUNT(*) FROM character_tag)
               + (SELECT COUNT(*) FROM squad_members) + (SELECT COUNT(*) FROM squads)",
     )
     .fetch_one(&db)

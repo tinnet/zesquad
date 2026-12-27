@@ -1,7 +1,7 @@
 use std::fmt::Display;
 use std::ops::Deref;
 
-use laravel::db::{Decode, Row, Value};
+use laravel::db::{Decode, Nullable, Row, Value};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 /// A column or route parameter holding one of zesquad-core's types (a region, a role) as its
@@ -35,6 +35,12 @@ impl<T: Display> From<Text<T>> for Value<'_> {
 impl<T: Display> From<&Text<T>> for Value<'_> {
     fn from(text: &Text<T>) -> Self {
         text.0.to_string().into()
+    }
+}
+
+impl<T: Display> Nullable for Text<T> {
+    fn null() -> Value<'static> {
+        String::null()
     }
 }
 

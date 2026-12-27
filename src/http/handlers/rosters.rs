@@ -12,12 +12,13 @@ use crate::policies::{SquadAccess, SquadPolicy};
 
 pub async fn show(
     auth: Auth<User>,
-    squad: Squad,
+    mut squad: Squad,
     Query(query): Query<RosterQuery>,
 ) -> laravel::Result<View> {
     auth.authorize(SquadPolicy::view, &squad).await?;
 
     let access = SquadAccess::of(auth.user().await?.as_ref(), &squad).await?;
+    squad.load_roster().await?;
     let roster = Roster::of(&squad, access.edit, query.view(), Outcome::default()).await?;
 
     Ok(view("roster", data! { roster }))
@@ -35,25 +36,26 @@ struct PostedFrom {
 pub async fn changed(
     request: &Request,
     auth: &Auth<User>,
-    squad: &Squad,
+    mut squad: Squad,
     outcome: Outcome,
 ) -> laravel::Result<Response> {
     let from: PostedFrom = request.parse()?;
     let look = RosterView::new(from.filter.as_deref(), from.sort.as_deref());
     let htmx = request.header("hx-request").is_some();
     if !htmx && !outcome.failed() {
-        return Ok(Redirect::to(look.link(squad)).into_response());
+        return Ok(Redirect::to(look.link(&squad)).into_response());
     }
 
-    let access = SquadAccess::of(auth.user().await?.as_ref(), squad).await?;
-    let roster = Roster::of(squad, access.edit, look, outcome).await?;
+    let access = SquadAccess::of(auth.user().await?.as_ref(), &squad).await?;
+    squad.load_roster().await?;
+    let roster = Roster::of(&squad, access.edit, look, outcome).await?;
     if htmx {
         return Ok(view("roster", data! { roster }).into_response());
     }
 
     Ok((
         StatusCode::UNPROCESSABLE_ENTITY,
-        squads::page(squad, access, &roster),
+        squads::page(&squad, access, &roster),
     )
         .into_response())
 }

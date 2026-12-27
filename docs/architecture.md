@@ -10,8 +10,9 @@
   Parsing is lenient because Forever's responses are undocumented.
 - `zesquad`: the binary, a Laravel for Rust app at the repo's root. `src/app.rs` puts it
   together; `routes/web.rs` lists the pages, `http/` has their handlers, middleware and
-  presenters (what a view shows), `models/` the queries (SQLite), `services/` everything longer
-  or in the background (the Battle.net client, the syncs, cards), `console/` the commands and
+  presenters (what a view shows), `models/` the tables with their relationships and queries
+  (SQLite), `services/` everything longer or in the background (the Battle.net client, the
+  syncs, cards), `events/` what happened in one and `listeners/` what follows from it, `console/` the commands and
   `config/` every setting, read from the environment. Views are MiniJinja templates in
   `resources/views/`, CSS and scripts are in `public/`; both ship next to the binary.
 
@@ -20,12 +21,15 @@
 ```mermaid
 erDiagram
     squads ||--o{ characters : has
-    squads ||--o{ tag_colours : picks
-    characters ||--o{ character_tags : has
-    characters }o--|| armory : "region + char_key"
-    armory ||--o{ armory_documents : stores
-    armory ||--o{ armory_snapshots : "keeps every version"
-    armory ||--o{ armory_renders : "keeps every look"
+    squads ||--o{ tags : has
+    characters }o--o{ tags : "character_tag"
+    characters }o--|| armory_characters : is
+    armory_characters ||--o{ armory_documents : stores
+    armory_characters ||--o{ armory_snapshots : "keeps every version"
+    armory_characters ||--o{ armory_levels : "was seen at"
+    armory_characters ||--o{ armory_renders : "keeps every look"
+    armory_characters }o--o{ items : "was seen wearing"
+    armory_renders ||--|| render_pictures : has
     squads ||--o{ squad_members : has
     users ||--o{ squad_members : "is in"
     users ||--o{ sessions : has
@@ -36,13 +40,14 @@ erDiagram
   are looked up there, with that region's host, namespace and locale. Squads from before
   regions took their characters' region, or `SITE_REGION` when empty.
 - A character belongs to one squad; the same character in two squads is two rows.
-- `armory` holds one row per `(region, char_key)`, shared by every squad with that character, so
+- `armory_characters` holds one row per `(region, key)`, shared by every squad with that character, so
   each character is fetched once. Rows for characters no squad has any more are kept but not
   refreshed.
-- `tag_colours` holds the colours picked for a squad's tags, by tag key, separate from the
-  tags themselves: a colour stays when a tag goes away and comes back.
+- `tags` holds a squad's tags: how each is spelled and the colour picked for it. A tag no
+  character has any more goes, unless it has a colour: that stays for when the tag comes back.
+  One characters get from the Armory has a row only when someone picked its colour.
 - `guilds` holds one row per `(region, slug)` someone opened a page for, apart from squads, and
-  `guild_documents` its guild and roster JSON, like `armory` and `armory_documents` (see Guilds).
+  `guild_documents` its guild and roster JSON, like `armory_characters` and `armory_documents` (see Guilds).
 - `auction_houses`, `auction_snapshots`, `auction_snapshot_times` and `auction_daily` hold
   auction prices by region and house, apart from squads (see Auction prices);
   `auction_listings`, `auction_sales`, `auction_daily_sales` and `auction_days` the sales
@@ -51,7 +56,9 @@ erDiagram
   the first time a character is shown after a fetch and keep the result in memory. Showing a new
   field needs no refetch, and a failed fetch keeps the old data.
 - `armory_snapshots` keeps every version of those documents, and `armory_renders` every look
-  (see Armory snapshots).
+  (see Armory snapshots). `armory_levels` and `armory_character_item` keep what pages and news ask
+  of the snapshots, its levels and the items it wore, so a roster parses none of them, and
+  `render_pictures` the renders' PNGs, so listing renders reads none.
 
 ## Armory sync
 
@@ -70,10 +77,14 @@ with a new token; a second 401 fails the fetch.
 Every good fetch also writes each document to `armory_snapshots` when its JSON differs from that
 endpoint's last snapshot, so a character's gear, talents and levels over time are there to look
 at later. Unchanged refreshes add nothing, but the summary changes on every login
-(`last_login_timestamp`), so it's most of the rows. Snapshots have no foreign key to `armory`
-and stay when a character leaves every squad. The migration seeded them with the documents
-stored at the time. Nothing reads them yet except the Discord gear posts, which ask for every
-item id a character was seen wearing (`ArmoryCharacter::worn_items`).
+(`last_login_timestamp`), so it's most of the rows. Snapshots stay when a character leaves every
+squad, as its `armory_characters` row does. The character's page reads the ones of its equipment
+and professions for its history. Each level it was first seen at gets a row in `armory_levels`,
+and each item it was seen wearing one in `armory_character_item`; the Discord gear posts ask for
+those to tell what's new (`ArmoryCharacter::worn_item_ids`).
+
+Once a character is fetched and stored, the sync dispatches `CharacterRefreshed`; the listener
+`post_news` compares what was known before and after and posts what's new to its squads.
 
 Renders are kept the same way, in `armory_renders`: the full-body render cropped to the
 character (see the Discord section), a PNG of about 100 KB, with the level at the time.
@@ -672,8 +683,8 @@ With accounts on, a squad has members (`squad_members`): one `owner`, who starte
 (anyone with the link can look) or `public` (also listed). Squads from before accounts are
 `open`: anyone with the link sees and edits them, and nobody owns them, until someone logged
 in opens one: they become its owner, and it turns `unlisted` with an invite token
-(`Squad::claim`, guarded so only the first gets it). What a role may do
-with a squad of a given visibility is one function, `access::allows` in core. Starting a squad
+(`Squad::claim`, guarded so only the first gets it), and the browser is sent to the same page
+again (a 307), now as its owner's. What a role may do with a squad of a given visibility is one function, `access::allows` in core. Starting a squad
 takes a login; it starts `unlisted`, with a random invite token (`squads.invite_token`). With
 accounts off, squads are made `open` and stay that way. Nobody has a role then, so squads made
 while accounts were on keep their visibility but can't be changed until accounts are back: a

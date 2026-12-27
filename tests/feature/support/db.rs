@@ -40,23 +40,22 @@ pub async fn create_squad(
     let id = zesquad_core::squad_id::encode(laravel::str::uuid().as_u128());
     let visibility = owner.map_or("open", |_| "unlisted");
     sqlx::query(
-        "INSERT INTO squads (id, name, region, visibility, created_at) VALUES (?, ?, ?, ?, ?)",
+        "INSERT INTO squads (id, name, region, visibility, created_at, updated_at)
+         VALUES (?, ?, ?, ?, datetime('now'), datetime('now'))",
     )
     .bind(&id)
     .bind(name.as_str())
     .bind(region.as_str())
     .bind(visibility)
-    .bind(now())
     .execute(db)
     .await?;
     if let Some(owner) = owner {
         sqlx::query(
-            "INSERT INTO squad_members (squad_id, user_id, role, joined_at)
-             VALUES (?, ?, 'owner', ?)",
+            "INSERT INTO squad_members (squad_id, user_id, role, created_at, updated_at)
+             VALUES (?, ?, 'owner', datetime('now'), datetime('now'))",
         )
         .bind(&id)
         .bind(owner)
-        .bind(now())
         .execute(db)
         .await?;
     }

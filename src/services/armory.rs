@@ -1,25 +1,31 @@
 //! Keeps squads' characters fresh: looks them up on the Armory, keeps their renders and posts
-//! their news. A tick looks for due ones every minute; [`look_up_soon`] doesn't wait for it.
+//! who joined (what's new about them is `listeners::post_news`). A tick looks for due ones every
+//! minute; [`look_up_soon`] doesn't wait for it.
+
+use std::time::Duration;
 
 use laravel::config::Section;
 use laravel::container::singleton;
+use laravel::model::update;
 use laravel::prelude::*;
 use laravel::task;
+use laravel::time::Timestamp;
 use serde_json::Value;
 use tokio::sync::Mutex;
-use zesquad_core::armory::{Documents, Endpoint, Profile};
-use zesquad_core::discord::{self, News, Post};
+use zesquad_core::armory::{Endpoint, Profile};
+use zesquad_core::discord;
 use zesquad_core::refresh::Status;
 
 use crate::config::services::BattleNet as Config;
-use crate::models::{ArmoryCharacter, DiscordSquad, PendingJoin, RenderWait, UnixTime};
+use crate::events::CharacterRefreshed;
+use crate::models::{Armory, ArmoryCharacter, Character};
 use crate::services::battlenet::{BattleNet, Lookup};
 use crate::services::discord::Discord;
 
 /// How long the sync keeps checking for a character's new render (see `render_waits`).
-const RENDER_PATIENCE: i64 = 2 * 86_400;
+const RENDER_PATIENCE: Duration = Duration::from_hours(48);
 /// How long a join waits for a first fetch that keeps failing before it's posted as text.
-const JOIN_PATIENCE: i64 = 15 * 60;
+const JOIN_PATIENCE: Duration = Duration::from_mins(15);
 
 pub struct ArmorySync {
     battlenet: Inject<BattleNet>,
@@ -72,8 +78,8 @@ impl ArmorySync {
     }
 
     async fn refresh_due(&self) -> laravel::Result<()> {
-        for character in ArmoryCharacter::due(UnixTime::now().0, self.interval).await? {
-            self.refresh(&character).await?;
+        for mut character in ArmoryCharacter::due(self.interval).await? {
+            self.refresh(&mut character).await?;
             // With ~6 requests each this stays far below Battle.net's 100 requests per second,
             // and a squad of 40 still refreshes in a few seconds.
             task::sleep(100.milliseconds()).await;
@@ -82,11 +88,11 @@ impl ArmorySync {
         Ok(())
     }
 
-    /// Fetches one character, stores it, keeps its render and announces its news.
-    #[tracing::instrument(name = "armory refresh", skip_all, fields(region = %character.region))]
-    async fn refresh(&self, character: &ArmoryCharacter) -> laravel::Result<()> {
-        let before = character.load().await?.profile;
-        let worn = character.worn_items().await?;
+    /// Fetches one character, stores it, keeps its render and says it's done.
+    #[tracing::instrument(name = "armory refresh", skip_all, fields(region = %character.region.0))]
+    async fn refresh(&self, character: &mut ArmoryCharacter) -> laravel::Result<()> {
+        let before = character.read().await?.profile;
+        let worn = character.worn_item_ids().await?;
         let documents = match self.fetch(character).await {
             Ok(Some(documents)) => documents,
             Ok(None) => return character.not_found().await,
@@ -95,20 +101,19 @@ impl ArmorySync {
                 return character.failed(&error.to_string()).await;
             }
         };
+        let after = Armory::parse(documents.clone()).profile;
 
-        let mut parsed = Documents::default();
-        for (endpoint, document) in &documents {
-            parsed.set(*endpoint, document.clone());
-        }
-        let after = Profile::from_documents(&parsed);
-
-        character.found(&documents).await?;
+        character.found(documents, &after).await?;
         self.keep_render(character, &before, &after).await?;
-        if let Some(news) = discord::news(&before, &after, &worn) {
-            self.announce(character, &news, &after).await?;
-        }
 
-        Ok(())
+        CharacterRefreshed {
+            character: character.clone(),
+            before,
+            after,
+            worn,
+        }
+        .dispatch()
+        .await
     }
 
     /// The summary decides whether the character exists; the other endpoints are extras, so a
@@ -119,7 +124,7 @@ impl ArmorySync {
     ) -> laravel::Result<Option<Vec<(Endpoint, Value)>>> {
         let ask = |endpoint| {
             self.battlenet
-                .character(character.region, &character.key, endpoint)
+                .character(*character.region, &character.key, endpoint)
         };
         let Lookup::Found(summary) = ask(Endpoint::Summary).await? else {
             return Ok(None);
@@ -151,43 +156,43 @@ impl ArmorySync {
         before: &Profile,
         after: &Profile,
     ) -> laravel::Result<()> {
-        let now = UnixTime::now().0;
-        let has_one = !character.renders().await?.is_empty();
+        let now = laravel::now().timestamp();
+        let has_one = character.renders().exists().await?;
         let changed = before.gear != after.gear || !has_one;
-        let waiting = character.render_wait().await?;
-        let wait = match (changed, waiting) {
+        let waiting = character.render_wait().first().await?;
+        let (since, until, last_modified) = match (changed, waiting) {
             (false, None) => return Ok(()),
             (false, Some(wait)) if now > wait.until => {
                 return character.end_render_wait().await.map(drop);
             }
-            (false, Some(wait)) => wait,
+            (false, Some(wait)) => (wait.since, wait.until, wait.last_modified),
             // New gear: wanted is a render drawn since this session's login.
-            (true, waiting) => RenderWait {
-                since: after.last_login_ms.map_or(0, |ms| ms / 1000),
-                until: now + RENDER_PATIENCE,
-                last_modified: waiting.and_then(|wait| wait.last_modified),
-            },
+            (true, waiting) => (
+                Timestamp::from_second(after.last_login_ms.map_or(0, |ms| ms / 1000))?,
+                now + RENDER_PATIENCE,
+                waiting.and_then(|wait| wait.last_modified),
+            ),
         };
 
         let render = self
             .discord
-            .render(after.render_url.as_deref(), wait.last_modified.as_deref())
+            .render(after.render_url.as_deref(), last_modified.as_deref())
             .await;
         let Some(render) = render else {
             // Unchanged or not to be had: still waiting.
-            return character.wait_for_render(&wait).await;
+            return character
+                .wait_for_render(since, until, last_modified.as_deref())
+                .await;
         };
-        let fresh = render.drawn_at.is_none_or(|at| at >= wait.since);
+        let fresh = render.drawn_at.is_none_or(|at| at >= since);
         // An old look is only kept when there's nothing better to show.
         if fresh || !has_one {
             character.keep_render(after.level, &render.png).await?;
         }
         if !fresh {
-            let wait = RenderWait {
-                last_modified: render.last_modified,
-                ..wait
-            };
-            return character.wait_for_render(&wait).await;
+            return character
+                .wait_for_render(since, until, render.last_modified.as_deref())
+                .await;
         }
 
         for card in character.end_render_wait().await? {
@@ -202,71 +207,48 @@ impl ArmorySync {
     /// Posts the characters that joined a squad, once their first fetch is done: a card when
     /// the Armory knows them, the line of text when it doesn't (or keeps failing).
     async fn announce_joins(&self) -> laravel::Result<()> {
-        for mut join in PendingJoin::all().await? {
-            let waited = UnixTime::now().0 - join.character.added_at.0;
-            let ready = match join.status {
+        let joined = Character::query()
+            .filter(Character::announce_join.eq(true))
+            .with((Character::squad, Character::armory))
+            .order_by(Character::id)
+            .get()
+            .await?;
+        for mut character in joined {
+            let Some(webhook) = character.squad.webhook() else {
+                // The channel went away: nothing to post any more.
+                update!(character {
+                    announce_join: false
+                })
+                .await?;
+                continue;
+            };
+            let ready = match *character.armory.status {
                 Status::Found | Status::NotFound => true,
-                Status::Failed => waited > JOIN_PATIENCE,
+                Status::Failed => laravel::now().timestamp() > character.added_at + JOIN_PATIENCE,
                 Status::Pending => false,
             };
             if !ready {
                 continue;
             }
 
-            let character = ArmoryCharacter::from(&join.character);
-            let profile = character.load().await?.profile;
-            join.character.join_announced().await?;
+            let profile = character.armory.read().await?.profile;
+            update!(character {
+                announce_join: false
+            })
+            .await?;
             if profile.level.is_some() {
-                self.send(&character, join.squad, &profile, discord::joined_card)
-                    .await?;
+                let mut armory = ArmoryCharacter::clone(&character.armory);
+                armory.load_look().await?;
+                self.discord
+                    .post_card(&character, &armory, &profile, discord::joined_card)?;
             } else {
-                let link = self.discord.squad_link(&join.squad.squad_id);
-                let text =
-                    discord::joined(&join.squad.character, &join.squad.squad_name, Some(&link));
-                self.discord.send(join.squad.webhook, text.into(), None)?;
+                let squad = &character.squad;
+                let link = self.discord.squad_link(&squad.id);
+                let text = discord::joined(&character.full_name(), &squad.name, Some(&link));
+                self.discord.send(webhook, text.into())?;
             }
         }
 
         Ok(())
-    }
-
-    /// Tells every squad with this character and a Discord channel the news.
-    async fn announce(
-        &self,
-        character: &ArmoryCharacter,
-        news: &News,
-        profile: &Profile,
-    ) -> laravel::Result<()> {
-        for squad in character.discord_squads().await? {
-            self.send(character, squad, profile, |post| {
-                discord::message(news, post)
-            })
-            .await?;
-        }
-
-        Ok(())
-    }
-
-    /// Posts a card about a character, remembering it when its render is behind.
-    async fn send(
-        &self,
-        character: &ArmoryCharacter,
-        squad: DiscordSquad,
-        profile: &Profile,
-        message: impl Fn(&Post<'_>) -> discord::Message,
-    ) -> laravel::Result<()> {
-        let render = character.newest_render().await?;
-        let message = message(&Post {
-            character: &squad.character,
-            squad_name: &squad.squad_name,
-            link: Some(&self.discord.squad_link(&squad.squad_id)),
-            page: Some(&self.discord.character_link(&squad.squad_id, &squad.page_id)),
-            profile,
-            render: render.as_deref(),
-            version: UnixTime::now().0,
-        });
-        let behind = character.render_wait().await?.map(|_| character.clone());
-
-        self.discord.send(squad.webhook, message, behind)
     }
 }

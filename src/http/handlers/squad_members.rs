@@ -6,7 +6,7 @@ use laravel::prelude::*;
 use serde::Deserialize;
 
 use crate::links;
-use crate::models::{Squad, SquadMember, User};
+use crate::models::{Squad, User};
 use crate::policies::SquadPolicy;
 
 #[derive(Deserialize)]
@@ -24,7 +24,7 @@ pub async fn destroy(
     auth.authorize(SquadPolicy::own, &squad).await?;
 
     db::transaction(async |_| {
-        if SquadMember::remove(&squad, member).await? {
+        if squad.joiners().detach(member).await? > 0 {
             squad.reset_invite().await?;
         }
 

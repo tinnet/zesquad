@@ -233,8 +233,9 @@ async fn every_version_of_a_characters_documents_is_kept() {
     let db = app.db().await;
     let count = || async {
         let rows: Vec<(String, i64)> = sqlx::query_as(
-            "SELECT endpoint, count(*) FROM armory_snapshots WHERE char_key = ?
-             GROUP BY endpoint ORDER BY endpoint",
+            "SELECT s.endpoint, count(*) FROM armory_snapshots s
+             JOIN armory_characters c ON c.id = s.armory_character_id
+             WHERE c.key = ? GROUP BY s.endpoint ORDER BY s.endpoint",
         )
         .bind(KNOWN)
         .fetch_all(&db)
@@ -348,12 +349,16 @@ async fn every_new_look_is_kept() {
     let member = member_id(&page, 0);
     let db = app.db().await;
     let kept = || async {
-        let rows: Vec<(Option<i64>, Vec<u8>)> =
-            sqlx::query_as("SELECT level, png FROM armory_renders WHERE char_key = ? ORDER BY id")
-                .bind(KNOWN)
-                .fetch_all(&db)
-                .await
-                .unwrap();
+        let rows: Vec<(Option<i64>, Vec<u8>)> = sqlx::query_as(
+            "SELECT r.level, p.png FROM armory_renders r
+             JOIN render_pictures p ON p.armory_render_id = r.id
+             JOIN armory_characters c ON c.id = r.armory_character_id
+             WHERE c.key = ? ORDER BY r.id",
+        )
+        .bind(KNOWN)
+        .fetch_all(&db)
+        .await
+        .unwrap();
         rows
     };
     // The first fetch keeps the render, cropped.

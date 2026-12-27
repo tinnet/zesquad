@@ -504,7 +504,7 @@ async fn deleting_your_account_hands_your_squads_on() {
     app.post_as(&friend, &invite, &[]).await;
     app.post_as(&stranger, &invite, &[]).await;
     let db = app.db().await;
-    sqlx::query("UPDATE squad_members SET joined_at = joined_at - 10 WHERE user_id = ?")
+    sqlx::query("UPDATE squad_members SET created_at = datetime(created_at, '-10 seconds') WHERE user_id = ?")
         .bind(user_id(&db, "Friendly#5678").await)
         .execute(&db)
         .await

@@ -3,7 +3,7 @@
 use laravel::auth::Auth;
 use laravel::prelude::*;
 
-use crate::models::{Squad, SquadMember, User};
+use crate::models::{Squad, User};
 use crate::policies::SquadPolicy;
 
 /// A member leaves; the owner can't, only delete the squad.
@@ -11,7 +11,7 @@ pub async fn destroy(auth: Auth<User>, squad: Squad) -> laravel::Result<Redirect
     auth.authorize(SquadPolicy::leave, &squad).await?;
 
     if let Some(user) = auth.user().await? {
-        SquadMember::remove(&squad, user.id).await?;
+        squad.joiners().detach(&user).await?;
     }
 
     Ok(Redirect::to("/squads"))

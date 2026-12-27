@@ -8,7 +8,7 @@ use zesquad_core::{MAX_TAG, split_tags};
 use super::characters::CharacterParam;
 use super::rosters;
 use crate::http::presenters::{Outcome, RowError};
-use crate::models::{Character, Squad, User};
+use crate::models::{Squad, User};
 use crate::policies::SquadPolicy;
 
 #[derive(Deserialize)]
@@ -33,7 +33,7 @@ pub async fn store(
 
     let input: NewTags = request.parse()?;
     let (tags, rejected) = split_tags(input.tags.as_deref().unwrap_or_default());
-    if let Some(character) = Character::in_squad(&squad, id).await? {
+    if let Some(character) = squad.characters().find(id).await? {
         character.tag(&tags).await?;
     }
     let row_error = (!rejected.is_empty()).then(|| RowError {
@@ -54,7 +54,7 @@ pub async fn store(
         ..Outcome::default()
     };
 
-    rosters::changed(&request, &auth, &squad, outcome).await
+    rosters::changed(&request, &auth, squad, outcome).await
 }
 
 pub async fn destroy(
@@ -65,9 +65,9 @@ pub async fn destroy(
 ) -> laravel::Result<Response> {
     auth.authorize(SquadPolicy::edit, &squad).await?;
 
-    if let Some(character) = Character::in_squad(&squad, character).await? {
+    if let Some(character) = squad.characters().find(character).await? {
         character.untag(&tag).await?;
     }
 
-    rosters::changed(&request, &auth, &squad, Outcome::default()).await
+    rosters::changed(&request, &auth, squad, Outcome::default()).await
 }

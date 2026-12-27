@@ -94,6 +94,7 @@ pub struct App {
     pub dir: TempDir,
     /// The same app next to the served one, to call its code: `app.laravel.scope(..)`.
     pub laravel: laravel::Application,
+    env: Vec<(&'static str, String)>,
 }
 
 pub async fn app(with_armory: bool) -> App {
@@ -385,6 +386,16 @@ pub async fn app_tweaked(
         fake,
         dir,
         laravel,
+        env,
+    }
+}
+
+impl App {
+    /// The app as after a restart, on the same database.
+    pub fn restarted(&self) -> laravel::Application {
+        zesquad::testing::configure()
+            .with_envs(self.env.clone())
+            .create()
     }
 }
 

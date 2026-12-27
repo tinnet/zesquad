@@ -53,7 +53,7 @@ pub async fn store(
         discord: Some(error),
         ..Problems::default()
     };
-    let page = squad_settings::page(&auth, &squad, problems).await?;
+    let page = squad_settings::page(&auth, squad, problems).await?;
 
     Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
 }

@@ -2,22 +2,23 @@
 //! message isn't worth retrying, and a squad page never waits for Discord except when someone
 //! sets a webhook up and wants to know it works.
 
-use std::time::UNIX_EPOCH;
-
 use laravel::config::Section;
 use laravel::container::singleton;
 use laravel::http::StatusCode;
 use laravel::http::client::{self, Attachment, PendingRequest};
+use laravel::model::create;
 use laravel::prelude::*;
 use laravel::stream::TryStreamExt;
 use laravel::task;
+use laravel::time::Timestamp;
 use serde_json::{Value, json};
-use zesquad_core::discord::{self as news, Message, Webhook};
+use zesquad_core::armory::Profile;
+use zesquad_core::discord::{self as news, Message, Post, Webhook};
 use zesquad_core::render;
 
 use crate::config::services::Discord as Config;
 use crate::links;
-use crate::models::{ArmoryCharacter, StaleCard};
+use crate::models::{ArmoryCharacter, Character, StaleCard};
 
 #[derive(Clone)]
 pub struct Discord {
@@ -43,8 +44,8 @@ pub struct Render {
     pub png: Vec<u8>,
     /// Blizzard's Last-Modified header, to send back as If-Modified-Since.
     pub last_modified: Option<String>,
-    /// When Blizzard drew it (Unix seconds), from that header.
-    pub drawn_at: Option<i64>,
+    /// When Blizzard drew it, from that header.
+    pub drawn_at: Option<Timestamp>,
 }
 
 impl Discord {
@@ -76,38 +77,62 @@ impl Discord {
 
     /// Edits a card posted earlier to show a new picture in its corner.
     pub async fn edit_picture(&self, card: &StaleCard, png: Vec<u8>) -> laravel::Result<()> {
-        let path = card
-            .webhook
+        let webhook = Webhook::from_path(&card.webhook)?;
+        let path = webhook
             .message_path(&card.message_id)
             .ok_or_else(|| laravel::Error::msg("a Discord message id that isn't one"))?;
         let request = client::patch(format!("{}{path}", self.config.api_url));
 
         with_body(request, news::with_new_picture(&card.body), Some(png))
             .await
-            .with_context(|| format!("editing a message of Discord {}", card.webhook))
+            .with_context(|| format!("editing a message of Discord {webhook}"))
             .map(drop)
     }
 
-    /// Posts in the background. With `behind`, the card shows a render of that character that's
-    /// behind, so it's remembered to edit when the new one comes (see `stale_cards`).
-    pub fn send(
-        &self,
-        webhook: Webhook,
-        message: Message,
-        behind: Option<ArmoryCharacter>,
-    ) -> laravel::Result<()> {
+    /// Posts in the background.
+    pub fn send(&self, webhook: Webhook, message: Message) -> laravel::Result<()> {
         let discord = self.clone();
 
+        task::background(async move { discord.post(&webhook, &message).await.map(drop) }).map(drop)
+    }
+
+    /// Posts a card about a character to its squad's channel, if there is one, in the background.
+    /// When the render on it is behind, the card is remembered, to edit when the new one comes.
+    /// The character's squad has to be loaded, and the look of `armory`.
+    pub fn post_card(
+        &self,
+        character: &Character,
+        armory: &ArmoryCharacter,
+        profile: &Profile,
+        message: impl Fn(&Post<'_>) -> Message,
+    ) -> laravel::Result<()> {
+        let squad = &character.squad;
+        let Some(webhook) = squad.webhook() else {
+            return Ok(());
+        };
+        let render = armory.latest_render.as_ref();
+        let message = message(&Post {
+            character: &character.full_name(),
+            squad_name: &squad.name,
+            link: Some(&self.squad_link(&squad.id)),
+            page: Some(&self.character_link(&squad.id, &character.page_id)),
+            profile,
+            render: render.map(|render| &*render.picture.png),
+            version: laravel::now().timestamp().as_second(),
+        });
+        if armory.render_wait.is_none() {
+            return self.send(webhook, message);
+        }
+
+        let (discord, armory) = (self.clone(), armory.clone());
         task::background(async move {
-            let posted = discord.post(&webhook, &message).await?;
-            if let (Some(message_id), Some(character)) = (posted, behind) {
-                let body = message.json();
-                let card = StaleCard {
-                    webhook,
+            if let Some(message_id) = discord.post(&webhook, &message).await? {
+                create!(armory.stale_cards() {
+                    webhook: webhook.path(),
                     message_id,
-                    body,
-                };
-                character.remember_stale_card(&card).await?;
+                    body: message.json(),
+                })
+                .await?;
             }
 
             Ok(())
@@ -134,8 +159,7 @@ impl Discord {
         let drawn_at = last_modified
             .as_deref()
             .and_then(|at| httpdate::parse_http_date(at).ok())
-            .and_then(|at| at.duration_since(UNIX_EPOCH).ok())
-            .and_then(|at| i64::try_from(at.as_secs()).ok());
+            .and_then(|at| Timestamp::try_from(at).ok());
 
         Some(Render {
             png,
