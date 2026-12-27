@@ -52,7 +52,7 @@
 
   <p class="seen">
     {%- if let Some(seen) = m.last_login %}<span>played {{ seen }}</span>{% endif %}
-    {%- if let Some(updated) = m.updated() %}<span class="checked" title="When the Armory last answered; Battle.net updates a character when it logs out">updated {{ updated }}</span>{% endif -%}
+    {%- if let Some(updated) = m.updated %}<span class="checked" title="When the Armory last sent these details; Battle.net updates a character when it logs out">updated {{ updated }}</span>{% endif -%}
   </p>
 
   {%- let details = m.details_line() %}

@@ -1429,7 +1429,9 @@ pub struct Member {
     /// `(label, key)`.
     pub tags: Vec<(String, String)>,
     pub status: Status,
+    /// When the Armory was last asked, and when it last sent the details in `armory`.
     pub fetched_at: Option<i64>,
+    pub answered_at: Option<i64>,
     pub armory: Armory,
 }
 
@@ -1491,6 +1493,7 @@ struct MemberRow {
     char_key: String,
     status: Option<String>,
     fetched_at: Option<i64>,
+    answered_at: Option<i64>,
 }
 
 /// The squad's members in the order they were added. Filtering by tag happens after, since
@@ -1506,7 +1509,8 @@ pub async fn members(
     squad_id: &str,
 ) -> anyhow::Result<Vec<Member>> {
     let rows: Vec<MemberRow> = sqlx::query_as(
-        "SELECT c.id, c.page_id, c.name, c.surname, c.region, c.char_key, a.status, a.fetched_at
+        "SELECT c.id, c.page_id, c.name, c.surname, c.region, c.char_key, a.status, a.fetched_at,
+                a.answered_at
          FROM characters c LEFT JOIN armory a USING (region, char_key)
          WHERE c.squad_id = ? ORDER BY c.added_at, c.id",
     )
@@ -1552,6 +1556,7 @@ pub async fn members(
             name: r.name,
             surname: r.surname,
             fetched_at: r.fetched_at,
+            answered_at: r.answered_at,
         });
     }
     Ok(members)
@@ -1731,8 +1736,8 @@ pub enum Fetched<E = Endpoint> {
 }
 
 /// Records a fetch. Only a good one replaces the documents: a 404 doesn't say the character is
-/// gone, so like a failure it keeps what the last good fetch had. A good one also adds a
-/// snapshot of each document that differs from its last one.
+/// gone, so like a failure it keeps what the last good fetch had, and `answered_at` says when
+/// that was. A good one also adds a snapshot of each document that differs from its last one.
 ///
 /// # Errors
 ///
@@ -1752,11 +1757,14 @@ pub async fn store(
         Fetched::Failed(e) => (Status::Failed, Some(e.as_str())),
     };
     sqlx::query(
-        "UPDATE armory SET status = ?, fetched_at = ?, error = ? WHERE region = ? AND char_key = ?",
+        "UPDATE armory SET status = ?, fetched_at = ?, error = ?,
+                answered_at = COALESCE(?, answered_at)
+         WHERE region = ? AND char_key = ?",
     )
     .bind(status.as_str())
     .bind(at)
     .bind(error)
+    .bind((status == Status::Found).then_some(at))
     .bind(region)
     .bind(key)
     .execute(&mut *tx)

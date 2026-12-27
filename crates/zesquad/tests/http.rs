@@ -1580,15 +1580,12 @@ async fn a_squad_needs_a_known_region() {
     assert!(page.contains(r#"value="Raiders""#), "{page}");
 }
 
-#[tokio::test]
-async fn squads_from_before_regions_get_their_characters_region_or_the_default() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("zesquad.db");
-    // A database as it was before migration 0004 gave squads a region.
+/// A new database at `path` as it was before migration `version`.
+async fn database_before(version: i64, path: &std::path::Path) -> sqlx::SqlitePool {
     let old = sqlx::sqlite::SqlitePoolOptions::new()
         .connect_with(
             sqlx::sqlite::SqliteConnectOptions::new()
-                .filename(&path)
+                .filename(path)
                 .create_if_missing(true),
         )
         .await
@@ -1597,11 +1594,20 @@ async fn squads_from_before_regions_get_their_characters_region_or_the_default()
     before.migrations = before
         .migrations
         .iter()
-        .filter(|m| m.version < 4)
+        .filter(|m| m.version < version)
         .cloned()
         .collect::<Vec<_>>()
         .into();
     before.run(&old).await.unwrap();
+    old
+}
+
+#[tokio::test]
+async fn squads_from_before_regions_get_their_characters_region_or_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("zesquad.db");
+    // As it was before migration 0004 gave squads a region.
+    let old = database_before(4, &path).await;
     sqlx::query(
         "INSERT INTO squads (id, name, created_at) VALUES ('empty', 'Empty', 0), ('full', 'Full', 0);
          INSERT INTO characters (squad_id, region, name, surname, char_key, added_at)
@@ -2680,6 +2686,73 @@ async fn armory_details_stay_while_refreshing_and_after_a_failure() {
 }
 
 #[tokio::test]
+async fn updated_says_when_the_details_came_not_when_they_were_last_asked_for() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let refresh = format!("{squad}/characters/{}/refresh", member_id(&page, 0));
+    let path = character_page(&page, 0);
+    three_days_pass(&app.db().await).await;
+
+    // An outage, then a 404: asked just now, but what's shown is as old as before.
+    for (fails, says) in [
+        (&app.fake.down, "Couldn't reach the Armory (just now)"),
+        (
+            &app.fake.gone,
+            "Not on the Armory right now (checked just now)",
+        ),
+    ] {
+        fails.store(true, Ordering::SeqCst);
+        app.post(&refresh, &[]).await;
+        let page = app.wait_for(&squad, says).await;
+        assert!(page.contains(">updated 3 days ago</span>"), "{page}");
+        let (_, character) = app.get(&path).await;
+        assert!(character.contains("updated 3 days ago"), "{character}");
+        fails.store(false, Ordering::SeqCst);
+    }
+
+    // The next answer is a new one.
+    app.post(&refresh, &[]).await;
+    app.wait_for(&squad, ">updated just now</span>").await;
+}
+
+#[tokio::test]
+async fn the_age_of_details_from_before_is_known_only_where_the_last_try_worked() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("zesquad.db");
+    // As it was before migration 0027 kept when the Armory last answered.
+    let old = database_before(27, &path).await;
+    sqlx::query(
+        "INSERT INTO armory (region, char_key, status, fetched_at) VALUES
+             ('eu', 'aldric-thornwood', 'found', 100), ('eu', 'brena-ashvale', 'failed', 100),
+             ('eu', 'corin-ashvale', 'not_found', 100), ('eu', 'dorin-ashvale', 'pending', NULL)",
+    )
+    .execute(&old)
+    .await
+    .unwrap();
+    old.close().await;
+    let db = zesquad::db::open(&path, Region::Eu).await.unwrap();
+    let known: Vec<(String, Option<i64>)> =
+        sqlx::query_as("SELECT char_key, answered_at FROM armory ORDER BY char_key")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    let known: Vec<Option<i64>> = known.into_iter().map(|(_, at)| at).collect();
+    assert_eq!(known, [Some(100), None, None, None]);
+}
+
+/// Everything asked of the Armory so far was three days ago.
+async fn three_days_pass(db: &sqlx::SqlitePool) {
+    sqlx::query(
+        "UPDATE armory SET fetched_at = fetched_at - 259200, answered_at = answered_at - 259200",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn armory_details_stay_when_the_armory_no_longer_finds_a_character() {
     let app = app(true).await;
     let squad = app.squad("Raiders").await;
@@ -2692,12 +2765,7 @@ async fn armory_details_stay_when_the_armory_no_longer_finds_a_character() {
     let path = character_page(&page, 0);
     let (_, character) = app.get(&path).await;
     let card = og_image(&character);
-    // A moment later, so an old answer can be told from a new one.
-    let db = app.db().await;
-    sqlx::query("UPDATE armory SET fetched_at = fetched_at - 7200")
-        .execute(&db)
-        .await
-        .unwrap();
+    three_days_pass(&app.db().await).await;
 
     app.fake.gone.store(true, Ordering::SeqCst);
     app.post(&format!("{squad}/characters/{member}/refresh"), &[])
@@ -2711,6 +2779,7 @@ async fn armory_details_stay_when_the_armory_no_longer_finds_a_character() {
         "Rogue",
         "Order of the Lantern",
         "what it said before",
+        ">updated 3 days ago</span>",
         // It may have another name now.
         &format!("action=\"{squad}/characters/{member}/name\""),
     ] {
@@ -2718,8 +2787,7 @@ async fn armory_details_stay_when_the_armory_no_longer_finds_a_character() {
     }
     for hidden in [
         "check the spelling",
-        // Nothing new came, and Blizzard's own page has nothing to show either.
-        ">updated ",
+        // Blizzard's own page has nothing to show either.
         "/armory/character/",
     ] {
         assert!(!row.contains(hidden), "{hidden:?} in {row}");
@@ -2740,7 +2808,6 @@ async fn armory_details_stay_when_the_armory_no_longer_finds_a_character() {
             "missing {shown:?} in {character}"
         );
     }
-    assert!(!character.contains("updated "), "{character}");
     assert_eq!(og_image(&character), card, "the same preview card");
 }
 

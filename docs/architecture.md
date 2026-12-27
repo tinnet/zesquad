@@ -59,12 +59,13 @@ or older than the interval (found / not found), or a tenth of it after a failure
 
 Per character it fetches the summary first; a 404 there marks the character not found. That
 doesn't mean it's gone (see `docs/battlenet-api.md`), so one the Armory answered for before keeps
-its last data: the pages show it, saying it's from before, and the next good fetch is compared
-with it, so a level gained in between is still news. Then media, equipment, specializations,
-professions and, for hunters, hunter pets. A 404 on one of those is skipped; any other error
-marks the whole fetch failed. The app token is cached until five minutes before it expires
-(halfway, for one that lives shorter), and a 401 gets one retry with a new token; a second 401
-fails the fetch.
+its last data: the pages show it, saying it's from before and how old it is
+(`armory.answered_at`; `fetched_at` is the last try, whatever came of it), and the next good
+fetch is compared with it, so a level gained in between is still news. Then media, equipment,
+specializations, professions and, for hunters, hunter pets. A 404 on one of those is skipped; any
+other error marks the whole fetch failed. The app token is cached until five minutes before it
+expires (halfway, for one that lives shorter), and a 401 gets one retry with a new token; a
+second 401 fails the fetch.
 
 ### Armory snapshots
 
@@ -526,7 +527,7 @@ link to it.
 The page leads with that story, since it's what the Armory can't show: the header sums it up
 (the level then and now, how many items were new, the newest step in each profession:
 `history::summarise`), next to what the squad row says (levels this week, its tags) and how
-fresh the data is (when the Armory last answered, and the row's status lines). The history
+fresh the data is (when the Armory last sent it, and the row's status lines). The history
 sits beside the sheet, or above it on narrow screens. Gear first worn in the last week is
 marked new. Talent bars run to 51, the points a level 60 has, so trees compare across
 characters. Hovering or focusing a worn item (tapping it on a phone) shows its tooltip as the
