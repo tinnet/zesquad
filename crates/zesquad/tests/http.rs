@@ -4043,6 +4043,22 @@ async fn items_seen_at_auction_get_their_details() {
 }
 
 #[tokio::test]
+async fn searches_at_the_same_time_wait_their_turn() {
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let paths = [
+        "/auctions?q=made-up",
+        "/auctions/items/2589?region=eu&house=110&q=made-up",
+    ];
+    let searches = (0..20).map(|i| app.get(paths[i % 2]));
+    for (status, page) in futures_util::future::join_all(searches).await {
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains("Made-up Item 11208"), "{page}");
+    }
+}
+
+#[tokio::test]
 async fn items_can_be_searched_by_name_on_the_auction_page() {
     let app = app_with_auctions(true, None, true).await;
     app.wait_for("/auctions", "1 in neither, 5 with icons.")

@@ -3136,15 +3136,8 @@ async fn auctions_page(
         )
     };
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
-    // Houses' queries side by side, each on its own connection: one after another they added
-    // up to most of the page's time. A few houses at a time, in order, so one page load leaves
-    // connections for the sync's writes and other pages.
     let (prices, item_counts) = tokio::try_join!(
-        futures_util::stream::iter(
-            auctions::followed().map(|house| house_prices(&state.db, house, &ids, since)),
-        )
-        .buffered(HOUSES_AT_ONCE)
-        .try_collect::<Vec<_>>(),
+        all_prices(&state.db, &ids, since),
         db::item_counts(&state.db),
     )?;
     let houses: Vec<HouseView> = prices
@@ -3211,10 +3204,7 @@ async fn price_search(
     let since = now - PRICE_DAYS * auctions::DAY;
     let (found, more) = db::search_items(db, &query, SEARCH_RESULTS).await?;
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
-    let prices = futures_util::future::try_join_all(
-        auctions::followed().map(|house| house_prices(db, house, &ids, since)),
-    )
-    .await?;
+    let prices = all_prices(db, &ids, since).await?;
     PriceSearch {
         query,
         more,
@@ -3284,9 +3274,14 @@ fn region_link(item: u32, region: Region) -> String {
     format!("/auctions/items/{item}?region={}", region.as_str())
 }
 
-/// How many houses the auctions page queries at once, each with three queries side by side:
+/// How many houses [`all_prices`] queries at once, each with three queries side by side:
 /// twelve connections at most, of the pool's ten by default, so some wait rather than all.
 const HOUSES_AT_ONCE: usize = 4;
+
+/// How many searches read prices at once, of everyone's; the rest wait their turn. Each reads
+/// thousands of prices, so more at once don't finish sooner, they only leave no connection for
+/// the other pages.
+static SEARCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 /// What the auctions page shows of one house: how collecting is going, and the prices and
 /// sales of the items searched for since `since`.
@@ -3295,6 +3290,27 @@ struct HousePrices {
     status: db::HouseStatus,
     series: Vec<db::PricePoint>,
     sold: sales::Sales,
+}
+
+/// [`HousePrices`] for every house followed, in order. Houses' queries go side by side, each on
+/// its own connection: one after another they added up to most of a page's time. A few houses
+/// at a time, so one page load leaves connections for the sync's writes and other pages, and
+/// with `items` only a few searches at a time (see [`SEARCHES`]).
+async fn all_prices(
+    db: &SqlitePool,
+    items: &[u32],
+    since: i64,
+) -> anyhow::Result<Vec<HousePrices>> {
+    let _turn = match items {
+        [] => None,
+        _ => Some(SEARCHES.acquire().await?),
+    };
+    futures_util::stream::iter(
+        auctions::followed().map(|house| house_prices(db, house, items, since)),
+    )
+    .buffered(HOUSES_AT_ONCE)
+    .try_collect()
+    .await
 }
 
 /// [`HousePrices`] for `house`, its queries all at once.

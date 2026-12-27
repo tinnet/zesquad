@@ -2722,19 +2722,33 @@ pub async fn sales_since(
     .bind(since)
     .fetch_one(db)
     .await?;
-    let items = items.map(serde_json::to_string).transpose()?;
-    let rows: Vec<(u32, i64, i64)> = sqlx::query_as(
-        "SELECT item, SUM(sold), SUM(value) FROM auction_sales
-         WHERE region = ?1 AND house = ?2 AND at >= ?3
-           AND (?4 IS NULL OR item IN (SELECT value FROM json_each(?4)))
-         GROUP BY item ORDER BY item",
-    )
-    .bind(region.as_str())
-    .bind(house)
-    .bind(since)
-    .bind(items)
-    .fetch_all(db)
-    .await?;
+    // A few items are looked up by key in each snapshot, like [`price_series`]: reading every
+    // item's sales to pick theirs takes far longer. CROSS JOIN, as SQLite would start with the
+    // sales otherwise.
+    let query = match items {
+        Some(items) => sqlx::query_as(
+            "SELECT x.item, SUM(x.sold), SUM(x.value)
+             FROM auction_snapshot_times t
+             CROSS JOIN auction_sales x
+               ON x.region = t.region AND x.house = t.house AND x.at = t.at
+              AND x.item IN (SELECT value FROM json_each(?4))
+             WHERE t.region = ?1 AND t.house = ?2 AND t.at >= ?3
+             GROUP BY x.item ORDER BY x.item",
+        )
+        .bind(region.as_str())
+        .bind(house)
+        .bind(since)
+        .bind(serde_json::to_string(items)?),
+        None => sqlx::query_as(
+            "SELECT item, SUM(sold), SUM(value) FROM auction_sales
+             WHERE region = ?1 AND house = ?2 AND at >= ?3
+             GROUP BY item ORDER BY item",
+        )
+        .bind(region.as_str())
+        .bind(house)
+        .bind(since),
+    };
+    let rows: Vec<(u32, i64, i64)> = query.fetch_all(db).await?;
     Ok(sales::Sales {
         seconds,
         items: rows
@@ -3052,11 +3066,12 @@ pub async fn item_reach(
     item: u32,
     since: i64,
 ) -> anyhow::Result<Vec<u64>> {
-    // Looked up by key in each snapshot, like the item's history: a few hundred lookups.
+    // Looked up by key in each snapshot, like the item's history: a few hundred lookups. CROSS
+    // JOIN, as SQLite would read every item's sales first otherwise.
     let rows: Vec<(i64,)> = sqlx::query_as(
         "SELECT x.high
          FROM auction_snapshot_times t
-         JOIN auction_sales x
+         CROSS JOIN auction_sales x
            ON x.region = t.region AND x.house = t.house AND x.at = t.at AND x.item = ?1
          WHERE t.region = ?2 AND t.house = ?3 AND t.at >= ?4 AND x.high > 0",
     )
@@ -3461,6 +3476,59 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left.0, 1, "day 1's stay within the week");
+    }
+
+    #[tokio::test]
+    async fn sales_of_a_few_items_are_the_same_as_picked_from_every_items() {
+        use zesquad_core::sales::Sales;
+
+        let (_dir, db) = temp_db().await;
+        // Two days of hourly snapshots in three houses: item n sells about every n hours, and
+        // every seventh snapshot wasn't compared.
+        for (region, house) in [(Region::Eu, 110), (Region::Eu, 113), (Region::Us, 110)] {
+            for hour in 0..48_i64 {
+                let n = u64::try_from(hour).unwrap() + u64::from(house);
+                let items = (1..=12)
+                    .filter(|&item| n.is_multiple_of(u64::from(item)))
+                    .map(|item| sold(item, 1 + n % 7, n * u64::from(item)))
+                    .collect();
+                let sales = Sales {
+                    seconds: 3_600,
+                    items,
+                };
+                let at = hour * 3_600;
+                let turnover = Turnover {
+                    taken: at,
+                    listings: &[],
+                    sales: (hour % 7 != 0).then_some(&sales),
+                };
+                store_auctions_with(&db, region, house, at, &snapshot(n, 10), Some(&turnover))
+                    .await
+                    .unwrap();
+            }
+        }
+        for (region, house, since) in [
+            (Region::Eu, 110, 0),
+            (Region::Eu, 113, 86_400),
+            (Region::Eu, 113, 86_401),
+            (Region::Us, 110, 47 * 3_600),
+            (Region::Us, 110, 48 * 3_600),
+            (Region::Us, 113, 0),
+        ] {
+            let every = sales_since(&db, region, house, None, since).await.unwrap();
+            // None, one, one twice, some never sold, and all of them.
+            let all: Vec<u32> = (1..=12).collect();
+            for items in [&[][..], &[1], &[7, 7], &[3, 99, 12, 5], &all] {
+                let few = sales_since(&db, region, house, Some(items), since)
+                    .await
+                    .unwrap();
+                let mut picked = every.clone();
+                picked.items.retain(|s| items.contains(&s.item));
+                assert_eq!(few, picked, "{region} {house} since {since}: {items:?}");
+            }
+        }
+        let sales = sales_since(&db, Region::Eu, 110, None, 0).await.unwrap();
+        assert_eq!((sales.seconds, sales.items.len()), (41 * 3_600, 12));
     }
 
     #[tokio::test]
