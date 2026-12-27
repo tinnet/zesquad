@@ -1,4 +1,6 @@
-use laravel::model::{BelongsToMany, create, model, row, update};
+use laravel::model::{
+    BelongsTo, BelongsToMany, Faker, IntoCreate, create, factory, model, row, update,
+};
 use laravel::time::Timestamp;
 use zesquad_core::tags::Colour;
 
@@ -18,8 +20,27 @@ pub struct Tag {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
 
+    #[belongs_to]
+    pub squad: BelongsTo<Squad>,
     #[belongs_to_many]
     pub characters: BelongsToMany<Character>,
+}
+
+/// Makes tags without a colour. `recycle` the squad of the characters they're for.
+#[must_use = "a factory makes nothing before `create`"]
+#[factory(Tag)]
+pub struct TagFactory;
+
+impl TagFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Tag> {
+        let label = fake.unique().word();
+
+        create!(Tag {
+            squad: Squad::factory(),
+            key: label.to_lowercase(),
+            label,
+        })
+    }
 }
 
 impl Tag {

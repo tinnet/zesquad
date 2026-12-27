@@ -1,62 +1,51 @@
 //! How many queries a page takes, whatever is on it.
 
-use laravel::db;
-use laravel::testing::prelude::*;
-use zesquad::models::User;
+use std::sync::{Arc, Mutex};
 
-use crate::support::{App, Arc, Duration, GOOD_CODE, app_with_login, log_in_as};
+use zesquad::models::{Character, Squad, Tag, User};
 
-/// How many queries `path` takes `user`, asked twice: with nothing kept yet, and once what was
-/// parsed is kept.
-async fn queries(app: &App, user: &User, path: &str) -> [usize; 2] {
-    // An app of its own, so nothing is kept from other requests.
-    let fresh = app.restarted();
-    let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let log = Arc::clone(&ran);
-    fresh
-        .scope(async move || {
-            db::listen(move |query| log.lock().unwrap().push(query.sql.clone()));
-        })
-        .await;
+use crate::support::*;
 
-    let mut counts = [0; 2];
-    for count in &mut counts {
-        ran.lock().unwrap().clear();
-        fresh.get(path).acting_as(user).await.assert_ok();
-        *count = ran.lock().unwrap().len();
-    }
-    counts
-}
-
-#[tokio::test]
-async fn a_big_squad_takes_no_more_queries_than_a_small_one() {
-    let app = app_with_login(None).await;
-    let me = log_in_as(&app, GOOD_CODE, "/").await;
-    let user = app
-        .laravel
-        .scope(async || User::query().first_or_fail().await)
+/// Makes `owner` a squad of `size` characters the Armory knows, two tags each.
+async fn squad_of(size: usize, owner: &User) -> String {
+    let squad = Squad::factory().owned_by(owner).create().await.unwrap();
+    Character::factory()
+        .found(26)
+        .count(size)
+        .for_(Character::squad, &squad)
+        .has(Character::tags, Tag::factory().count(2))
+        .recycle(&squad)
+        .create()
         .await
         .unwrap();
 
+    zesquad::links::squad(&squad.id)
+}
+
+#[laravel::test(app = with_login)]
+async fn a_big_squad_takes_no_more_queries_than_a_small_one(app: Application) {
+    let me = db::user("Testhero#1234").await;
+    let ran = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::clone(&ran);
+    laravel::db::listen(move |query| log.lock().unwrap().push(query.sql.clone()));
+
     let mut taken = Vec::new();
     for size in [1, 10] {
-        let squad = app.squad_as(&me, "Raiders").await;
-        for n in 0..size {
-            let name = format!("Aldric-Thornwood{}", "a".repeat(n));
-            let form = [("character", &*name), ("tags", "raid, alt")];
-            app.post_as(&me, &format!("{squad}/characters"), &form)
-                .await;
+        let squad = squad_of(size, &me).await;
+        // Nothing of it is parsed yet, then all of it is.
+        for documents_read in [1, 0] {
+            ran.lock().unwrap().clear();
+            let page = app.get(&squad).acting_as(&me).await.assert_ok().text();
+            assert_eq!(page.matches("Level 26").count(), size, "{page}");
+
+            let queries = std::mem::take(&mut *ran.lock().unwrap());
+            let documents = queries
+                .iter()
+                .filter(|sql| sql.contains("`armory_documents`"));
+            assert_eq!(documents.count(), documents_read, "{queries:#?}");
+            taken.push(queries.len());
         }
-        while app
-            .page_as(&me, &squad)
-            .await
-            .1
-            .contains("hx-trigger=\"every")
-        {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
-        taken.push(queries(&app, &user, &squad).await);
     }
 
-    assert_eq!(taken[0], taken[1]);
+    assert_eq!(taken[..2], taken[2..]);
 }

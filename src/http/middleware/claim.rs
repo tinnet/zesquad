@@ -20,8 +20,13 @@ pub async fn claim_open_squad(
                 tracing::info!(user = user.id, squad = squad.id, "claimed a squad");
             }
 
-            let again = Redirect::to(request.uri().to_string());
-            return Ok(again.status(StatusCode::TEMPORARY_REDIRECT).into_response());
+            let uri = request.uri();
+            let here = uri
+                .path_and_query()
+                .map_or(uri.path(), |here| here.as_str());
+            return Ok(Redirect::to(here)
+                .status(StatusCode::TEMPORARY_REDIRECT)
+                .into_response());
         }
     }
 

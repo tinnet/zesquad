@@ -12,7 +12,7 @@ Tools are pinned in `mise.toml`; tasks live in the `justfile`.
 
 ```sh
 just setup         # mise install + lefthook install
-just test          # unit, property and HTTP tests; Battle.net is faked
+just test          # unit, property and feature tests; Battle.net is faked
 just ci            # what CI runs: format check, clippy, tests
 just fmt           # rustfmt + `just --fmt`
 just run           # serve on http://localhost:8000, database in storage/ (needs .env)
@@ -29,8 +29,9 @@ Run `just ci` before declaring work done. Battle.net credentials go in `.env` (c
   models, services, console commands); its views are in `resources/views/`.
 - Clippy pedantic, warnings fail the build. Fix the cause; don't `#[allow]` without a comment
   saying why. `unsafe` is forbidden.
-- New behaviour gets a test that drives it over real HTTP (`tests/feature/`), against
-  the fake Battle.net server there. Parsing and validation get unit and property tests in core.
+- New behaviour gets a feature test that sends it requests (`tests/feature/`), with the services
+  it calls faked (`Services::fake()`). Only `support/db.rs` there knows the schema. Parsing and
+  validation get unit and property tests in core.
 - Battle.net facts go in `docs/battlenet-api.md` with their source.
 - Schema changes are new files in `database/migrations/`; never edit an applied one.
 

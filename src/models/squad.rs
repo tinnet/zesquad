@@ -2,7 +2,8 @@ use std::future::ready;
 
 use laravel::db::{self, Condition, col};
 use laravel::model::{
-    BelongsToMany, Draft, HasMany, Hooks, Joined, Relation, create, joined, model, update,
+    BelongsToMany, Draft, Faker, HasMany, Hooks, IntoCreate, Joined, Relation, create, factory,
+    joined, model, update,
 };
 use laravel::str;
 use laravel::time::Timestamp;
@@ -40,6 +41,46 @@ pub struct Squad {
     /// The members but for the owner.
     #[belongs_to_many(filter = Membership::role.eq(Text(Role::Member)))]
     pub joiners: BelongsToMany<User, Membership>,
+}
+
+/// Makes unlisted squads, with nobody in them.
+#[must_use = "a factory makes nothing before `create`"]
+#[factory(Squad)]
+pub struct SquadFactory;
+
+impl SquadFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Squad> {
+        create!(Squad {
+            name: fake.words(2),
+            region: Text(Region::Eu),
+            visibility: Text(Visibility::Unlisted),
+            invite_token: invite_token(),
+        })
+    }
+
+    pub fn named(self, name: &str) -> Self {
+        let name = name.to_owned();
+
+        self.state(move |squad, _| squad.name(&name))
+    }
+
+    pub fn owned_by(self, owner: &User) -> Self {
+        let owns = joined!(Membership {
+            role: Text(Role::Owner)
+        });
+
+        self.has(Squad::members, (owner, owns))
+    }
+
+    /// As squads were before accounts: nobody's, for anyone to edit.
+    pub fn open(self) -> Self {
+        self.visible(Visibility::Open)
+            .state(|squad, _| squad.invite_token(None::<String>))
+    }
+
+    pub fn visible(self, visibility: Visibility) -> Self {
+        self.state(move |squad, _| squad.visibility(Text(visibility)))
+    }
 }
 
 impl Hooks for Squad {

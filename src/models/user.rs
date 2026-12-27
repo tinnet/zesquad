@@ -5,7 +5,9 @@ use laravel::config::Section;
 use laravel::container::singleton;
 use laravel::db::{self, col};
 use laravel::hash::PasswordHash;
-use laravel::model::{BelongsToMany, Joined, Relation, joined, model};
+use laravel::model::{
+    BelongsToMany, Faker, IntoCreate, Joined, Relation, create, factory, joined, model,
+};
 use laravel::time::Timestamp;
 use zesquad_core::access::Role;
 
@@ -32,6 +34,26 @@ pub struct User {
     pub squads: BelongsToMany<Squad, Membership>,
     #[belongs_to_many(filter = Membership::role.eq(Text(Role::Owner)))]
     pub owned_squads: BelongsToMany<Squad, Membership>,
+}
+
+#[must_use = "a factory makes nothing before `create`"]
+#[factory(User)]
+pub struct UserFactory;
+
+impl UserFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<User> {
+        create!(User {
+            bnet_id: fake.unique().number(1..=999_999_999).to_string(),
+            battletag: format!("{}#{}", fake.first_name(), fake.number(1_000..=9_999)),
+            last_login_at: laravel::now(),
+        })
+    }
+
+    pub fn battletag(self, battletag: &str) -> Self {
+        let battletag = battletag.to_owned();
+
+        self.state(move |user, _| user.battletag(&battletag))
+    }
 }
 
 /// Battle.net vouches for people, so nobody has a password here.

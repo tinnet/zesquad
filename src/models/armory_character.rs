@@ -2,7 +2,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use laravel::db;
-use laravel::model::{BelongsToMany, HasMany, HasOne, Relation, create, model, row, update};
+use laravel::model::{
+    BelongsToMany, Faker, HasMany, HasOne, IntoCreate, Relation, create, factory, model, row,
+    update,
+};
 use laravel::time::Timestamp;
 use serde_json::Value;
 use zesquad_core::armory::{Documents, Endpoint, Item as Worn, Profession, Profile};
@@ -50,6 +53,37 @@ pub struct ArmoryCharacter {
     pub render_wait: HasOne<Option<RenderWait>>,
     #[has_many]
     pub stale_cards: HasMany<StaleCard>,
+}
+
+/// Makes characters that wait for their first lookup, in Europe.
+#[must_use = "a factory makes nothing before `create`"]
+#[factory(ArmoryCharacter)]
+pub struct ArmoryCharacterFactory;
+
+impl ArmoryCharacterFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<ArmoryCharacter> {
+        create!(ArmoryCharacter {
+            region: Text(Region::Eu),
+            key: fake.unique().slug(),
+        })
+    }
+
+    pub fn keyed(self, key: String) -> Self {
+        self.state(move |character, _| character.key(&key))
+    }
+
+    /// Found at `level`.
+    pub fn found(self, level: u64) -> Self {
+        self.state(|character, _| {
+            character
+                .status(Text(Status::Found))
+                .fetched_at(laravel::now())
+        })
+        .has(
+            ArmoryCharacter::documents,
+            ArmoryDocument::factory().with_level(level),
+        )
+    }
 }
 
 /// What the stored Armory documents of a character add up to. Cheap to clone.

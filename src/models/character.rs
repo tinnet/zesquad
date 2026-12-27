@@ -2,7 +2,8 @@ use std::future::ready;
 
 use laravel::db::{self, Builder};
 use laravel::model::{
-    BelongsTo, BelongsToMany, Draft, HasMany, Hooks, Relation, create, model, update,
+    BelongsTo, BelongsToMany, Draft, Faker, HasMany, Hooks, IntoCreate, Relation, create, factory,
+    model, update,
 };
 use laravel::str;
 use laravel::time::Timestamp;
@@ -37,6 +38,43 @@ pub struct Character {
     pub tags: BelongsToMany<Tag>,
     #[has_many(foreign_key = "armory_character_id", local_key = "armory_character_id")]
     pub renders: HasMany<ArmoryRender>,
+}
+
+/// Makes characters that wait for their Armory lookup, in a squad of their own.
+#[must_use = "a factory makes nothing before `create`"]
+#[factory(Character)]
+pub struct CharacterFactory;
+
+impl CharacterFactory {
+    fn definition(fake: &mut Faker) -> impl IntoCreate<Character> {
+        let (name, surname) = (fake.unique().first_name(), fake.last_name());
+        let key = format!("{name}-{surname}").to_lowercase();
+
+        create!(Character {
+            squad: Squad::factory(),
+            armory: ArmoryCharacter::factory().keyed(key),
+            name,
+            surname,
+            added_at: laravel::now(),
+        })
+    }
+
+    /// Called `name`, which nobody else is yet.
+    pub fn named(self, name: &CharacterName) -> Self {
+        let name = name.clone();
+
+        self.state(move |character, _| {
+            character
+                .name(name.name())
+                .surname(name.surname())
+                .armory(ArmoryCharacter::factory().keyed(name.key()))
+        })
+    }
+
+    /// Whose Armory lookup found them at `level`.
+    pub fn found(self, level: u64) -> Self {
+        self.state(move |character, _| character.armory(ArmoryCharacter::factory().found(level)))
+    }
 }
 
 impl Hooks for Character {
