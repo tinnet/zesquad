@@ -2286,7 +2286,6 @@ async fn cards_get_the_new_look_once_blizzard_draws_it() {
     // Blizzard draws the new one: it's kept, and the card is edited to show it.
     app.fake.render_drawn.store(login + 600, Ordering::SeqCst);
     app.refresh_quietly(&squad, &member).await;
-    assert_eq!(looks().await, 2);
     for _ in 0..100 {
         if !app.fake.discord_edits.lock().unwrap().is_empty() {
             break;
@@ -2295,6 +2294,7 @@ async fn cards_get_the_new_look_once_blizzard_draws_it() {
     }
     let edits = app.fake.discord_edits.lock().unwrap().clone();
     assert_eq!(edits.len(), 1, "{edits:?}");
+    assert_eq!(looks().await, 2);
     let (message, body, picture) = &edits[0];
     assert_eq!(message, "100000000000000003", "the level card");
     assert_eq!(
@@ -2326,8 +2326,9 @@ async fn every_new_look_is_kept() {
     app.add(&squad, "Aldric-Thornwood", "").await;
     let page = app.wait_for(&squad, "Level 26").await;
     let member = member_id(&page, 0);
+    let path = character_page(&page, 0);
     // The render is kept a moment after the level is stored.
-    app.wait_for(&character_page(&page, 0), "/looks/").await;
+    app.wait_for(&path, "/looks/").await;
     let db = app.db().await;
     let kept = || async {
         let rows: Vec<(Option<i64>, Vec<u8>)> =
@@ -2355,6 +2356,7 @@ async fn every_new_look_is_kept() {
         "rare",
     ));
     app.refresh_quietly(&squad, &member).await;
+    app.wait_for(&path, ">Looks<").await;
     let looks = kept().await;
     assert_eq!(looks.len(), 2);
     assert_eq!(looks[1].0, Some(27));
