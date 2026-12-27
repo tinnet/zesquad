@@ -4787,6 +4787,37 @@ async fn an_item_has_a_page_with_its_price_as_candles() {
 }
 
 #[tokio::test]
+async fn an_items_chart_counts_the_sale_that_sold_it_out() {
+    use zesquad_core::auctions::DAY;
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // Two days ago: on sale at 10:00, all 10 of it bought by 11:00.
+    let day = (zesquad::db::now().div_euclid(DAY) - 2) * DAY;
+    seed_house_at(&db, 113, day + 36_000, &[(424_250, 100), (1, 100)]).await;
+    seed_house_at(&db, 113, day + 39_600, &[(1, 100)]).await;
+    sold(&db, 113, day + 39_600, 424_250, 10).await;
+
+    for res in ["day", "week"] {
+        let path = format!("/auctions/items/424250?region=eu&house=113&res={res}");
+        let (_, page) = app.get(&path).await;
+        let bars = titles(&page, r#"<g class="bar "#);
+        assert_eq!(bars.len(), 1, "{bars:?}");
+        assert!(bars[0].ends_with("· 10 sold"), "{res}: {bars:?}");
+    }
+
+    // It reads the same once the day is condensed and its snapshots are gone.
+    zesquad::db::condense_auctions(&db, Region::Eu, 113, day + 20 * DAY, 14)
+        .await
+        .unwrap();
+    let (_, page) = app
+        .get("/auctions/items/424250?region=eu&house=113&res=day")
+        .await;
+    let bars = titles(&page, r#"<g class="bar "#);
+    assert_eq!(bars.len(), 1, "{bars:?}");
+    assert!(bars[0].ends_with("· 10 sold"), "{bars:?}");
+}
+
+#[tokio::test]
 async fn an_items_page_draws_its_charts_again_for_a_phone() {
     use zesquad_core::auctions::DAY;
     let app = app_with_auctions(true, None, true).await;
