@@ -13,6 +13,8 @@
 //! whether anything is due) isn't exported: on its own it would be a trace every minute that
 //! says nothing. Events logged outside any span only go to the log.
 
+use std::time::Duration;
+
 use opentelemetry::KeyValue;
 use opentelemetry::trace::TracerProvider as _;
 use opentelemetry_sdk::Resource;
@@ -37,6 +39,9 @@ where
         !(meta.is_span() && meta.target() == DB_TARGET && cx.lookup_current().is_none())
     })
 }
+
+/// How long sending the last traces may hold up a stop (see `LAST_REQUESTS` in the crate root).
+const LAST_TRACES: Duration = Duration::from_secs(1);
 
 /// Exports spans while it lives; [`Exporter::shutdown`] sends what's still queued.
 pub struct Exporter {
@@ -85,9 +90,9 @@ impl Exporter {
             .with_filter(part_of_something())
     }
 
-    /// Sends the spans still queued and stops.
+    /// Sends the spans still queued, for at most [`LAST_TRACES`], and stops.
     pub fn shutdown(self) {
-        if let Err(e) = self.provider.shutdown() {
+        if let Err(e) = self.provider.shutdown_with_timeout(LAST_TRACES) {
             eprintln!("zesquad: exporting the last traces: {e}");
         }
     }
