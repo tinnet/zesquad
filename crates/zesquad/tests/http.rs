@@ -2308,6 +2308,179 @@ async fn a_squad_sees_nothing_from_before_it_added_a_character() {
     );
 }
 
+/// A character some squad had at level 26, last looked up a month ago, and dropped. Returns
+/// the page of another squad, with a Discord channel, that can add it again.
+async fn a_character_dropped_a_month_ago(app: &App) -> String {
+    let first = app.squad("First").await;
+    app.add(&first, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&first, "Level 26").await;
+    // The render is kept a moment after the level is stored.
+    app.wait_for(&character_page(&page, 0), "/looks/").await;
+    sqlx::query(
+        "UPDATE armory SET fetched_at = fetched_at - 2592000, answered_at = answered_at - 2592000;
+         UPDATE armory_snapshots SET fetched_at = fetched_at - 2592000;
+         UPDATE armory_renders SET fetched_at = fetched_at - 2592000;",
+    )
+    .execute(&app.db().await)
+    .await
+    .unwrap();
+    // Seen once as old as that: the server keeps what it parsed by the second it's from, and
+    // the next lookup may still be in the same one as the first.
+    app.get(&first).await;
+    app.post(
+        &format!("{first}/characters/{}/delete", member_id(&page, 0)),
+        &[],
+    )
+    .await;
+    let second = app.squad("Second").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{second}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.discord_messages(1).await;
+    second
+}
+
+/// The character reaches `level` and puts on another piece of gear.
+fn progress(app: &App, level: u64, gear: (u64, &str)) {
+    app.fake.level.store(level, Ordering::SeqCst);
+    app.fake
+        .gear
+        .lock()
+        .unwrap()
+        .push(equipped(gear.0, gear.1, "Hands", "rare"));
+}
+
+#[tokio::test]
+async fn a_character_added_again_starts_from_where_it_is_now() {
+    let app = app(true).await;
+    let second = a_character_dropped_a_month_ago(&app).await;
+    progress(&app, 40, (9001, "Gloves of the Quiet Lantern"));
+    app.add(&second, "Aldric-Thornwood", "").await;
+    let roster = app.wait_for(&second, "Level 40").await;
+    let path = character_page(&roster, 0);
+    let (_, page) = app.get(&path).await;
+    assert!(page.contains("Added to Second at level 40"), "{page}");
+    assert!(page.contains(">Nothing new yet</p>"), "{page}");
+    for hidden in ["this week", "Reached level", "Put on", "level 26"] {
+        assert!(!roster.contains(hidden), "{hidden:?} in {roster}");
+        assert!(!page.contains(hidden), "{hidden:?} in {page}");
+    }
+
+    // What happens from then on is told, on the page and on Discord, where the month before
+    // wasn't.
+    progress(&app, 41, (9002, "Mittens of the Loud Lantern"));
+    let refresh = format!("{second}/characters/{}/refresh", member_id(&roster, 0));
+    app.discord_messages(2).await;
+    app.post(&refresh, &[]).await;
+    app.wait_for(&second, ">+1 level this week</span>").await;
+    let (_, page) = app.get(&path).await;
+    assert!(page.contains("Level 40 → 41 · 1 new item"), "{page}");
+    assert_eq!(
+        app.discord_messages(3).await[1..],
+        [
+            "Aldric Thornwood joined",
+            "Aldric Thornwood reached level 41"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_character_added_again_unchanged_still_has_a_start() {
+    let app = app(true).await;
+    let second = a_character_dropped_a_month_ago(&app).await;
+    // It didn't play for that month: the Armory says exactly what it said then.
+    app.add(&second, "Aldric-Thornwood", "").await;
+    let roster = app.wait_for(&second, "Level 26").await;
+    progress(&app, 27, (9001, "Gloves of the Quiet Lantern"));
+    let refresh = format!("{second}/characters/{}/refresh", member_id(&roster, 0));
+    app.post(&refresh, &[]).await;
+    let roster = app.wait_for(&second, ">+1 level this week</span>").await;
+    let (_, page) = app.get(&character_page(&roster, 0)).await;
+    for shown in [
+        "Added to Second at level 26",
+        "Reached level 27",
+        "Level 26 → 27 · 1 new item",
+    ] {
+        assert!(page.contains(shown), "missing {shown:?} in {page}");
+    }
+}
+
+#[tokio::test]
+async fn squads_adding_a_character_again_together_both_start_from_now() {
+    let app = app(true).await;
+    let second = a_character_dropped_a_month_ago(&app).await;
+    let third = app.squad("Third").await;
+    progress(&app, 40, (9001, "Gloves of the Quiet Lantern"));
+    // The third adds it before the second's lookup is back.
+    let held = app.fake.gate.write().await;
+    app.add(&second, "Aldric-Thornwood", "").await;
+    app.add(&third, "Aldric-Thornwood", "").await;
+    drop(held);
+    for (squad, name) in [(&second, "Second"), (&third, "Third")] {
+        let roster = app.wait_for(squad, "Level 40").await;
+        let (_, page) = app.get(&character_page(&roster, 0)).await;
+        assert!(
+            page.contains(&format!("Added to {name} at level 40")),
+            "{page}"
+        );
+        assert!(!page.contains("Reached level"), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn a_name_fixed_to_a_character_known_long_ago_starts_from_where_it_is_now() {
+    let app = app(true).await;
+    let second = a_character_dropped_a_month_ago(&app).await;
+    app.add(&second, "Aldric-Thornwod", "").await;
+    let roster = app.wait_for(&second, "Not on the Armory").await;
+    // Its join is posted as text, so there's no card to come.
+    app.discord_messages(2).await;
+    let character = format!("{second}/characters/{}", member_id(&roster, 0));
+
+    progress(&app, 40, (9001, "Gloves of the Quiet Lantern"));
+    app.post(
+        &format!("{character}/name"),
+        &[("character", "Aldric-Thornwood")],
+    )
+    .await;
+    let roster = app.wait_for(&second, "Level 40").await;
+    assert!(!roster.contains("this week"), "{roster}");
+    let (_, page) = app.get(&character_page(&roster, 0)).await;
+    assert!(page.contains("Added to Second at level 40"), "{page}");
+    assert!(!page.contains("Reached level"), "{page}");
+
+    progress(&app, 41, (9002, "Mittens of the Loud Lantern"));
+    app.post(&format!("{character}/refresh"), &[]).await;
+    assert_eq!(
+        app.discord_messages(3).await[2],
+        "Aldric Thornwood reached level 41"
+    );
+}
+
+#[tokio::test]
+async fn characters_from_before_keep_their_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("zesquad.db");
+    // As it was before migration 0028 kept where a character's history starts.
+    let old = database_before(28, &path).await;
+    sqlx::query(
+        "INSERT INTO squads (id, name, created_at, region) VALUES ('s', 'Raiders', 0, 'eu');
+         INSERT INTO characters (squad_id, region, name, surname, char_key, added_at)
+         VALUES ('s', 'eu', 'Aldric', 'Thornwood', 'aldric-thornwood', 200);
+         INSERT INTO armory_snapshots (region, char_key, endpoint, fetched_at, body) VALUES
+             ('eu', 'aldric-thornwood', 'summary', 100, '{\"level\":26}'),
+             ('eu', 'aldric-thornwood', 'summary', 300, '{\"level\":27}');",
+    )
+    .execute(&old)
+    .await
+    .unwrap();
+    old.close().await;
+    // The level it was last seen at before it was added.
+    let db = zesquad::db::open(&path, Region::Eu).await.unwrap();
+    let levels = zesquad::db::levels_since(&db, "s", 0).await.unwrap();
+    assert_eq!(levels.into_values().collect::<Vec<_>>(), [26]);
+}
+
 #[tokio::test]
 async fn cards_get_the_new_look_once_blizzard_draws_it() {
     let app = app(true).await;
@@ -2460,6 +2633,45 @@ async fn joins_are_posted_once_the_armory_answered() {
     // Each join is posted once.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(app.fake.discord_messages().len(), 3);
+}
+
+#[tokio::test]
+async fn a_level_up_found_while_a_join_waits_is_not_posted_too() {
+    let app = app(true).await;
+    let first = app.squad("Raiders").await;
+    app.add(&first, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&first, "Level 26").await;
+    let refresh = format!("{first}/characters/{}/refresh", member_id(&page, 0));
+    let second = app.squad("Thursday raiders").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{second}/discord"), &[("webhook", url.as_str())])
+        .await;
+
+    // The second squad adds it while the refresh that finds level 27 is under way.
+    app.fake.level.store(27, Ordering::SeqCst);
+    let held = app.fake.gate.write().await;
+    app.post(&refresh, &[]).await;
+    app.wait_for(&first, "Updating from the Armory").await;
+    app.add(&second, "Aldric-Thornwood", "").await;
+    drop(held);
+    app.wait_for(&first, "Level 27").await;
+    app.discord_messages(2).await;
+    app.fake.level.store(28, Ordering::SeqCst);
+    app.post(&refresh, &[]).await;
+    assert_eq!(
+        app.discord_messages(3).await[1..],
+        [
+            "Aldric Thornwood joined",
+            "Aldric Thornwood reached level 28"
+        ]
+    );
+    assert!(
+        app.fake.discord_embed(1)["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("Level 27"),
+        "the join says it"
+    );
 }
 
 #[tokio::test]
