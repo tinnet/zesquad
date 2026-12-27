@@ -21,7 +21,7 @@ use zesquad_core::waylaid;
 use super::{
     AppError, AppState, Choice, Figure, Filter, Hint, Lead, Nav, Opens, OverviewRow, PRICE_DAYS,
     PriceCell, RegionPrices, Result, docs, freshness, house_series, item_row, overview_region,
-    price_cell, reagents_note, region_prices, scope_fields, scope_query,
+    reagents_note, region_prices, scope_fields, scope_query, sells_cell,
 };
 use crate::db;
 
@@ -452,7 +452,7 @@ pub(super) struct CraftRow {
     /// The product, with its recipe (and cooldown) under it.
     item: OverviewRow,
     cost: Option<Money>,
-    /// The product's price now and over the last days.
+    /// What the product sells for now, and its typical price over the last days.
     sells: Option<PriceCell>,
     own: Option<Figure>,
     buying: Option<Figure>,
@@ -508,7 +508,13 @@ pub(super) async fn cooldowns_page(
             let row = CraftRow {
                 item: recipe_head(&known, recipe, house, note),
                 cost: c.cost.map(Money::from_copper),
-                sells: price_cell(recipe.product, &series.series, &series.sold, (since, now)),
+                sells: sells_cell(
+                    c.sells_for,
+                    recipe.product,
+                    &series.series,
+                    &series.sold,
+                    (since, now),
+                ),
                 own: c.own.map(|o| with_per_day(o, cooldown)),
                 buying: c.buying.map(|b| with_per_day(b, cooldown)),
             };
@@ -525,9 +531,10 @@ pub(super) async fn cooldowns_page(
         method: format!(
             "Reagents cost what buying them takes from the cheapest listing up, or a vendor's \
              price; the result sells at its cheapest listing, less the auction house's {}% \
-             cut. Using your own reagents counts what selling them at their cheapest listing \
-             would have left after the cut: gathered isn't free. Cooldowns are from wow.gg's \
-             guide to Forever.",
+             cut. The line and the prices under it are the result's typical price over the last \
+             {PRICE_DAYS} days. Using your own reagents counts what selling them at their \
+             cheapest listing would have left after the cut: gathered isn't free. Cooldowns \
+             are from wow.gg's guide to Forever.",
             craft::CUT_PERCENT
         ),
         doc: Some((docs::CRAFTING, "how a craft's profit is worked out")),
@@ -687,8 +694,13 @@ pub(super) async fn potions_page(
                 .iter()
                 .filter_map(|&recipe| {
                     let c = craft::price_on(recipe, &on_sale, |item| vendor.get(&item).copied());
-                    let sells =
-                        price_cell(recipe.product, &series.series, &series.sold, (since, now));
+                    let sells = sells_cell(
+                        c.sells_for,
+                        recipe.product,
+                        &series.series,
+                        &series.sold,
+                        (since, now),
+                    );
                     if c.cost.is_none() && sells.is_none() {
                         return None;
                     }
@@ -730,9 +742,10 @@ pub(super) async fn potions_page(
         method: format!(
             "Reagents cost what buying them takes from the cheapest listing up, or a vendor's \
              price for the vials and spices; the result sells at its cheapest listing, less \
-             the auction house's {}% cut. Recipes are Battle.net's, which don't say the skill \
-             each needs. Forever's healing potions are First Aid's, and the Discolored ones, which \
-             carry a debuff, Alchemy's.",
+             the auction house's {}% cut. The line and the prices under it are the result's \
+             typical price over the last {PRICE_DAYS} days. Recipes are Battle.net's, which \
+             don't say the skill each needs. Forever's healing potions are First Aid's, and the \
+             Discolored ones, which carry a debuff, Alchemy's.",
             craft::CUT_PERCENT
         ),
         doc: Some((docs::CRAFTING, "how a craft's profit is worked out")),

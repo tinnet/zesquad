@@ -3088,7 +3088,7 @@ const SEARCH_RESULTS: u32 = 20;
 const ICON_SIZE: u32 = 36;
 
 struct PriceCell {
-    /// The latest snapshot's median.
+    /// The latest snapshot's median; what a craft sells for, its cheapest listing.
     now: Money,
     /// The lowest and highest median, when they differ.
     range: Option<(Money, Money)>,
@@ -3386,6 +3386,25 @@ fn price_cell(
                 format!("≈{n}")
             }
         }),
+    })
+}
+
+/// [`price_cell`] for what a craft sells for: led by `sells_for`, the price its profit is
+/// worked out from, over the typical price's line, range and sales. `None` when it isn't on
+/// sale now, however recently it was.
+fn sells_cell(
+    sells_for: Option<u64>,
+    item: u32,
+    series: &[db::PricePoint],
+    sold: &sales::Sales,
+    span: (i64, i64),
+) -> Option<PriceCell> {
+    let now = Money::from_copper(sells_for?);
+    let cell = price_cell(item, series, sold, span)?;
+    Some(PriceCell {
+        now,
+        summary: format!("Typical price over {}", cell.summary),
+        ..cell
     })
 }
 
