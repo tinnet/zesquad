@@ -1,9 +1,10 @@
-use laravel::db;
-use zesquad_core::auctions::{self, House};
+use std::collections::HashMap;
+
+use zesquad_core::auctions;
 use zesquad_core::candles::Reading;
 use zesquad_core::time_of_day::{Compared, Point};
 
-use super::AuctionHouse;
+use super::{AuctionDay, AuctionHouse, AuctionSnapshot, Item};
 
 /// One item's prices and sales in a house, for its charts.
 #[derive(Debug, Default)]
@@ -21,161 +22,166 @@ pub struct AuctionHours {
     pub points: Vec<Point>,
     /// Every compared snapshot, with the item's and the whole house's units sold.
     pub compared: Vec<Compared>,
-}
-
-#[derive(db::FromRow)]
-struct ReadingRow {
-    at: i64,
-    median: u64,
-    low: u64,
-    high: u64,
-    lowest: u64,
-    quantity: u64,
-    /// `None` when not compared.
-    sold: Option<u64>,
+    /// When some sold for a price, and the dearest unit's: how far up its listings buying
+    /// reached, an hour at a time.
+    pub reached: Vec<(i64, u64)>,
 }
 
 impl AuctionHistory {
     /// `item`'s history in `house` since `since`: snapshots as far back as they're kept,
-    /// condensed days before that. Looks the item up by key in each day and each snapshot
-    /// rather than scanning every item.
-    pub async fn of(house: House, item: u32, since: i64) -> laravel::Result<Self> {
-        let region = house.region.as_str();
-        let first_snapshot: Option<Option<i64>> = db::query!(
-            "SELECT MIN(at) FROM auction_snapshot_times
-             WHERE region = {region} AND house = {house.id} AND at >= {since}"
-        )
-        .scalar()
-        .await?;
-        let first_snapshot = first_snapshot.flatten();
-
+    /// condensed days before that.
+    pub async fn of(house: &AuctionHouse, item: &Item, since: i64) -> laravel::Result<Self> {
+        let first = house
+            .snapshots()
+            .filter(AuctionSnapshot::since(since)?)
+            .oldest(AuctionSnapshot::taken_at)
+            .first()
+            .await?;
         // Days before the first snapshot's come condensed; that day itself may be partly
         // pruned, but its snapshots are the finer record.
-        let last_day = first_snapshot.map_or(i64::MAX, |at| auctions::day(at) - 1);
-        let last_day = AuctionHouse::of(house)
-            .await?
-            .condensed_through
-            .map_or(i64::MIN, |t| t.min(last_day));
+        let last_day = first.as_ref().map_or(i64::MAX, |snapshot| {
+            auctions::day(snapshot.taken_at.as_second()) - 1
+        });
         let first_day = auctions::day(since);
 
         let mut history = Self::default();
-        if last_day >= first_day {
-            history.push(condensed(house, item, first_day, last_day).await?);
-        }
-        if let Some(from) = first_snapshot {
-            history.push(snapshots(house, item, from).await?);
+        history
+            .read_days(house, item, (first_day, last_day))
+            .await?;
+        if first.is_some() {
+            history.read_snapshots(house, item, since).await?;
         }
 
         Ok(history)
     }
 
-    fn push(&mut self, rows: Vec<ReadingRow>) {
-        for row in rows {
+    async fn read_days(
+        &mut self,
+        house: &AuctionHouse,
+        item: &Item,
+        (first, last): (i64, i64),
+    ) -> laravel::Result<()> {
+        let days = AuctionDay::auction_house_id.eq(house.id) & AuctionDay::day.between(first, last);
+        let sold: HashMap<i64, u64> = item
+            .day_sales()
+            .joined()
+            .query(|query| query.filter(days.clone()))
+            .get()
+            .await?
+            .into_iter()
+            .map(|day| (day.id, day.join.sold))
+            .collect();
+        let days = item
+            .days()
+            .joined()
+            .query(|query| query.filter(days).order_by(AuctionDay::day))
+            .get()
+            .await?;
+
+        for day in days {
+            let at = day.day * auctions::DAY;
             self.readings.push(Reading {
-                at: row.at,
-                median: row.median,
-                low: row.low,
-                high: row.high,
-                lowest: row.lowest,
-                quantity: row.quantity,
+                at,
+                median: day.join.median_price,
+                low: day.join.low_price,
+                high: day.join.max_price,
+                lowest: day.join.min_price,
+                quantity: day.join.quantity,
             });
-            self.sales.extend(row.sold.map(|sold| (row.at, sold)));
+            self.sales.extend(sold.get(&day.id).map(|&sold| (at, sold)));
         }
+
+        Ok(())
     }
-}
 
-async fn condensed(
-    house: House,
-    item: u32,
-    first_day: i64,
-    last_day: i64,
-) -> laravel::Result<Vec<ReadingRow>> {
-    let region = house.region.as_str();
+    async fn read_snapshots(
+        &mut self,
+        house: &AuctionHouse,
+        item: &Item,
+        since: i64,
+    ) -> laravel::Result<()> {
+        let snapshots =
+            AuctionSnapshot::auction_house_id.eq(house.id) & AuctionSnapshot::since(since)?;
+        let sold: HashMap<i64, u64> = item
+            .sales()
+            .joined()
+            .query(|query| query.filter(snapshots.clone()))
+            .get()
+            .await?
+            .into_iter()
+            .map(|snapshot| (snapshot.id, snapshot.join.sold))
+            .collect();
+        let snapshots = item
+            .snapshots()
+            .joined()
+            .query(|query| query.filter(snapshots).oldest(AuctionSnapshot::taken_at))
+            .get()
+            .await?;
 
-    // Without a lowest median there's no highest either: a wick only up would read as never
-    // lower.
-    db::query!(
-        "WITH RECURSIVE days(day) AS (
-             SELECT {first_day} UNION ALL SELECT day + 1 FROM days WHERE day < {last_day}
-         )
-         SELECT d.day * 86400 AS at, d.median_price AS median,
-                COALESCE(d.low_price, d.median_price) AS low,
-                IIF(d.low_price IS NULL, d.median_price, d.max_price) AS high,
-                d.min_price AS lowest, d.quantity, s.sold
-         FROM days
-         JOIN auction_daily d
-           ON d.region = {region} AND d.house = {house.id} AND d.day = days.day
-          AND d.item = {item}
-         LEFT JOIN auction_daily_sales s
-           ON s.region = d.region AND s.house = d.house AND s.day = d.day AND s.item = d.item
-         ORDER BY d.day"
-    )
-    .select_as()
-    .await
-}
+        for snapshot in snapshots {
+            let at = snapshot.taken_at.as_second();
+            self.readings.push(Reading {
+                at,
+                median: snapshot.join.median_price,
+                low: snapshot.join.median_price,
+                high: snapshot.join.median_price,
+                lowest: snapshot.join.min_price,
+                quantity: snapshot.join.quantity,
+            });
+            self.sales
+                .extend(sold.get(&snapshot.id).map(|&sold| (at, sold)));
+        }
 
-async fn snapshots(house: House, item: u32, from: i64) -> laravel::Result<Vec<ReadingRow>> {
-    let region = house.region.as_str();
-
-    db::query!(
-        "SELECT t.at, s.median_price AS median, s.median_price AS low, s.median_price AS high,
-                s.min_price AS lowest, s.quantity, x.sold
-         FROM auction_snapshot_times t
-         JOIN auction_snapshots s
-           ON s.region = t.region AND s.house = t.house AND s.at = t.at AND s.item = {item}
-         LEFT JOIN auction_sales x
-           ON x.region = t.region AND x.house = t.house AND x.at = t.at AND x.item = {item}
-         WHERE t.region = {region} AND t.house = {house.id} AND t.at >= {from}
-         ORDER BY t.at"
-    )
-    .select_as()
-    .await
+        Ok(())
+    }
 }
 
 impl AuctionHours {
     /// `item`'s in `house` since `since`.
-    pub async fn of(house: House, item: u32, since: i64) -> laravel::Result<Self> {
-        let region = house.region.as_str();
-        let points: Vec<(i64, u64, u64, u64)> = db::query!(
-            "SELECT t.at, s.min_price, s.median_price, s.quantity
-             FROM auction_snapshot_times t
-             JOIN auction_snapshots s
-               ON s.region = t.region AND s.house = t.house AND s.at = t.at AND s.item = {item}
-             WHERE t.region = {region} AND t.house = {house.id} AND t.at >= {since}
-             ORDER BY t.at"
-        )
-        .select_as()
-        .await?;
-        let compared: Vec<(i64, i64, u64, u64)> = db::query!(
-            "SELECT t.at, t.compared, COALESCE(x.sold, 0), COALESCE(t.sold, 0)
-             FROM auction_snapshot_times t
-             LEFT JOIN auction_sales x
-               ON x.region = t.region AND x.house = t.house AND x.at = t.at AND x.item = {item}
-             WHERE t.region = {region} AND t.house = {house.id} AND t.at >= {since}
-               AND t.compared IS NOT NULL
-             ORDER BY t.at"
-        )
-        .select_as()
-        .await?;
+    pub async fn of(house: &AuctionHouse, item: &Item, since: i64) -> laravel::Result<Self> {
+        let kept = AuctionSnapshot::auction_house_id.eq(house.id) & AuctionSnapshot::since(since)?;
+        let sales = item
+            .sales()
+            .joined()
+            .query(|query| query.filter(kept.clone()))
+            .get()
+            .await?;
+        let points = item
+            .snapshots()
+            .joined()
+            .query(|query| query.filter(kept.clone()).oldest(AuctionSnapshot::taken_at))
+            .get()
+            .await?;
+        let compared = AuctionSnapshot::query()
+            .filter(kept & AuctionSnapshot::compared.is_not_null())
+            .oldest(AuctionSnapshot::taken_at)
+            .get()
+            .await?;
+        let sold: HashMap<i64, u64> = sales.iter().map(|sale| (sale.id, sale.join.sold)).collect();
 
         Ok(Self {
             points: points
                 .into_iter()
-                .map(|(at, lowest, median, quantity)| Point {
-                    at,
-                    lowest,
-                    median,
-                    quantity,
+                .map(|snapshot| Point {
+                    at: snapshot.taken_at.as_second(),
+                    lowest: snapshot.join.min_price,
+                    median: snapshot.join.median_price,
+                    quantity: snapshot.join.quantity,
                 })
                 .collect(),
             compared: compared
                 .into_iter()
-                .map(|(at, seconds, sold, house_sold)| Compared {
-                    at,
-                    seconds,
-                    sold,
-                    house_sold,
+                .map(|snapshot| Compared {
+                    at: snapshot.taken_at.as_second(),
+                    seconds: snapshot.compared.unwrap_or_default(),
+                    sold: sold.get(&snapshot.id).copied().unwrap_or_default(),
+                    house_sold: snapshot.sold.unwrap_or_default(),
                 })
+                .collect(),
+            reached: sales
+                .into_iter()
+                .filter(|sale| sale.join.high > 0)
+                .map(|sale| (sale.taken_at.as_second(), sale.join.high))
                 .collect(),
         })
     }

@@ -24,14 +24,14 @@ use zesquad_core::market;
 use zesquad_core::sales::{self, Sales};
 
 use super::ago;
-use crate::models::KnownItem;
+use crate::models::Item;
 
 pub use card::ItemCard;
 pub use item::{ItemQuery, ItemView, TZ_COOKIE};
 pub use overview::{AuctionsPage, AuctionsQuery};
 
 /// The items a page names, by id.
-type Known = HashMap<u32, KnownItem>;
+type Known = HashMap<u32, Item>;
 
 /// Money as the views' `coins` macro shows it: each coin's amount, name and letter.
 #[derive(Clone, PartialEq, Eq, Serialize)]
@@ -340,7 +340,7 @@ fn item_row(
     let found = known.get(&item);
     OverviewRow {
         name: item_name(known, item),
-        quality: found.map_or_else(String::new, |f| items::quality_class(&f.quality)),
+        quality: found.map_or_else(String::new, Item::quality_class),
         icon: items::icon_url(found.and_then(|f| f.icon), ICON_SIZE),
         link: opens.href(item),
         note: String::new(),
@@ -379,7 +379,7 @@ fn reagents_note(recipe: &Recipe, known: &Known) -> String {
 fn item_name(known: &Known, item: u32) -> String {
     known
         .get(&item)
-        .map_or_else(|| format!("Item {item}"), |f| f.name.clone())
+        .map_or_else(|| Item::unnamed(item), Item::label)
 }
 
 /// `item`'s units sold a day in `sold`; `None` until enough was compared.

@@ -29,6 +29,7 @@ erDiagram
     armory_characters ||--o{ armory_levels : "was seen at"
     armory_characters ||--o{ armory_renders : "keeps every look"
     armory_characters }o--o{ items : "was seen wearing"
+    items ||--o| item_documents : has
     armory_renders ||--|| render_pictures : has
     squads ||--o{ squad_members : has
     users ||--o{ squad_members : "is in"
@@ -48,10 +49,10 @@ erDiagram
   One characters get from the Armory has a row only when someone picked its colour.
 - `guilds` holds one row per `(region, slug)` someone opened a page for, apart from squads, and
   `guild_documents` its guild and roster JSON, like `armory_characters` and `armory_documents` (see Guilds).
-- `auction_houses`, `auction_snapshots`, `auction_snapshot_times` and `auction_daily` hold
-  auction prices by region and house, apart from squads (see Auction prices);
-  `auction_listings`, `auction_sales`, `auction_daily_sales` and `auction_days` the sales
-  estimated from them (see Sales).
+- `auction_houses` has a row per followed house, apart from squads. Its `auction_snapshots`
+  have a row per item in `auction_prices` and `auction_sales`, its finished `auction_days` in
+  `auction_day_prices` and `auction_day_sales` (see Auction prices and Sales), and
+  `auction_listings` keeps its last dumps.
 - `armory_documents` keeps each endpoint's raw JSON from the last good fetch; the pages parse it
   the first time a character is shown after a fetch and keep the result in memory. Showing a new
   field needs no refetch, and a failed fetch keeps the old data.
@@ -155,7 +156,8 @@ through the houses:
   downloaded or stored. When only one changed, the other is fetched again to make a whole
   snapshot. As a backstop, a snapshot whose fingerprint (from the auction ids) matches the last
   one isn't stored again.
-- Finished UTC days are condensed into `auction_daily`: lowest price, the median, lowest and
+- Finished UTC days are condensed into an `auction_days` row with
+  `auction_day_prices`: lowest price, the median, lowest and
   highest of the snapshots' medians, average units and auctions, number of snapshots. (The
   lowest median, `low_price`, is kept since 2026-11-29, and `auctions` since 2026-12-04: days
   condensed before that whose snapshots were gone have none.) `condensed_through` remembers how far.
@@ -167,14 +169,15 @@ through the houses:
 Sizes, measured on 2026-11-20: a big house has about 6,600-7,000 different items, so a round of
 snapshots is about 54,000 rows, 2.2 MB in SQLite. Hourly for a week that's about 9 million
 rows, under 400 MB; snapshots and sales together came to about 45 MB a day across the eight
-houses on 2026-11-30, so about 630 MB for the two weeks kept. `auction_daily` grows by the
-same 2.2 MB a day, about 800 MB a year.
+houses on 2026-11-30, so about 630 MB for the two weeks kept. `auction_day_prices` grows by
+the same 2.2 MB a day, about 800 MB a year.
 Fetching and reading a house's two dumps takes about a second.
 
-`auction_snapshot_times` has a row per stored snapshot. Pages count snapshots there, and find a
-few items' prices by looking each one up in each snapshot by key (about 170 snapshots a week),
-instead of scanning millions of rows. It also keeps the house's units sold since the snapshot
-before (`sold`), so an item's hours of the day don't sum every item's sales.
+`auction_snapshots` has a row per stored snapshot. Pages count snapshots there, and find a few
+items' prices by looking each one up in each snapshot by key (about 170 snapshots a week),
+instead of scanning the millions of rows in `auction_prices`. It also keeps the house's units
+sold since the snapshot before (`sold`), so an item's hours of the day don't sum every item's
+sales.
 
 `/auctions`, linked in the header, has a search box (a plain GET form, `?q=`, that htmx swaps
 in as you type, like the guild roster's). A search shows up to 20 items whose name contains what
@@ -207,13 +210,13 @@ They're plain links that keep the other filters, swapped in by htmx like a searc
 at Both or All is left out of the link, and an unknown value counts as all.
 
 - **Rising** and **Falling**: the last finished day's typical price (the median of its hourly
-  medians, from `auction_daily`) against the day before, per house, an item's biggest move once.
-  Both days need 20 units on sale, 12 snapshots, 5 auctions on average (`auction_daily.auctions`)
-  and 10 units sold (`auction_daily_sales`); single snapshots were too noisy to rank, and
-  without the auctions and sales one seller's stack of 20 listed at a thousand times the going
-  price led Rising. They sit side by side under the one hint they share. A change reads as a
-  percentage (`market::change`; a fall stops at −99%) until it's ten times the price or more,
-  `×10` and up: `+14500%` was noise, and `÷5.4` read as sums.
+  medians, from `auction_day_prices`) against the day before, per house, an item's biggest move
+  once. Both days need 20 units on sale, 12 snapshots, 5 auctions on average
+  (`auction_day_prices.auctions`) and 10 units sold (`auction_day_sales`); single snapshots
+  were too noisy to rank, and without the auctions and sales one seller's stack of 20 listed at
+  a thousand times the going price led Rising. They sit side by side under the one hint they
+  share. A change reads as a percentage (`market::change`; a fall stops at −99%) until it's ten
+  times the price or more, `×10` and up: `+14500%` was noise, and `÷5.4` read as sums.
 - **Faction gaps**: an item's median now on the Alliance and Horde houses of the same pool, each
   with at least five auctions and ten sold a day (over the 24 hours of Most sold), so an asking
   price nobody pays isn't a gap. Only the ruleset filter narrows it: a gap is between factions.
@@ -248,7 +251,7 @@ at Both or All is left out of the link, and an unknown value counts as all.
   first of the houses filtered by, as a character crafts and sells in its own house. The list
   links to the cooldowns page for that house.
 
-Ranking a region reads its latest snapshots and two days of `auction_daily`, about 90k rows and
+Ranking a region reads its latest snapshots and two days of `auction_day_prices`, about 90k rows and
 half a second on the server, so it's stored in `auction_rankings` (`crate::ranking`) with what it
 was ranked from: each house's latest snapshot and last condensed day, and when item details last
 changed. It ranks all nine scopes from one read of the data (a few milliseconds more) and
@@ -262,7 +265,8 @@ how far item details have got; its summary says when a house is failing.
 The same task fills in `items`, the details of every item seen (a row is added for each new item
 when a snapshot is stored). Each round it asks Battle.net about 120 of them, Forever's item data
 first and Classic Era's when Forever's doesn't have it (see Items in `docs/battlenet-api.md`), and
-keeps the name, quality and class for searching beside the whole document. An item neither has is
+keeps what queries need (name, quality, class, level, vendor prices) as columns, and the whole
+document apart in `item_documents`. An item neither has is
 asked about again after a week, a failed ask after an hour; a round stops at its first failure.
 Icons are looked up apart from the details, also 120 a round, from Forever's item media only
 (it has icons for items Forever's item data lacks); only the icon's file id is kept. Pages link
@@ -418,9 +422,9 @@ The next snapshot is compared with them:
 The time between dumps is their `Last-Modified`, not our fetch times. Dumps are only compared
 when both were new (neither fetched again just to complete the snapshot) and at most two hours
 apart; past that, `LONG` auctions could have expired too. Sales go in `auction_sales` by item,
-with the snapshot, and the time compared in `auction_snapshot_times.compared`, so sales read as
+with the snapshot, and the time compared in `auction_snapshots.compared`, so sales read as
 a rate per day over however much was compared. Finished days are condensed into
-`auction_daily_sales` and `auction_days` and the rows pruned with the snapshots.
+`auction_day_sales` and `auction_days.compared` and the rows pruned with the snapshots.
 
 A search shows about how many sold a day over the last week under each price, once a house has
 six hours compared (`zesquad_core::market::MIN_COMPARED`); the overview has Most sold.

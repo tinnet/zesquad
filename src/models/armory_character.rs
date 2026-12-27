@@ -257,7 +257,7 @@ impl ArmoryCharacter {
             return Ok(());
         }
 
-        Item::want(&worn).await?;
+        Item::want(worn.iter().copied()).await?;
         self.worn_items().attach_missing(worn).await.map(drop)
     }
 

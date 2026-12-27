@@ -26,7 +26,7 @@ pub async fn show(
     else {
         return Err(laravel::abort(404));
     };
-    let card = ItemCard::latest(item.id, house).await?;
+    let card = ItemCard::latest(&item, house).await?;
     if query.at != Some(card.at()) {
         return Ok(cards::moved(card.path()));
     }
@@ -36,6 +36,6 @@ pub async fn show(
     }
 
     let icon = cards.icon(&items::icon_url(item.icon, 56)).await;
-    let svg = card.draw(item.known().as_ref(), icon.is_some()).await?;
+    let svg = card.draw(icon.is_some()).await?;
     cards.respond(&key, || svg, icon).await
 }

@@ -10,9 +10,9 @@ use laravel::prelude::*;
 use laravel::stream::TryStreamExt;
 use laravel::{storage, task};
 use zesquad_core::archive::dump_key;
-use zesquad_core::auctions::House;
 
 use crate::config::auctions::Auctions;
+use crate::models::AuctionHouse;
 
 /// zstd level. On a dump-shaped 24 MB of JSON: 13% smaller than gzip in a quarter of a second;
 /// level 19 would save another fifth but take 20 seconds.
@@ -35,7 +35,7 @@ impl Archive {
     /// Keeps `house`'s dump made at `at`, when archiving is on.
     pub async fn save(
         &self,
-        house: House,
+        house: &AuctionHouse,
         commodities: bool,
         at: i64,
         body: Arc<str>,
@@ -43,7 +43,7 @@ impl Archive {
         if !self.enabled {
             return Ok(());
         }
-        let key = dump_key(house.region, house.id, commodities, at);
+        let key = dump_key(*house.region, house.number, commodities, at);
         let compressed =
             task::spawn_blocking(move || zstd::bulk::compress(body.as_bytes(), LEVEL)).await??;
 

@@ -2,6 +2,8 @@
 //! the auction houses. Forever's own item data lacks many Classic items, so those are looked up
 //! in Classic Era's. See "Items" in `docs/battlenet-api.md`.
 
+use std::fmt;
+
 use serde::Deserialize;
 
 use crate::Region;
@@ -37,6 +39,26 @@ impl Source {
             Self::Forever => format!("static-forever-{}", region.as_str()),
             Self::Classic => format!("static-classic1x-{}", region.as_str()),
         }
+    }
+}
+
+impl fmt::Display for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("no such item data: {0:?}")]
+pub struct UnknownSource(String);
+
+impl TryFrom<String> for Source {
+    type Error = UnknownSource;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        let source = Self::ALL.into_iter().find(|source| source.as_str() == s);
+
+        source.ok_or(UnknownSource(s))
     }
 }
 
@@ -546,6 +568,14 @@ mod tests {
         assert_eq!(Source::Forever.namespace(Region::Eu), "static-forever-eu");
         assert_eq!(Source::Classic.namespace(Region::Us), "static-classic1x-us");
         assert_eq!(Source::ALL[0], Source::Forever, "Forever's own first");
+    }
+
+    #[test]
+    fn sources_round_trip() {
+        for source in Source::ALL {
+            assert_eq!(Source::try_from(source.to_string()).unwrap(), source);
+        }
+        assert!(Source::try_from("retail".to_owned()).is_err());
     }
 
     #[test]

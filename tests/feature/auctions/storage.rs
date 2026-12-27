@@ -86,9 +86,9 @@ async fn finished_days_are_condensed_and_old_snapshots_pruned(_app: Application)
             days[0].snapshots,
             days[0].auctions
         ),
-        (50, 120, 140, 3, Some(2))
+        (50, 120, 140, 3, 2)
     );
-    assert_eq!(db::days(Region::Eu, 110, 20_001).await, []);
+    assert!(db::days(Region::Eu, 110, 20_001).await.is_empty());
 
     // A week on, day 0's snapshots go; day 1 is condensed on the way, and its snapshots
     // stay while they're within the week.
@@ -97,7 +97,7 @@ async fn finished_days_are_condensed_and_old_snapshots_pruned(_app: Application)
     assert_eq!(
         db::snapshots_left().await,
         (1, 1),
-        "snapshot times are pruned with the snapshots"
+        "snapshots are pruned with their prices"
     );
     assert_eq!(db::days(Region::Eu, 110, 20_000).await.len(), 1);
 }

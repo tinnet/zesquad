@@ -12,14 +12,13 @@ use zesquad_core::{Region, items, market};
 use super::card::item_card_path;
 use super::charts::{HoursChart, ItemChart, hours_chart, item_chart};
 use super::crafting::{Crafting, crafting};
-use super::prices::{HOUSES_AT_ONCE, Lead, PriceSearch, price_search};
+use super::prices::{Lead, PriceSearch, price_search};
 use super::selling::{Listed, selling};
 use super::{Choice, Coins, Filter, PRICE_DAYS, overview_href, overview_region, sold_a_day};
 use crate::http::presenters::ago;
 use crate::links::urlencode;
 use crate::models::{
-    AuctionHistory, AuctionHours, AuctionListings, AuctionSales, AuctionSnapshot, KnownItem,
-    UnixTime,
+    AuctionHistory, AuctionHours, AuctionHouse, AuctionListings, AuctionSnapshot, Item,
 };
 use crate::services::auctions::KEEP_DAYS;
 
@@ -184,17 +183,16 @@ pub enum ItemView {
 }
 
 impl ItemView {
-    /// Item `id`'s page as `query` asks for it, in `default`'s houses unless it says; hours
-    /// are read on the clock of `browser`'s time zone. `found` is the item when its name is
-    /// known.
+    /// `item`'s page as `query` asks for it, in `default`'s houses unless it says; hours are
+    /// read on the clock of `browser`'s time zone.
     pub async fn load(
-        (id, found): (u32, Option<KnownItem>),
+        item: &Item,
         query: ItemQuery,
         (default, browser): (Region, Option<&str>),
     ) -> laravel::Result<Self> {
-        let now = UnixTime::now().0;
+        let now = laravel::now().timestamp().as_second();
         let res = Resolution::parse(query.res.as_deref());
-        let houses = in_houses(id).await?;
+        let houses = in_houses(item).await?;
         let region = overview_region(query.region.as_deref(), default);
         let scope = Scope::parse(query.faction.as_deref(), query.ruleset.as_deref());
         let Some((house, latest)) = opened(&houses, region, query.house, scope) else {
@@ -205,8 +203,7 @@ impl ItemView {
         let head = ItemHead {
             back: overview_href(house.region, scope),
             ..item_head(
-                id,
-                found.as_ref(),
+                item,
                 (house, res, clock.picked.as_ref()),
                 search.clone().unwrap_or_default(),
             )
@@ -217,14 +214,7 @@ impl ItemView {
             return Ok(Self::Search(Box::new(ItemSearchPage { head, found })));
         }
 
-        let vendor = found.and_then(|f| f.sell_price);
-        let page = ItemPage::load(
-            (id, head, vendor),
-            (house, latest),
-            (res, &clock),
-            houses,
-            now,
-        );
+        let page = ItemPage::load((item, head), (house, latest), (res, &clock), houses, now);
         Ok(Self::Page(Box::new(page.await?)))
     }
 }
@@ -233,12 +223,29 @@ impl ItemView {
 /// none are on sale.
 type InHouses = Vec<(House, Option<(i64, ItemPrices)>)>;
 
-/// Item `id` in every house.
-async fn in_houses(id: u32) -> laravel::Result<InHouses> {
-    task::map(auctions::followed(), HOUSES_AT_ONCE, async |house| {
-        Ok((house, AuctionSnapshot::item_now(house, id).await?))
-    })
-    .await
+/// `item` in every house.
+async fn in_houses(item: &Item) -> laravel::Result<InHouses> {
+    let houses =
+        AuctionHouse::followed(AuctionHouse::query().with(AuctionHouse::latest_snapshot)).await?;
+    let latest = houses
+        .iter()
+        .filter_map(|(_, row)| row.latest_snapshot.as_ref())
+        .map(|snapshot| snapshot.id);
+    let on_sale = item
+        .snapshots()
+        .joined()
+        .query(|query| query.filter(AuctionSnapshot::id.is_in(latest)))
+        .get()
+        .await?;
+
+    Ok(houses
+        .into_iter()
+        .map(|(house, row)| {
+            let now = on_sale.iter().find(|now| now.auction_house_id == row.id);
+            let now = now.map(|now| (now.taken_at.as_second(), ItemPrices::from(&now.join)));
+            (house, now)
+        })
+        .collect())
 }
 
 /// The house an item's page opens on, with its prices there: the one asked for, else in
@@ -266,20 +273,22 @@ fn opened(
 
 impl ItemPage {
     async fn load(
-        (id, head, vendor): (u32, ItemHead, Option<u64>),
+        (item, head): (&Item, ItemHead),
         (house, latest): (House, Option<(i64, ItemPrices)>),
         (res, clock): (Resolution, &Clock),
         houses: InHouses,
         now: i64,
     ) -> laravel::Result<Self> {
         let picked = clock.picked.as_ref();
+        let id = item.id;
+        let row = &AuctionHouse::of(house).await?;
         let ids = [id];
         let week = now - PRICE_DAYS * auctions::DAY;
         let ((history, candles), sold, (hours, selling), crafting) = task::try_join!(
-            item_history(house, id, res, now),
-            AuctionSales::of_items(house, &ids, week),
-            item_hours_and_selling(house, id, vendor, &clock.zone, now),
-            crafting(house, id, (res, picked)),
+            item_history(row, item, res, now),
+            row.sales(week, Some(&ids)),
+            item_hours_and_selling(row, item, &clock.zone, now),
+            crafting((house, row), id, (res, picked)),
         )?;
         let (taken, current) = latest.unzip();
         // Few auctions or sales: its moves and hours are a seller's or buyer's whim, so
@@ -327,18 +336,18 @@ async fn item_search(
     price_search((query, Lead::house(house)), (head.back.clone(), href), now).await
 }
 
-/// Item `id`'s readings in `house`, from a week before its last for the tiles, and its
+/// `item`'s readings in `house`, from a week before its last for the tiles, and its
 /// candles at `res` over the chart's span.
 async fn item_history(
-    house: House,
-    id: u32,
+    house: &AuctionHouse,
+    item: &Item,
     res: Resolution,
     now: i64,
 ) -> laravel::Result<(AuctionHistory, Vec<Candle>)> {
     let since = res.start(now - res.span());
     // The 7 days tile needs a price from a week before the last snapshot, a little before
     // the hourly chart's first candle: read from then, but chart from `since`.
-    let history = AuctionHistory::of(house, id, since.min(now - TILE_REACH)).await?;
+    let history = AuctionHistory::of(house, item, since.min(now - TILE_REACH)).await?;
     let charted = |at: i64| at >= since;
     let readings: Vec<_> = history
         .readings
@@ -393,14 +402,14 @@ impl Preview {
     }
 }
 
-/// The top of item `id`'s page, on `house` with `res` and the clock picked, and what was
+/// The top of `item`'s page, on `house` with `res` and the clock picked, and what was
 /// searched for from it.
 fn item_head(
-    id: u32,
-    found: Option<&KnownItem>,
+    item: &Item,
     (house, res, picked): (House, Resolution, Option<&Zone>),
     query: String,
 ) -> ItemHead {
+    let id = item.id;
     let keep: Vec<(&'static str, String)> = [
         ("region", Some(house.region.as_str().to_owned())),
         ("house", Some(house.id.to_string())),
@@ -417,10 +426,10 @@ fn item_head(
 
     ItemHead {
         id,
-        name: found.map_or_else(|| format!("Item {id}"), |f| f.name.clone()),
-        quality: found.map_or_else(String::new, |f| items::quality_class(&f.quality)),
-        icon: items::icon_url(found.and_then(|f| f.icon), 56),
-        vendor: found.and_then(|f| f.sell_price).map(Coins::of),
+        name: item.label(),
+        quality: item.quality_class(),
+        icon: items::icon_url(item.icon, 56),
+        vendor: item.sell_price.map(Coins::of),
         wowhead: format!("{}{id}", zesquad_core::armory::WOWHEAD_ITEM),
         place: format!("{} · {}", house.region.name(), house.label()),
         here: format!("/auctions/items/{id}?{}", params.join("&")),
@@ -463,28 +472,38 @@ fn houses_now(
 /// An item's hours of the day on `zone`'s clock and what to list it at, both from the
 /// snapshots kept in `house`.
 async fn item_hours_and_selling(
-    house: House,
-    id: u32,
-    vendor: Option<u64>,
+    house: &AuctionHouse,
+    item: &Item,
     zone: &Zone,
     now: i64,
 ) -> laravel::Result<(Option<HoursChart>, Listed)> {
     // Half a day before too, if still kept, so the first hours can be measured.
     let kept = now - HOURS_DAYS * auctions::DAY;
-    let (history, reach, last) = task::try_join!(
-        AuctionHours::of(house, id, kept - time_of_day::HALF_WINDOW),
-        AuctionSales::reach(house, id, kept),
-        AuctionListings::last(house),
+    let (history, last) = task::try_join!(
+        AuctionHours::of(house, item, kept - time_of_day::HALF_WINDOW),
+        house.listings().first(),
     )?;
-    let AuctionHours { points, compared } = history;
+    let AuctionHours {
+        points,
+        compared,
+        reached,
+    } = history;
+    let reach = reached
+        .into_iter()
+        .filter(|&(at, _)| at >= kept)
+        .map(|(_, high)| high)
+        .collect();
     let hours = time_of_day::profile(&points, &compared, zone, kept)
         .and_then(|p| hours_chart(&p, zone, now));
     let listed = match last {
-        Some(last) => item_listings(last, id).await?,
+        Some(last) => item_listings(last, item.id).await?,
         None => None,
     };
 
-    Ok((hours, selling(listed, &compared, reach, vendor, now)))
+    Ok((
+        hours,
+        selling(listed, &compared, reach, item.sell_price, now),
+    ))
 }
 
 /// `item`'s auctions in a house's last dump, and when that was taken; `None` when it can't be
@@ -497,7 +516,7 @@ async fn item_listings(
     let listings = task::spawn_blocking(move || {
         let mut listings = last.unpack().ok()?;
         listings.retain(|l| l.item == item);
-        Some((last.taken, listings))
+        Some((last.taken_at.as_second(), listings))
     })
     .await?;
 

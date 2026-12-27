@@ -9,7 +9,7 @@ use crate::http::presenters::auctions::prices::{HousePrices, price_cell};
 use crate::http::presenters::auctions::{
     Coins, Figure, Hint, PRICE_DAYS, docs, freshness, reagents_note,
 };
-use crate::models::{AuctionListings, KnownItem, UnixTime};
+use crate::models::{AuctionHouse, Item};
 
 /// A gain or loss, with what it comes to a day over a cooldown under it.
 fn with_per_day(amount: i64, cooldown: Cooldown) -> Figure {
@@ -41,16 +41,17 @@ fn every(recipe: &Recipe, cooldown: Cooldown) -> String {
 }
 
 pub async fn page(visit: &Visit) -> laravel::Result<SectionPage> {
-    let now = UnixTime::now().0;
+    let now = laravel::now().timestamp().as_second();
     let since = now - PRICE_DAYS * auctions::DAY;
     let house = visit.house;
+    let row = AuctionHouse::of(house).await?;
     let recipes: Vec<(&Recipe, Cooldown)> = craft::cooldowns().collect();
     let ids = craft::items(recipes.iter().map(|(r, _)| *r));
     let products: Vec<u32> = recipes.iter().map(|(r, _)| r.product).collect();
     let (on_sale, series, known, vendor) = task::try_join!(
-        AuctionListings::on_sale(house, &ids, since),
+        row.on_sale(&ids, Some(since)),
         HousePrices::of(house, &products, since),
-        KnownItem::by_id(&ids),
+        Item::known(&ids),
         vendor_prices(recipes.iter().map(|(r, _)| *r)),
     )?;
     let (at, on_sale) = on_sale.unzip();

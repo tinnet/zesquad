@@ -8,7 +8,7 @@ use zesquad_core::sparkline::sparkline;
 use zesquad_core::{Region, items, pricing};
 
 use super::{Coins, ICON_SIZE, PRICE_DAYS, Px, sold_a_day};
-use crate::models::{AuctionSales, AuctionSnapshot, KnownItem, PricePoint};
+use crate::models::{AuctionHouse, Item, PricePoint};
 
 /// Items found by name and their prices in every house followed, as the auctions page and an
 /// item's page show them.
@@ -81,7 +81,7 @@ impl PriceSearch {
             return Ok(self);
         }
         for shorter in items::shorter(&self.query) {
-            let (found, _) = KnownItem::search(&shorter, 1).await?;
+            let (found, _) = Item::search(&shorter, 1).await?;
             if !found.is_empty() {
                 let link = href(&shorter);
                 self.shorter = Some((shorter, link));
@@ -163,7 +163,7 @@ pub async fn price_search(
     now: i64,
 ) -> laravel::Result<PriceSearch> {
     let since = now - PRICE_DAYS * auctions::DAY;
-    let (found, more) = KnownItem::search(&query, SEARCH_RESULTS).await?;
+    let (found, more) = Item::search(&query, SEARCH_RESULTS).await?;
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
     let prices = task::map(auctions::followed(), HOUSES_AT_ONCE, async |house| {
         HousePrices::of(house, &ids, since).await
@@ -185,7 +185,7 @@ pub async fn price_search(
 /// The `found` items' prices, a table per region with a cell per house, over `window`:
 /// `lead`'s region first, and its houses first in their table.
 pub fn region_prices(
-    found: &[KnownItem],
+    found: &[Item],
     prices: &[HousePrices],
     window: (i64, i64),
     lead: &Lead,
@@ -210,9 +210,9 @@ pub fn region_prices(
                 rows: found
                     .iter()
                     .map(|f| PriceRow {
-                        name: f.name.clone(),
+                        name: f.label(),
                         link: link(f.id, house.region),
-                        quality: items::quality_class(&f.quality),
+                        quality: f.quality_class(),
                         icon: items::icon_url(f.icon, ICON_SIZE),
                         vendor: f.sell_price.map(Coins::of),
                         cells: Vec::new(),
@@ -266,10 +266,9 @@ impl HousePrices {
                 sold: Sales::default(),
             });
         }
-        let (series, sold) = task::try_join!(
-            AuctionSnapshot::series(house, items, since),
-            AuctionSales::of_items(house, items, since),
-        )?;
+        let row = AuctionHouse::of(house).await?;
+        let (series, sold) =
+            task::try_join!(row.series(items, since), row.sales(since, Some(items)))?;
 
         Ok(Self {
             house,

@@ -108,6 +108,13 @@ async fn items_seen_at_auction_get_their_details(app: Application) {
     );
     assert_eq!(db::item_name(19019).await, None);
 
+    // What queries need has columns; the document is kept beside them.
+    let leather = db::item(2318).await;
+    assert_eq!((leather.level, leather.buy_price()), (Some(10), Some(60)));
+    let document = leather.document.as_ref().unwrap();
+    assert_eq!(document.body["required_level"], 0);
+    assert!(db::item(19019).await.document.is_none());
+
     // Classic's is only asked when Forever's doesn't have it, and each item only once.
     let mut requests = services.item_lookups();
     requests.sort();

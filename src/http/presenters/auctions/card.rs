@@ -8,7 +8,7 @@ use zesquad_core::time_of_day::Zone;
 use zesquad_core::{card, market};
 
 use super::{PRICE_DAYS, sold_a_day};
-use crate::models::{AuctionSales, AuctionSnapshot, KnownItem, PricePoint, UnixTime};
+use crate::models::{AuctionHouse, Item, PricePoint};
 
 /// Item `id`'s card in `house` as of its snapshot at `at` (0 when it's in none).
 pub fn item_card_path(id: u32, house: House, at: i64) -> String {
@@ -19,19 +19,27 @@ pub fn item_card_path(id: u32, house: House, at: i64) -> String {
     )
 }
 
-/// Item `id`'s card in `house`, whose latest prices of it are `latest`.
-pub struct ItemCard {
-    pub id: u32,
-    pub house: House,
+/// `item`'s card in `house`, whose latest prices of it are `latest`.
+pub struct ItemCard<'a> {
+    item: &'a Item,
+    house: House,
     latest: Option<(i64, ItemPrices)>,
 }
 
-impl ItemCard {
-    /// The card as of the house's latest snapshot with the item.
-    pub async fn latest(id: u32, house: House) -> laravel::Result<Self> {
-        let latest = AuctionSnapshot::item_now(house, id).await?;
+impl<'a> ItemCard<'a> {
+    /// The card as of the house's latest snapshot, if that has the item.
+    pub async fn latest(item: &'a Item, house: House) -> laravel::Result<Self> {
+        let latest = AuctionHouse::of(house)
+            .await?
+            .prices_now(&[item.id], None)
+            .await?
+            .and_then(|(at, prices)| Some((at, *prices.first()?)));
 
-        Ok(Self { id, house, latest })
+        Ok(Self {
+            item,
+            house,
+            latest,
+        })
     }
 
     /// When its snapshot was taken; 0 when it's in none.
@@ -40,23 +48,20 @@ impl ItemCard {
     }
 
     pub fn path(&self) -> String {
-        item_card_path(self.id, self.house, self.at())
+        item_card_path(self.item.id, self.house, self.at())
     }
 
-    /// Draws it for `found`, the item when its name is known, with room for its icon if
-    /// there's one.
-    pub async fn draw(&self, found: Option<&KnownItem>, icon: bool) -> laravel::Result<String> {
-        let since = UnixTime::now().0 - PRICE_DAYS * auctions::DAY;
-        let ids = [self.id];
-        let (series, sold) = task::try_join!(
-            AuctionSnapshot::series(self.house, &ids, since),
-            AuctionSales::of_items(self.house, &ids, since),
-        )?;
+    /// Draws it, with room for the item's icon if there's one.
+    pub async fn draw(&self, icon: bool) -> laravel::Result<String> {
+        let since = laravel::now().timestamp().as_second() - PRICE_DAYS * auctions::DAY;
+        let ids = [self.item.id];
+        let house = AuctionHouse::of(self.house).await?;
+        let (series, sold) =
+            task::try_join!(house.series(&ids, since), house.sales(since, Some(&ids)),)?;
 
         Ok(card::item(&item_card_of(
-            self.id,
+            self.item,
             self.house,
-            found,
             self.latest,
             (&series, &sold),
             icon,
@@ -64,12 +69,11 @@ impl ItemCard {
     }
 }
 
-/// What item `id`'s card shows: its `latest` prices in `house`, and its prices and sales since
+/// What `item`'s card shows: its `latest` prices in `house`, and its prices and sales since
 /// a week ago.
 fn item_card_of(
-    id: u32,
+    item: &Item,
     house: House,
-    found: Option<&KnownItem>,
     latest: Option<(i64, ItemPrices)>,
     (series, sold): (&[PricePoint], &Sales),
     icon: bool,
@@ -83,7 +87,7 @@ fn item_card_of(
         Some((market::change(before, last), last >= before))
     });
     let mut facts = Vec::new();
-    if let Some(n) = sold_a_day(sold, id).map(sales::rate) {
+    if let Some(n) = sold_a_day(sold, item.id).map(sales::rate) {
         let about = if n.starts_with('<') { "" } else { "≈" };
         facts.push(format!("{about}{n} sold a day"));
     }
@@ -93,8 +97,8 @@ fn item_card_of(
     let line = match (points.first(), points.last()) {
         (Some(&(from, _)), Some(_)) => sparkline(
             &points,
-            from.min(UnixTime::now().0 - PRICE_DAYS * auctions::DAY),
-            latest.map_or_else(|| UnixTime::now().0, |(at, _)| at),
+            from.min(laravel::now().timestamp().as_second() - PRICE_DAYS * auctions::DAY),
+            latest.map_or_else(|| laravel::now().timestamp().as_second(), |(at, _)| at),
             card::LINE_WIDTH,
             card::LINE_HEIGHT,
             6.0,
@@ -103,8 +107,8 @@ fn item_card_of(
     };
     let zone = Zone::realm(house.region);
     card::ItemCard {
-        name: found.map_or_else(|| format!("Item {id}"), |f| f.name.clone()),
-        quality: found.map_or_else(String::new, |f| f.quality.clone()),
+        name: item.label(),
+        quality: item.quality.clone().unwrap_or_default(),
         icon,
         place: format!("{} · {}", house.region.name(), house.label()),
         price: latest.map(|(_, p)| Money::from_copper(p.median_price)),

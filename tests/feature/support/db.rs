@@ -3,12 +3,13 @@
 
 use std::collections::BTreeMap;
 
-use laravel::db::{col, query, table, values};
-use laravel::model::update;
+use laravel::db::{col, table};
+use laravel::model::{JoinRow, create, joined, update};
+use laravel::time::Timestamp;
 use zesquad::models::{
-    ArmoryCharacter, ArmoryRender, AuctionDay, AuctionHouse, AuctionListings, AuctionSales,
-    AuctionSnapshot, Character, Item, ItemCounts, KnownItem, PricePoint, Squad, Tag, Text,
-    Turnover, UnixTime, User,
+    ArmoryCharacter, ArmoryRender, AuctionDay, AuctionDayPrice, AuctionHouse, AuctionListings,
+    AuctionPrice, AuctionRanking, AuctionSale, AuctionSnapshot, Character, Item, ItemCounts,
+    PricePoint, Squad, Tag, Text, Turnover, User,
 };
 use zesquad::services::rankings;
 use zesquad_core::auctions::{ItemPrices, Snapshot};
@@ -16,15 +17,13 @@ use zesquad_core::refresh::Status;
 use zesquad_core::sales::{Listing, Sales};
 use zesquad_core::{CharacterName, SquadName};
 
-use super::auctions::house;
 use super::*;
 
-pub use zesquad::models::AuctionRanking as StoredRanking;
 pub use zesquad_core::access::{Role, Visibility};
 
 /// The app's time, in seconds.
 pub fn now() -> i64 {
-    UnixTime::now().0
+    laravel::now().timestamp().as_second()
 }
 
 // People
@@ -258,33 +257,38 @@ pub async fn forget_looks() {
 
 /// Items whose details are known or looked up next.
 pub async fn items() -> Vec<u32> {
-    table("items")
-        .order_by(col("id").asc())
-        .pluck("id")
+    Item::query()
+        .order_by(Item::id)
+        .pluck(Item::id)
         .await
         .unwrap()
 }
 
-/// Stores an item as Forever's item data has it, as `document` where that's read. With a
+/// Stores an item as Forever's item data has it, with the numbers `document` has of it. With a
 /// `subclass` it's a trade good.
 pub async fn know_item(id: u32, name: &str, subclass: Option<u32>, document: serde_json::Value) {
-    let (now, class, document) = (now(), subclass.map(|_| 7), document.to_string());
+    let number = |field: &str| document[field].as_u64();
+    let level = number("level").map(|level| u32::try_from(level).unwrap());
+    let (price, quantity) = (number("purchase_price"), number("purchase_quantity"));
+    let mut item = Item::factory().named(id, name);
+    if let Some(subclass) = subclass {
+        item = item.trade_good(subclass);
+    }
 
-    query!(
-        "INSERT INTO items (id, fetched_at, source, name, quality, class_id, subclass_id, json)
-         VALUES ({id}, {now}, 'forever', {name}, 'COMMON', {class}, {subclass}, {document})"
-    )
-    .insert()
+    item.state(move |item, _| {
+        item.level(level)
+            .purchase_price(price)
+            .purchase_quantity(quantity)
+    })
+    .create()
     .await
     .unwrap();
 }
 
 pub async fn set_icon(item: u32, icon: u32) {
-    table("items")
-        .filter(col("id").eq(item))
-        .update(values! { icon: icon })
-        .await
-        .unwrap();
+    let mut item = Item::find(item).await.unwrap().expect("an item");
+
+    update!(item { icon }).await.unwrap();
 }
 
 pub async fn item_counts() -> ItemCounts {
@@ -292,65 +296,105 @@ pub async fn item_counts() -> ItemCounts {
 }
 
 pub async fn item_name(id: u32) -> Option<String> {
-    KnownItem::find(id).await.unwrap().map(|item| item.name)
+    Item::find(id).await.unwrap()?.name
 }
 
-// Auction houses: snapshots
-
-/// Stores a snapshot as following the houses does; `true` when it was new.
-pub async fn store_snapshot(region: Region, id: u32, at: i64, snapshot: &Snapshot) -> bool {
-    AuctionSnapshot::store(house(region, id), at, snapshot, None)
+/// An item with its document.
+pub async fn item(id: u32) -> Item {
+    Item::query()
+        .with(Item::document)
+        .find_or_fail(id)
         .await
         .unwrap()
 }
 
-/// [`store_snapshot`], with the packed listings of its dumps, made at `taken`, and what sold
+// Auction houses: snapshots
+
+fn time(at: i64) -> Timestamp {
+    Timestamp::from_second(at).unwrap()
+}
+
+/// The followed house `id` of `region`.
+async fn house(region: Region, id: u32) -> AuctionHouse {
+    AuctionHouse::of(auctions::house(region, id)).await.unwrap()
+}
+
+/// EU house `id`'s snapshot at `at`, made without prices if there's none.
+async fn snapshot(id: u32, at: i64) -> AuctionSnapshot {
+    let house = house(Region::Eu, id).await;
+
+    AuctionSnapshot::first_or_create(
+        AuctionSnapshot::auction_house_id.eq(house.id) & AuctionSnapshot::taken_at.eq(time(at)),
+        create!(AuctionSnapshot { items_count: 1, .. }),
+    )
+    .await
+    .unwrap()
+}
+
+/// Stores a snapshot as following the houses does; `true` when it was new.
+pub async fn store_snapshot(region: Region, id: u32, at: i64, snapshot: &Snapshot) -> bool {
+    let mut house = house(region, id).await;
+
+    house.store(at, snapshot, None).await.unwrap()
+}
+
+/// [`store_snapshot`], with the packed listings of its dumps, made at `taken_at`, and what sold
 /// since the last ones.
 pub async fn store_compared_snapshot(
     region: Region,
     id: u32,
     at: i64,
     snapshot: &Snapshot,
-    (taken, listings): (i64, Vec<u8>),
+    (taken_at, listings): (i64, Vec<u8>),
     sales: Option<&Sales>,
 ) -> bool {
+    let mut house = house(region, id).await;
     let turnover = Turnover {
-        listings: &AuctionListings { taken, listings },
+        taken_at,
+        listings,
         sales,
     };
 
-    AuctionSnapshot::store(house(region, id), at, snapshot, Some(turnover))
-        .await
-        .unwrap()
+    house.store(at, snapshot, Some(turnover)).await.unwrap()
 }
 
 /// When a house's latest snapshot with any items was taken.
 pub async fn latest_snapshot_at(region: Region, id: u32) -> Option<i64> {
-    AuctionSnapshot::latest_at(house(region, id)).await.unwrap()
+    let mut house = house(region, id).await;
+    house.load(AuctionHouse::latest_snapshot).await.unwrap();
+
+    house.latest_at()
 }
 
 pub async fn latest_snapshot(region: Region, id: u32) -> Option<(i64, Vec<ItemPrices>)> {
-    AuctionSnapshot::latest(house(region, id)).await.unwrap()
+    let house = house(region, id).await;
+    let latest = house.latest_snapshot().first().await.unwrap()?;
+
+    Some((latest.taken_at.as_second(), latest.prices().await.unwrap()))
 }
 
 /// `items`' prices in the snapshots since `since`.
 pub async fn price_series(region: Region, id: u32, items: &[u32], since: i64) -> Vec<PricePoint> {
-    AuctionSnapshot::series(house(region, id), items, since)
-        .await
-        .unwrap()
+    let house = house(region, id).await;
+
+    house.series(items, since).await.unwrap()
 }
 
 /// Prices kept in all snapshots, and the snapshots there are.
 pub async fn snapshots_left() -> (u64, u64) {
-    let prices = table("auction_snapshots").count().await.unwrap();
-    let times = table("auction_snapshot_times").count().await.unwrap();
+    let prices = table(AuctionPrice::TABLE).count().await.unwrap();
+    let snapshots = AuctionSnapshot::query().count().await.unwrap();
 
-    (prices, times)
+    (prices, snapshots)
 }
 
 /// As if EU house `id` was never followed before `at`.
 pub async fn forget_snapshots_before(id: u32, at: i64) {
-    query!("DELETE FROM auction_snapshot_times WHERE region = 'eu' AND house = {id} AND at < {at}")
+    let house = house(Region::Eu, id).await;
+
+    house
+        .snapshots()
+        .filter(AuctionSnapshot::taken_at.lt(time(at)))
         .delete()
         .await
         .unwrap();
@@ -362,99 +406,111 @@ pub struct HouseStatus {
     pub error: Option<String>,
     /// The `Last-Modified` of its dumps, items and commodities, in its last stored snapshot.
     pub modified: [Option<String>; 2],
-    pub snapshots: i64,
+    pub snapshots: usize,
     pub first_at: Option<i64>,
     /// Items in the latest snapshot.
-    pub last_items: i64,
+    pub last_items: u64,
 }
 
 pub async fn house_status(region: Region, id: u32) -> HouseStatus {
-    let house = house(region, id);
-    let status = AuctionHouse::of(house).await.unwrap();
-    let kept = AuctionHouse::snapshots_kept(house).await.unwrap();
+    let mut house = house(region, id).await;
+    house
+        .load(AuctionHouse::snapshots.query(|all| all.oldest(AuctionSnapshot::taken_at)))
+        .await
+        .unwrap();
+    let (first, last) = (house.snapshots.first(), house.snapshots.last());
 
     HouseStatus {
-        checked_at: status.checked_at,
-        error: status.error,
-        modified: [status.items_modified, status.commodities_modified],
-        snapshots: kept.snapshots,
-        first_at: kept.first_at,
-        last_items: kept.last_items,
+        checked_at: house.checked_at.map(Timestamp::as_second),
+        snapshots: house.snapshots.len(),
+        first_at: first.map(|snapshot| snapshot.taken_at.as_second()),
+        last_items: last.map_or(0, |snapshot| snapshot.items_count),
+        error: house.error,
+        modified: [house.items_modified, house.commodities_modified],
     }
 }
 
 /// Records that asking for a house failed.
 pub async fn check_failed(region: Region, id: u32, at: i64, error: &str) {
-    AuctionHouse::checked(house(region, id), at, Some(error))
-        .await
-        .unwrap();
+    let mut house = house(region, id).await;
+
+    update!(house {
+        checked_at: time(at),
+        error
+    })
+    .await
+    .unwrap();
 }
 
 // Auction houses: listings and sales
 
 /// When a house's kept listings were made, and them, packed.
 pub async fn packed_listings(region: Region, id: u32) -> Option<(i64, Vec<u8>)> {
-    let last = AuctionListings::last(house(region, id)).await.unwrap();
+    let house = house(region, id).await;
+    let last = house.listings().first().await.unwrap()?;
 
-    last.map(|last| (last.taken, last.listings))
+    Some((last.taken_at.as_second(), last.listings))
 }
 
 /// The listings kept of EU house `id`.
 pub async fn listings(id: u32) -> Vec<Listing> {
-    match AuctionListings::last(house(Region::Eu, id)).await.unwrap() {
+    let house = house(Region::Eu, id).await;
+
+    match house.listings().first().await.unwrap() {
         Some(last) => last.unpack().unwrap(),
         None => Vec::new(),
     }
 }
 
-/// Keeps `listings` as EU house `id`'s last dumps, made at `taken`.
-pub async fn keep_listings(id: u32, taken: i64, listings: &[Listing]) {
-    let packed = AuctionListings::pack(taken, listings).unwrap().listings;
+/// Keeps `listings` as EU house `id`'s last dumps, made at `taken_at`.
+pub async fn keep_listings(id: u32, taken_at: i64, listings: &[Listing]) {
+    let house = house(Region::Eu, id).await;
 
-    query!(
-        "INSERT OR REPLACE INTO auction_listings (region, house, taken, listings)
-         VALUES ('eu', {id}, {taken}, {packed})"
+    AuctionListings::update_or_create(
+        AuctionListings::auction_house_id.eq(house.id),
+        create!(AuctionListings {
+            taken_at: time(taken_at),
+            listings: AuctionListings::pack(listings).unwrap(),
+            ..
+        }),
     )
-    .insert()
     .await
     .unwrap();
 }
 
 /// What sold in a house since `since`, of `items` or of everything.
 pub async fn sales_since(region: Region, id: u32, items: Option<&[u32]>, since: i64) -> Sales {
-    let house = house(region, id);
-    let sales = match items {
-        Some(items) => AuctionSales::of_items(house, items, since).await,
-        None => AuctionSales::since(house, since).await,
-    };
+    let house = house(region, id).await;
 
-    sales.unwrap()
+    house.sales(since, items).await.unwrap()
 }
 
-/// Records `n` of `item` sold for `value` in all in EU house `id`, in the hour up to `at`.
+/// Records `n` of `item` sold for `value` in all in EU house `id`, in the hour up to `at`, none
+/// with a price of its own.
 pub async fn sold(id: u32, at: i64, item: u32, n: u64, value: u64) {
-    insert_sales(id, at, item, n, value, None).await;
+    add_sale(id, at, item, (n, value, 0)).await;
 }
 
 /// Records `n` of `item` sold in EU house `id` in the hour up to `at`, the dearest for `high`.
 pub async fn sold_up_to(id: u32, at: i64, item: u32, n: u64, high: u64) {
-    insert_sales(id, at, item, n, n * high, Some(high)).await;
+    add_sale(id, at, item, (n, n * high, high)).await;
 }
 
-async fn insert_sales(id: u32, at: i64, item: u32, n: u64, value: u64, high: Option<u64>) {
-    query!(
-        "INSERT INTO auction_sales (region, house, at, item, sold, value, high)
-         VALUES ('eu', {id}, {at}, {item}, {n}, {value}, {high})"
-    )
-    .insert()
-    .await
-    .unwrap();
+async fn add_sale(id: u32, at: i64, item: u32, (sold, value, high): (u64, u64, u64)) {
+    let sale = joined!(AuctionSale { sold, value, high });
+
+    snapshot(id, at)
+        .await
+        .sold_items()
+        .attach((item, sale))
+        .await
+        .unwrap();
 }
 
 /// Forgets where `item` sold only `n` in an hour.
 pub async fn forget_sales_of(item: u32, n: u64) {
-    table("auction_sales")
-        .filter(col("item").eq(item) & col("sold").eq(n))
+    table(AuctionSale::TABLE)
+        .filter(AuctionSale::item_id.eq(item) & AuctionSale::sold.eq(n))
         .delete()
         .await
         .unwrap();
@@ -462,126 +518,168 @@ pub async fn forget_sales_of(item: u32, n: u64) {
 
 /// Forgets everything that sold in EU house `id`.
 pub async fn forget_house_sales(id: u32) {
-    for sales in ["auction_sales", "auction_daily_sales"] {
-        table(sales)
-            .filter(col("house").eq(id))
-            .delete()
-            .await
-            .unwrap();
+    let mut house = house(Region::Eu, id).await;
+    house
+        .load((AuctionHouse::snapshots, AuctionHouse::days))
+        .await
+        .unwrap();
+
+    for snapshot in &house.snapshots {
+        snapshot.sold_items().sync([0_u32; 0]).await.unwrap();
+    }
+    for day in &house.days {
+        day.sold_items().sync([0_u32; 0]).await.unwrap();
     }
 }
 
 /// Marks EU house `id`'s snapshot at `at`, making an empty one if there's none, as compared with
 /// one an hour before, in which the house sold `sold` units.
 pub async fn compared(id: u32, at: i64, sold: Option<u64>) {
-    query!(
-        "INSERT INTO auction_snapshot_times (region, house, at, items, compared, sold)
-         VALUES ('eu', {id}, {at}, 1, 3600, {sold})
-         ON CONFLICT (region, house, at) DO UPDATE SET compared = 3600, sold = excluded.sold"
-    )
-    .insert()
+    let mut snapshot = snapshot(id, at).await;
+
+    update!(snapshot {
+        compared: 3_600,
+        sold
+    })
     .await
     .unwrap();
 }
 
 /// Sales kept by the hour.
 pub async fn hourly_sales_left() -> u64 {
-    table("auction_sales").count().await.unwrap()
+    table(AuctionSale::TABLE).count().await.unwrap()
 }
 
 // Auction houses: days
 
 /// Condenses a house's finished days and prunes what's older than `keep_days`.
 pub async fn condense(region: Region, id: u32, now: i64, keep_days: i64) {
-    AuctionDay::condense(house(region, id), now, keep_days)
-        .await
-        .unwrap();
+    let mut house = house(region, id).await;
+
+    house.condense(now, keep_days).await.unwrap();
 }
 
-/// An item's condensed day.
-#[derive(Debug, PartialEq, Eq, laravel::db::FromRow)]
-pub struct Day {
-    pub min_price: i64,
-    pub median_price: i64,
-    pub max_price: i64,
-    pub snapshots: i64,
-    pub auctions: Option<i64>,
-}
+/// EU house `id`'s `day` (since the epoch), made without prices if there's none.
+async fn day(id: u32, day: i64) -> AuctionDay {
+    let house = house(Region::Eu, id).await;
 
-/// The items condensed on `day` (days since the epoch).
-pub async fn days(region: Region, id: u32, day: i64) -> Vec<Day> {
-    let region = region.as_str();
-
-    query!(
-        "SELECT min_price, median_price, max_price, snapshots, auctions
-         FROM auction_daily WHERE region = {region} AND house = {id} AND day = {day} ORDER BY item"
+    AuctionDay::first_or_create(
+        AuctionDay::auction_house_id.eq(house.id) & AuctionDay::day.eq(day),
+        create!(AuctionDay { .. }),
     )
-    .select_as()
     .await
     .unwrap()
 }
 
-/// Every condensed day's sales: the day, the item, how many sold and for how much.
-pub async fn daily_sales() -> Vec<(i64, u32, i64, i64)> {
-    table("auction_daily_sales")
-        .order_by(col("day").asc())
-        .order_by(col("item").asc())
-        .select(["day", "item", "sold", "value"])
-        .get()
+/// The prices condensed on `day` (days since the epoch), by item.
+pub async fn days(region: Region, id: u32, day: i64) -> Vec<AuctionDayPrice> {
+    let house = house(region, id).await;
+    let Some(day) = house
+        .days()
+        .with(AuctionDay::items.query(|items| items.order_by(Item::id)))
+        .filter(AuctionDay::day.eq(day))
+        .first()
         .await
         .unwrap()
+    else {
+        return Vec::new();
+    };
+
+    day.items.iter().map(|item| item.join.clone()).collect()
+}
+
+/// Every condensed day's sales: the day, the item, how many sold and for how much.
+pub async fn daily_sales() -> Vec<(i64, u32, u64, u64)> {
+    let days = AuctionDay::query()
+        .with(AuctionDay::sold_items.query(|items| items.order_by(Item::id)))
+        .order_by(AuctionDay::day)
+        .get()
+        .await
+        .unwrap();
+
+    days.iter()
+        .flat_map(|day| {
+            day.sold_items
+                .iter()
+                .map(|item| (day.day, item.id, item.join.sold, item.join.value))
+        })
+        .collect()
 }
 
 /// How many seconds of each condensed day were compared.
 pub async fn compared_days() -> Vec<(i64, i64)> {
-    query!("SELECT day, compared FROM auction_days ORDER BY day")
-        .select_as()
+    let days = AuctionDay::query()
+        .order_by(AuctionDay::day)
+        .get()
         .await
-        .unwrap()
+        .unwrap();
+
+    days.iter()
+        .filter_map(|day| Some((day.day, day.compared?)))
+        .collect()
 }
 
 /// Stores a condensed day of `item` in EU house `id`, at one price all day.
-pub async fn condensed_day(id: u32, day: i64, item: u32, price: i64) {
-    query!(
-        "INSERT INTO auction_daily
-         (region, house, day, item, min_price, median_price, max_price, quantity, snapshots)
-         VALUES ('eu', {id}, {day}, {item}, {price}, {price}, {price}, 50, 24)"
-    )
-    .insert()
-    .await
-    .unwrap();
+pub async fn condensed_day(id: u32, on: i64, item: u32, price: u64) {
+    let row = joined!(AuctionDayPrice {
+        min_price: price,
+        median_price: price,
+        low_price: price,
+        max_price: price,
+        quantity: 50,
+        auctions: 6,
+        snapshots: 24,
+    });
+
+    day(id, on).await.items().attach((item, row)).await.unwrap();
 }
 
 /// Says that EU house `id`'s days are condensed up to `day`, whether they are or not.
 pub async fn condensed_through(id: u32, day: i64) {
-    query!(
-        "INSERT INTO auction_houses (region, house, condensed_through) VALUES ('eu', {id}, {day})
-         ON CONFLICT (region, house) DO UPDATE SET condensed_through = excluded.condensed_through"
-    )
-    .insert()
+    let mut house = house(Region::Eu, id).await;
+
+    update!(house {
+        condensed_through: day
+    })
     .await
     .unwrap();
 }
 
 /// Changes how low and high `item`'s median went on a condensed day in EU house `id`.
-pub async fn median_ranged(id: u32, day: i64, item: u32, low: i64, high: i64) {
-    query!(
-        "UPDATE auction_daily SET low_price = {low}, max_price = {high}
-         WHERE region = 'eu' AND house = {id} AND day = {day} AND item = {item}"
-    )
-    .update()
-    .await
-    .unwrap();
+pub async fn median_ranged(id: u32, on: i64, item: u32, low: u64, high: u64) {
+    let range = joined!(AuctionDayPrice {
+        low_price: low,
+        max_price: high,
+    });
+
+    day(id, on)
+        .await
+        .items()
+        .update_join_row(item, range)
+        .await
+        .unwrap();
 }
 
 // Rankings
 
-pub async fn ranking(region: Region) -> Option<StoredRanking> {
-    StoredRanking::of(region).await.unwrap()
+pub async fn ranking(region: Region) -> Option<AuctionRanking> {
+    AuctionRanking::first_where(AuctionRanking::region.eq(Text(region)))
+        .await
+        .unwrap()
 }
 
-pub async fn store_ranking(region: Region, ranking: &StoredRanking, at: i64) {
-    ranking.store(region, at).await.unwrap();
+/// Puts what `ranking` says in place of what's stored for its region.
+pub async fn store_ranking(ranking: &AuctionRanking) {
+    let mut stored = ranking.clone();
+    stored.refresh().await.unwrap();
+
+    update!(stored {
+        version: ranking.version,
+        source: &ranking.source,
+        ranked: &ranking.ranked,
+    })
+    .await
+    .unwrap();
 }
 
 /// Ranks `region`'s overview again if its data changed; whether it did.

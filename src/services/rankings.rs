@@ -7,6 +7,8 @@
 //! The overview can be narrowed to a faction's or a ruleset's houses (a [`Scope`]). The data is
 //! read once and every scope ranked from it, nine small rankings stored together.
 
+use laravel::model::create;
+use laravel::time::Timestamp;
 use serde::{Deserialize, Serialize};
 use tracing::Instrument as _;
 use zesquad_core::Region;
@@ -15,10 +17,7 @@ use zesquad_core::crafting;
 use zesquad_core::market;
 use zesquad_core::sales::Sales;
 
-use crate::models::{
-    AuctionDay, AuctionHouse, AuctionListings, AuctionRanking, AuctionSales, AuctionSnapshot, Item,
-    UnixTime,
-};
+use crate::models::{AuctionHouse, AuctionRanking, Item, Text};
 
 /// The stored format and ranking rules. Bump it when either changes, so rankings stored by an
 /// older version are ranked again instead of read.
@@ -85,18 +84,27 @@ fn houses(region: Region) -> Vec<House> {
         .collect()
 }
 
+/// The region's followed houses with their rows and latest snapshots, in `houses`' order.
+async fn followed(region: Region) -> laravel::Result<Vec<(House, AuctionHouse)>> {
+    let mut followed =
+        AuctionHouse::followed(AuctionHouse::query().with(AuctionHouse::latest_snapshot)).await?;
+    followed.retain(|(house, _)| house.region == region);
+
+    Ok(followed)
+}
+
 /// What `region`'s ranking is made from: each house with its latest snapshot and last
 /// condensed day, and when vendor prices last changed. A ranking made from the same is
 /// current. A few small reads by key.
 async fn source(region: Region) -> laravel::Result<String> {
-    let mut houses_from = Vec::new();
-    for house in &houses(region) {
-        let latest = AuctionSnapshot::latest_at(*house).await?;
-        let condensed = AuctionHouse::of(*house).await?.condensed_through;
-        houses_from.push((house.id, latest, condensed));
-    }
-    let items = Item::changed_at().await?;
-    Ok(serde_json::to_string(&(houses_from, items))?)
+    let houses: Vec<_> = followed(region)
+        .await?
+        .iter()
+        .map(|(house, row)| (house.id, row.latest_at(), row.condensed_through))
+        .collect();
+    let items = Item::changed_at().await?.map(Timestamp::as_second);
+
+    Ok(serde_json::to_string(&(houses, items))?)
 }
 
 /// What a region's rankings are made from, read once for every scope. Indexes follow `houses`.
@@ -121,37 +129,42 @@ struct Data {
 /// daily prices and a day of sales. Sales are up to the latest snapshot, not up to now, so the
 /// rankings only change with their [`source`].
 async fn read(region: Region) -> laravel::Result<Data> {
-    let houses = houses(region);
+    let rows = followed(region).await?;
+    let houses: Vec<House> = rows.iter().map(|&(house, _)| house).collect();
     let vendor = Item::vendor_prices().await?;
-    let mut latest: Vec<Vec<ItemPrices>> = Vec::new();
-    let mut days = Vec::new();
-    let mut latest_at = None;
-    for house in &houses {
-        let prices = AuctionSnapshot::latest(*house).await?;
-        latest_at = latest_at.max(prices.as_ref().map(|&(at, _)| at));
-        latest.push(prices.map_or_else(Vec::new, |(_, p)| p));
-        days.push(AuctionHouse::of(*house).await?.condensed_through);
-    }
-    let mut sold = Vec::new();
-    for house in &houses {
-        sold.push(match latest_at {
-            Some(at) => AuctionSales::since(*house, at - auctions::DAY).await?,
-            None => Sales::default(),
-        });
-    }
+    let latest_at = rows.iter().filter_map(|(_, row)| row.latest_at()).max();
     // Moves are from the region's last finished day; a house that's behind (its fetches failing,
     // say) is left out rather than mixing in an older day.
-    let last_day = days.iter().copied().max().flatten();
-    let mut moves = Vec::new();
-    for (i, house) in houses.iter().enumerate() {
-        moves.push(match last_day.filter(|&d| days[i] == Some(d)) {
-            Some(day) => {
-                let now = AuctionDay::prices(*house, day).await?;
-                let before = AuctionDay::prices(*house, day - 1).await?;
-                market::moves(i, &before, &now)
-            }
+    let last_day = rows
+        .iter()
+        .filter_map(|(_, row)| row.condensed_through)
+        .max();
+    // Priced from the listings, as the cooldowns page prices them.
+    let crafted = crafting::items(crafting::cooldowns().map(|(r, _)| r));
+
+    let (mut latest, mut sold) = (Vec::new(), Vec::new());
+    let (mut moves, mut margins) = (Vec::new(), Vec::new());
+    for (i, (_, row)) in rows.iter().enumerate() {
+        latest.push(match row.latest_snapshot.as_ref() {
+            Some(snapshot) => snapshot.prices().await?,
             None => Vec::new(),
         });
+        sold.push(match latest_at {
+            Some(at) => row.sales(at - auctions::DAY, None).await?,
+            None => Sales::default(),
+        });
+        moves.push(
+            match last_day.filter(|_| row.condensed_through == last_day) {
+                Some(day) => {
+                    let now = row.day_prices(day).await?;
+                    let before = row.day_prices(day - 1).await?;
+                    market::moves(i, &before, &now)
+                }
+                None => Vec::new(),
+            },
+        );
+        let on_sale = row.on_sale(&crafted, None).await?;
+        margins.push(on_sale.map_or_else(Vec::new, |(_, on_sale)| market::margins(i, &on_sale)));
     }
     let gaps = POOLS
         .into_iter()
@@ -175,13 +188,6 @@ async fn read(region: Region) -> laravel::Result<Data> {
         .enumerate()
         .map(|(i, prices)| market::under_vendor(i, prices, |id| vendor.get(&id).copied()))
         .collect();
-    // Priced from the listings, as the cooldowns page prices them.
-    let crafted = crafting::items(crafting::cooldowns().map(|(r, _)| r));
-    let mut margins = Vec::new();
-    for (i, house) in houses.iter().enumerate() {
-        let on_sale = AuctionListings::on_sale(*house, &crafted, i64::MIN).await?;
-        margins.push(on_sale.map_or_else(Vec::new, |(_, s)| market::margins(i, &s)));
-    }
     Ok(Data {
         houses,
         latest,
@@ -242,7 +248,7 @@ fn rank(data: &Data, scope: Scope) -> Ranked {
 async fn current(region: Region) -> laravel::Result<(Vec<Ranked>, bool)> {
     // Read before ranking: data stored meanwhile then makes the next check rank again.
     let source = source(region).await?;
-    let stored = AuctionRanking::of(region).await?;
+    let stored = AuctionRanking::first_where(AuctionRanking::region.eq(Text(region))).await?;
     // Why it's ranked again, logged with how long that took.
     let why = match &stored {
         None => "none stored",
@@ -252,7 +258,7 @@ async fn current(region: Region) -> laravel::Result<(Vec<Ranked>, bool)> {
     };
     let stored = stored
         .filter(|s| s.version == VERSION && s.source == source)
-        .and_then(|s| match serde_json::from_str::<Vec<Ranked>>(&s.ranked) {
+        .and_then(|s| match serde_json::from_value::<Vec<Ranked>>(s.ranked) {
             Ok(ranked) if ranked.len() == Scope::all().len() => Some(ranked),
             Ok(_) => None,
             Err(e) => {
@@ -278,12 +284,16 @@ async fn rank_again(region: Region, source: String, why: &str) -> laravel::Resul
     let data = read(region).await?;
     let read_ms = started.elapsed().as_millis();
     let ranked: Vec<Ranked> = Scope::all().into_iter().map(|s| rank(&data, s)).collect();
-    let ranking = AuctionRanking {
-        version: VERSION,
-        source,
-        ranked: serde_json::to_string(&ranked)?,
-    };
-    ranking.store(region, UnixTime::now().0).await?;
+    AuctionRanking::update_or_create(
+        AuctionRanking::region.eq(Text(region)),
+        create!(AuctionRanking {
+            region: Text(region),
+            version: VERSION,
+            source,
+            ranked: serde_json::to_value(&ranked)?,
+        }),
+    )
+    .await?;
     tracing::info!(
         why,
         read_ms,

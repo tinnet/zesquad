@@ -352,10 +352,14 @@ async fn vendor_prices<'a>(
         .collect();
     ids.sort_unstable();
     ids.dedup();
-    let prices = Item::buy_prices(&ids).await?;
+    let items = Item::find_many(&ids).await?;
+    let prices: HashMap<u32, u64> = items
+        .iter()
+        .filter_map(|item| Some((item.id, item.buy_price()?)))
+        .collect();
     ids.retain(|id| !prices.contains_key(id));
     if !ids.is_empty() {
-        Item::want(&ids).await?;
+        Item::want(ids).await?;
     }
     Ok(prices)
 }

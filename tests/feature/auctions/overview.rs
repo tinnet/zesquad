@@ -1,8 +1,11 @@
+use zesquad::models::AuctionRanking;
+use zesquad_core::auctions::DAY;
+
 use crate::support::*;
 
 #[laravel::test(app = with_auctions)]
 async fn the_overview_says_how_fresh_it_is_and_shows_more_when_asked(app: Application) {
-    use zesquad_core::auctions::{DAY, ItemPrices, Snapshot, day_label};
+    use zesquad_core::auctions::{ItemPrices, Snapshot, day_label};
     let _services = Services::fake();
     auctions::follow(&app).await;
     app.page_after_work("/auctions", "1 in neither, 5 with icons.")
@@ -86,7 +89,7 @@ async fn the_overview_says_how_fresh_it_is_and_shows_more_when_asked(app: Applic
 
     // Narrowed to houses without any snapshot, there's no freshness to tell.
     for house in [111, 113] {
-        db::forget_snapshots_before(house, i64::MAX).await;
+        db::forget_snapshots_before(house, db::now() + DAY).await;
     }
     let page = app
         .page("/auctions?region=eu&ruleset=pve&faction=alliance")
@@ -276,7 +279,7 @@ async fn the_auction_overview_is_ranked_once_until_its_data_changes(app: Applica
 
     auctions::seed_overview().await;
     let stored = async || db::ranking(Region::Eu).await;
-    assert_eq!(stored().await, None);
+    assert!(stored().await.is_none());
 
     // The first visit ranks and stores it; the sync then finds nothing to do.
     let page = app.page("/auctions").await;
@@ -291,13 +294,15 @@ async fn the_auction_overview_is_ranked_once_until_its_data_changes(app: Applica
     assert!(!db::refresh_ranking(Region::Eu).await);
 
     // What's stored is what's shown: a ranking that only changed in the database shows as is.
-    let changed = first.ranked.replace("\"horde\":50", "\"horde\":70");
+    let changed = first.ranked.to_string();
+    let changed = changed.replace("\"horde\":50", "\"horde\":70");
+    let changed: serde_json::Value = changed.parse().unwrap();
     assert_ne!(changed, first.ranked);
-    let edited = db::StoredRanking {
+    let edited = AuctionRanking {
         ranked: changed,
         ..first.clone()
     };
-    db::store_ranking(Region::Eu, &edited, now).await;
+    db::store_ranking(&edited).await;
     let page = app.page("/auctions").await;
     assert!(
         gaps(&page).contains("PvE houses 10c 70c"),
@@ -323,16 +328,16 @@ async fn the_auction_overview_is_ranked_once_until_its_data_changes(app: Applica
 
     // So does a new version of the rules, or a ranking that can't be read.
     for broken in [
-        db::StoredRanking {
+        AuctionRanking {
             version: rankings::VERSION - 1,
             ..stored().await.unwrap()
         },
-        db::StoredRanking {
-            ranked: "{}".into(),
+        AuctionRanking {
+            ranked: json!({}),
             ..stored().await.unwrap()
         },
     ] {
-        db::store_ranking(Region::Eu, &broken, now).await;
+        db::store_ranking(&broken).await;
         assert!(db::refresh_ranking(Region::Eu).await);
     }
 }
