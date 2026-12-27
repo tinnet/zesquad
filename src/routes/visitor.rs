@@ -1,12 +1,17 @@
 use laravel::prelude::*;
 
 use crate::http::handlers::squads::{self, characters};
-use crate::http::handlers::{auctions, home, site_card};
+use crate::http::handlers::{auctions, home, site_card, version};
 use crate::http::middleware::{claim_open_squad, visitors};
 
 /// Pages people only read.
 pub fn routes(route: &mut Router) {
-    route.middleware(visitors()).group(pages);
+    route.get("/version", version::show);
+
+    route.middleware(visitors()).group(|route| {
+        pages(route);
+        route.fallback(async || laravel::abort(404));
+    });
 }
 
 fn pages(route: &mut Router) {

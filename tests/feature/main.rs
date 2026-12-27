@@ -13,4 +13,5 @@ mod console;
 mod guilds;
 mod pages;
 mod queries;
+mod serving;
 mod squads;
