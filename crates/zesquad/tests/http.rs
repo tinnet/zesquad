@@ -981,14 +981,14 @@ async fn health_version_and_static_files() {
         .unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(r.headers()[header::CONTENT_TYPE], "text/css");
-    // Every script the page asks for is there, the one that says a change failed and the one
-    // that sends a form once among them.
+    // Every script the page asks for is there, among them the ones that say a change failed,
+    // send a form once and fill the search box on the way back.
     let scripts: Vec<&str> = page
         .split("<script src=\"")
         .skip(1)
         .filter_map(|s| s.split('"').next())
         .collect();
-    for name in ["/slow-down.js", "/send-once.js"] {
+    for name in ["/slow-down.js", "/send-once.js", "/search-back.js"] {
         assert!(scripts.iter().any(|s| s.ends_with(name)), "{scripts:?}");
     }
     for script in scripts {
