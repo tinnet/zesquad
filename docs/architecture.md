@@ -116,7 +116,7 @@ characters' that runs every minute, refreshes a guild like a character (same int
 guild, the page is titled with a guess from the slug (`Slug::name_guess`: `order-of-the-lantern`
 is "Order of the Lantern"), marked as from the link.
 
-The roster is parsed once per fetch, off the async threads, and kept in memory
+The roster is read and parsed once per fetch (about a millisecond) and kept in memory
 (`guild_rosters`, the same kind of cache as the characters'). Searching, the filters (class,
 level band: 60 or levelling, and rank number), sorting (rank, name, level) and paging are
 `zesquad_core::guild::page`, done per request on the parsed roster: every word typed has to

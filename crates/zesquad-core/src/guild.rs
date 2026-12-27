@@ -44,6 +44,25 @@ impl Endpoint {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("unknown guild document {0:?}")]
+pub struct EndpointError(String);
+
+/// For reading it from the database.
+impl TryFrom<String> for Endpoint {
+    type Error = EndpointError;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        Self::parse(&s).ok_or(EndpointError(s))
+    }
+}
+
+impl fmt::Display for Endpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Longest slug we accept. Guild names are at most 24 characters in the game.
 const MAX_SLUG: usize = 48;
 
@@ -97,6 +116,15 @@ impl Slug {
             })
             .collect::<Vec<_>>()
             .join(" ")
+    }
+}
+
+/// For reading it from links and the database.
+impl TryFrom<String> for Slug {
+    type Error = SlugError;
+
+    fn try_from(s: String) -> Result<Self, Self::Error> {
+        Self::parse(&s)
     }
 }
 
