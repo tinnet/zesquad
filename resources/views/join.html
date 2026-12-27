@@ -11,9 +11,9 @@
   {%- if page.user %}
   <p>You'll join as <strong>{{ page.user.battletag }}</strong>. Members add, tag and remove characters, and see each other's BattleTags.</p>
   {%- endif %}
-  <form method="post" action="/join/{{ token }}" class="row">{{ csrf_field() }}
+  <form method="post" action="{{ route("invites::store", token) }}" class="row">{{ csrf_field() }}
     <button type="submit">Join squad</button>
-    <a href="/">Not now</a>
+    <a href="{{ route("home::index") }}">Not now</a>
   </form>
 </section>
 {% endblock %}

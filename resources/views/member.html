@@ -1,6 +1,8 @@
 {#- One character's row in a roster, `m`: who they are at a glance, the rest behind Details.
     Read-only rosters (the front page's example) leave out the forms and links. #}
-{%- set base = roster.base %}
+{#- One route a row, with what's below it added by hand: one for each form makes a page of 40
+    characters a fifth slower. #}
+{%- set this = route("characters::update", roster.squad_id, m.id) if roster.editable %}
 <li class="member class-{{ m.class_key }}{% if m.unresolved %} unresolved{% endif %}" id="member-{{ m.id }}">
   <span class="portrait">{% if m.avatar_url %}<img src="{{ m.avatar_url }}" alt="" width="40" height="40" loading="lazy">{% endif %}</span>
   <div class="who">
@@ -13,9 +15,9 @@
     {% if m.has_profile %}
     <p class="line">
       {%- if m.level is not none %}<span class="level">Level {{ m.level }}</span>{% endif %}
-      {%- if m.race %} {% if m.link and m.race_slug %}<a href="{{ roster.base }}?tag={{ m.race_slug }}{{ roster.sort_suffix }}" class="word">{{ m.race }}</a>{% else %}{{ m.race }}{% endif %}{% endif %}
-      {%- if m.class %} {% if m.link and m.class_slug %}<a href="{{ roster.base }}?tag={{ m.class_slug }}{{ roster.sort_suffix }}" class="word class">{{ m.class }}</a>{% else %}<span class="class">{{ m.class }}</span>{% endif %}{% endif %}
-      {%- if m.faction %} {% if m.link and m.faction_slug %}<a href="{{ roster.base }}?tag={{ m.faction_slug }}{{ roster.sort_suffix }}" class="faction {{ m.faction }}">{{ m.faction }}</a>{% else %}<span class="faction {{ m.faction }}">{{ m.faction }}</span>{% endif %}{% endif %}
+      {%- if m.race %} {% if m.link and m.race_tag %}<a href="{{ roster.link }}?tag={{ m.race_tag|urlencode }}{{ roster.sort_suffix }}" class="word">{{ m.race }}</a>{% else %}{{ m.race }}{% endif %}{% endif %}
+      {%- if m.class %} {% if m.link and m.class_tag %}<a href="{{ roster.link }}?tag={{ m.class_tag|urlencode }}{{ roster.sort_suffix }}" class="word class">{{ m.class }}</a>{% else %}<span class="class">{{ m.class }}</span>{% endif %}{% endif %}
+      {%- if m.faction %} {% if m.link and m.faction_tag %}<a href="{{ roster.link }}?tag={{ m.faction_tag|urlencode }}{{ roster.sort_suffix }}" class="faction {{ m.faction }}">{{ m.faction }}</a>{% else %}<span class="faction {{ m.faction }}">{{ m.faction }}</span>{% endif %}{% endif %}
       {%- if m.level_gain is not none %} <span class="gain" title="Levels gained in the last 7 days">+{{ m.level_gain }} level{% if m.level_gain != 1 %}s{% endif %} this week</span>{% endif %}
     </p>
     {% endif %}
@@ -35,10 +37,12 @@
     {% if not roster.editable %}
     <span class="chip tag{{ c.class }}" style="{{ c.style }}">{{ c.label }}</span>
     {% else %}
-    <form method="post" action="{{ base }}/characters/{{ m.id }}/tags/{{ c.slug }}" class="chip tag{{ c.class }}" style="{{ c.style }}"
-      hx-post="{{ base }}/characters/{{ m.id }}/tags/{{ c.slug }}" hx-disabled-elt="find button">{{ csrf_field() }}
+    {#- `urlencode` leaves slashes. #}
+    {%- set this_tag = this ~ "/tags/" ~ c.key|urlencode|replace("/", "%2F") %}
+    <form method="post" action="{{ this_tag }}" class="chip tag{{ c.class }}" style="{{ c.style }}"
+      hx-post="{{ this_tag }}" hx-disabled-elt="find button">{{ csrf_field() }}
       <input type="hidden" name="_method" value="delete">
-      <a href="{{ roster.base }}?tag={{ c.slug }}{{ roster.sort_suffix }}">{{ c.label }}</a>
+      <a href="{{ roster.link }}?tag={{ c.key|urlencode }}{{ roster.sort_suffix }}">{{ c.label }}</a>
       <button type="submit" class="x" aria-label="Remove tag {{ c.label }}">×</button>
     </form>
     {% endif %}
@@ -92,8 +96,8 @@
 
       {% if roster.editable %}
       {%- if m.unresolved %}
-      <form method="post" action="{{ base }}/characters/{{ m.id }}" class="fix-name row"
-        hx-post="{{ base }}/characters/{{ m.id }}" hx-disabled-elt="find button">{{ csrf_field() }}
+      <form method="post" action="{{ this }}" class="fix-name row"
+        hx-post="{{ this }}" hx-disabled-elt="find button">{{ csrf_field() }}
         <input type="hidden" name="_method" value="put"><input type="hidden" name="_form" value="name-{{ m.id }}">
         <label class="grow"><span class="fix-label">Fix the name; the tags stay</span>
           <input name="character" placeholder="Name-Surname" autocomplete="off" required
@@ -107,8 +111,8 @@
       {%- endif %}
       {%- endif %}
       <div class="manage">
-        <form method="post" action="{{ base }}/characters/{{ m.id }}/tags" class="add-tag"
-          hx-post="{{ base }}/characters/{{ m.id }}/tags">{{ csrf_field() }}
+        <form method="post" action="{{ this }}/tags" class="add-tag"
+          hx-post="{{ this }}/tags">{{ csrf_field() }}
           <input type="hidden" name="_form" value="tags-{{ m.id }}">
           <input name="tags" placeholder="Add tags, comma-separated" aria-label="Add tags to {{ m.name }}" autocomplete="off" required
             {%- if tags_error %} value="{{ session("rejected_tags") }}" aria-invalid="true" aria-describedby="tags-error-{{ m.id }}" autofocus{% endif %}>
@@ -118,13 +122,13 @@
         </form>
         <div class="actions">
           {% if roster.armory_enabled %}
-          <form method="post" action="{{ base }}/characters/{{ m.id }}/lookups"
-            hx-post="{{ base }}/characters/{{ m.id }}/lookups" hx-disabled-elt="find button">{{ csrf_field() }}
+          <form method="post" action="{{ this }}/lookups"
+            hx-post="{{ this }}/lookups" hx-disabled-elt="find button">{{ csrf_field() }}
             <button type="submit" class="quiet" title="{% if m.checked %}checked {{ m.checked }}{% endif %}">Refresh</button>
           </form>
           {% endif %}
-          <form method="post" action="{{ base }}/characters/{{ m.id }}"
-            hx-post="{{ base }}/characters/{{ m.id }}" hx-disabled-elt="find button"
+          <form method="post" action="{{ this }}"
+            hx-post="{{ this }}" hx-disabled-elt="find button"
             hx-confirm="Remove {{ m.name }} {{ m.surname }} from the squad?">{{ csrf_field() }}
             <input type="hidden" name="_method" value="delete">
             <button type="submit" class="quiet danger">Remove</button>

@@ -1,6 +1,9 @@
 //! The services zesquad calls: Battle.net and Discord.
 
-use laravel::config::Section;
+use std::num::NonZeroU32;
+
+use laravel::config::{Env, Section};
+use laravel::prelude::*;
 use laravel::time::ExactDuration;
 
 /// Battle.net's API and OAuth. Without an id and a secret, Armory lookups are off.
@@ -18,7 +21,7 @@ pub struct BattleNet {
     pub login: bool,
 
     /// How old a character's or guild's data may get before it's fetched again.
-    #[env("BATTLENET_REFRESH_MINUTES", minutes, default = 60)]
+    #[env(with = refresh_from_env, default = 60.minutes().into())]
     pub refresh: ExactDuration,
 
     /// One host for every region, instead of Battle.net's own; only tests set it.
@@ -28,6 +31,13 @@ pub struct BattleNet {
     /// Where `/token`, `/authorize` and `/userinfo` live; only tests change it.
     #[env("BATTLENET_OAUTH_URL", default = "https://oauth.battle.net")]
     pub oauth_url: String,
+}
+
+/// At least a minute: with none, everything would always be due.
+fn refresh_from_env(env: &Env) -> Option<ExactDuration> {
+    let minutes: NonZeroU32 = env.get("BATTLENET_REFRESH_MINUTES")?;
+
+    Some(i64::from(minutes.get()).minutes().into())
 }
 
 impl BattleNet {

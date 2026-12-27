@@ -3,6 +3,7 @@
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 
+use laravel::prelude::route;
 use serde::Serialize;
 use serde_json::{Value, json};
 use zesquad_core::archive::Utc;
@@ -13,7 +14,9 @@ use zesquad_core::items::icon_url;
 
 use super::CHANGES_DAYS;
 use super::member::item;
-use crate::models::{ArmoryCharacter, ArmoryRender, Character, History, Item};
+use crate::http::handlers::squads::characters::looks;
+use crate::links;
+use crate::models::{ArmoryCharacter, ArmoryRender, Character, History, Item, Squad};
 
 /// The most talent points a tree can hold: all 51 a level 60 character has.
 const TALENT_TREE_MAX: u64 = 51;
@@ -318,14 +321,14 @@ pub struct Look {
 }
 
 impl Look {
-    /// `character` is the link of the character's page.
-    pub fn new(render: &ArmoryRender, character: &str) -> Self {
+    pub fn new(render: &ArmoryRender, squad: &Squad, character: &Character) -> Self {
         let level = render.level.map(|level| format!("Level {level}"));
         let now = laravel::now().timestamp();
         let when = day(render.fetched_at.as_second(), now.as_second());
+        let look = format!("{}.png", render.id);
 
         Self {
-            url: format!("{character}/looks/{}.png", render.id),
+            url: links::to(route!(looks::show, squad, character, look)),
             caption: level
                 .into_iter()
                 .chain([when])

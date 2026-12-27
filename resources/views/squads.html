@@ -9,7 +9,7 @@
   <ul class="plain recent-list">
     {%- for s in mine.data %}
     <li class="row">
-      <a href="/s/{{ s.id }}" class="grow">{{ s.name }}</a>
+      <a href="{{ route("squads::show", s) }}" class="grow">{{ s.name }}</a>
       <span class="hint">{% if s.join.role == "owner" %}yours · {% endif %}{{ s.characters_count }} character{% if s.characters_count != 1 %}s{% endif %}</span>
     </li>
     {%- endfor %}
@@ -23,9 +23,9 @@
   <ul class="plain recent-list">
     {%- for s in recent %}
     <li class="row">
-      <a href="/s/{{ s.id }}" class="grow">{{ s.name }}</a>
+      <a href="{{ route("squads::show", s) }}" class="grow">{{ s.name }}</a>
       <span class="hint">{{ s.characters_count }} character{% if s.characters_count != 1 %}s{% endif %}</span>
-      <form method="post" action="/recent/{{ s.id }}">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
+      <form method="post" action="{{ route("recent::destroy", s) }}">{{ csrf_field() }}<input type="hidden" name="_method" value="delete">
         <button type="submit" class="quiet" title="Take it off this list; the squad itself stays">Forget</button>
       </form>
     </li>
@@ -58,10 +58,10 @@
   </p>
   {%- endif %}
   {%- if page.login and not page.user %}
-  <p><a href="{{ "/auth/login?next=" ~ page.here|urlencode }}" class="button">Log in with Battle.net to start a squad</a></p>
+  <p><a href="{{ route("login::create", next=page.here) }}" class="button">Log in with Battle.net to start a squad</a></p>
   {%- else %}
   {%- set picked_region = old("region", default_region) %}
-  <form method="post" action="/squads" class="row">{{ csrf_field() }}
+  <form method="post" action="{{ route("squads::store") }}" class="row">{{ csrf_field() }}
     <label class="grow">
       <span class="visually-hidden">Squad name</span>
       <input name="name" value="{{ old("name", "") }}" placeholder="Squad name, e.g. Thursday raiders" required maxlength="64"{% if not has_own %} autofocus{% endif %}>
@@ -69,7 +69,7 @@
     <label>
       <span class="visually-hidden">Region</span>
       <select name="region" title="Characters are looked up in this region">
-        {%- for id, name in regions|items %}
+        {%- for id, name in regions %}
         <option value="{{ id }}"{% if id == picked_region %} selected{% endif %}>{{ name }}</option>
         {%- endfor %}
       </select>
@@ -98,8 +98,9 @@
 {%- if public %}
 <section class="recent public-squads">
   <h2>Public squads</h2>
-  <form method="get" action="/squads" class="add row" role="search"
-    hx-get="/squads" hx-select="#public-list" hx-target="#public-list" hx-swap="outerHTML" hx-push-url="true"
+  {%- set squads = route("squads::index") %}
+  <form method="get" action="{{ squads }}" class="add row" role="search"
+    hx-get="{{ squads }}" hx-select="#public-list" hx-target="#public-list" hx-swap="outerHTML" hx-push-url="true"
     hx-trigger="input changed delay:300ms from:find input[name=q], submit">
     {%- if mine and mine.current_page > 1 %}
     <input type="hidden" name="mine" value="{{ mine.current_page }}">
@@ -121,8 +122,8 @@
   <ul class="plain recent-list">
     {%- for s in public.data %}
     <li class="row">
-      <a href="/s/{{ s.id }}" class="grow">{{ s.name }}</a>
-      <span class="hint">{{ s.characters_count }} character{% if s.characters_count != 1 %}s{% endif %} · {{ regions[s.region] }}</span>
+      <a href="{{ route("squads::show", s) }}" class="grow">{{ s.name }}</a>
+      <span class="hint">{{ s.characters_count }} character{% if s.characters_count != 1 %}s{% endif %} · {% for id, name in regions if id == s.region %}{{ name }}{% endfor %}</span>
     </li>
     {%- endfor %}
   </ul>

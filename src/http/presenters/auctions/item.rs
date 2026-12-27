@@ -14,9 +14,12 @@ use super::charts::{HoursChart, ItemChart, hours_chart, item_chart};
 use super::crafting::{Crafting, crafting};
 use super::prices::{Lead, PriceSearch, price_search};
 use super::selling::{Listed, selling};
-use super::{Choice, Coins, Filter, PRICE_DAYS, overview_href, overview_region, sold_a_day};
+use super::{
+    Choice, Coins, Fields, Filter, PRICE_DAYS, item_link, overview_href, overview_region,
+    sold_a_day,
+};
 use crate::http::presenters::ago;
-use crate::links::urlencode;
+use crate::links;
 use crate::models::{
     AuctionHistory, AuctionHours, AuctionHouse, AuctionListings, AuctionSnapshot, Item,
 };
@@ -74,7 +77,7 @@ struct ItemHead {
     place: String,
     /// The page's choices (region, house, candles, clock), sent with a search so emptying it
     /// comes back to the same view.
-    keep: Vec<(&'static str, String)>,
+    keep: Fields,
     /// What was searched for; empty when nothing was.
     query: String,
     /// The overview the crumbs lead back to: the item's region, filtered as it was opened.
@@ -163,17 +166,17 @@ impl Clock {
 /// The item page's link for a house and resolution, and the clock its hours are read on when
 /// one was picked.
 pub fn item_href(item: u32, house: House, res: Resolution, zone: Option<&Zone>) -> String {
-    let mut href = format!(
-        "/auctions/items/{item}?region={}&house={}&res={}",
-        house.region.as_str(),
-        house.id,
-        res.slug()
-    );
-    if let Some(z) = zone {
-        href.push_str("&tz=");
-        href.push_str(&urlencode(z.slug()));
-    }
-    href
+    item_link(item, item_fields(house, res, zone))
+}
+
+/// The fields of [`item_href`]'s query.
+fn item_fields(house: House, res: Resolution, zone: Option<&Zone>) -> Fields {
+    links::given([
+        ("region", Some(house.region.as_str().to_owned())),
+        ("house", Some(house.id.to_string())),
+        ("res", Some(res.slug().to_owned())),
+        ("tz", zone.map(|z| z.slug().to_owned())),
+    ])
 }
 
 /// An item's page, or a search from it.
@@ -200,14 +203,12 @@ impl ItemView {
         };
         let clock = Clock::new(query.tz.as_deref(), browser, house.region);
         let search = query.q.as_deref().and_then(items::search);
-        let head = ItemHead {
-            back: overview_href(house.region, scope),
-            ..item_head(
-                item,
-                (house, res, clock.picked.as_ref()),
-                search.clone().unwrap_or_default(),
-            )
-        };
+        let head = item_head(
+            item,
+            (house, res, clock.picked.as_ref()),
+            search.clone().unwrap_or_default(),
+            overview_href(house.region, scope),
+        );
 
         if let Some(query) = search {
             let found = item_search(&head, (query, house), now).await?;
@@ -331,8 +332,12 @@ async fn item_search(
     (query, house): (String, House),
     now: i64,
 ) -> laravel::Result<PriceSearch> {
-    let here = &head.here;
-    let href = |q: &str| format!("{here}&q={}", urlencode(q));
+    let href = |q: &str| {
+        let mut fields = head.keep.clone();
+        fields.push(("q", q.to_owned()));
+
+        item_link(head.id, fields)
+    };
     price_search((query, Lead::house(house)), (head.back.clone(), href), now).await
 }
 
@@ -403,26 +408,14 @@ impl Preview {
 }
 
 /// The top of `item`'s page, on `house` with `res` and the clock picked, and what was
-/// searched for from it.
+/// searched for from it; `back` is the overview it came from.
 fn item_head(
     item: &Item,
     (house, res, picked): (House, Resolution, Option<&Zone>),
     query: String,
+    back: String,
 ) -> ItemHead {
     let id = item.id;
-    let keep: Vec<(&'static str, String)> = [
-        ("region", Some(house.region.as_str().to_owned())),
-        ("house", Some(house.id.to_string())),
-        ("res", Some(res.slug().to_owned())),
-        ("tz", picked.map(|z| z.slug().to_owned())),
-    ]
-    .into_iter()
-    .filter_map(|(k, v)| Some((k, v?)))
-    .collect();
-    let params: Vec<String> = keep
-        .iter()
-        .map(|(k, v)| format!("{k}={}", urlencode(v)))
-        .collect();
 
     ItemHead {
         id,
@@ -432,10 +425,10 @@ fn item_head(
         vendor: item.sell_price.map(Coins::of),
         wowhead: format!("{}{id}", zesquad_core::armory::WOWHEAD_ITEM),
         place: format!("{} · {}", house.region.name(), house.label()),
-        here: format!("/auctions/items/{id}?{}", params.join("&")),
-        keep,
+        here: item_href(id, house, res, picked),
+        keep: item_fields(house, res, picked),
         query,
-        back: "/auctions".to_owned(),
+        back,
     }
 }
 

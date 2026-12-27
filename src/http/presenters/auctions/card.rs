@@ -1,5 +1,6 @@
 //! An item's link-preview card.
 
+use laravel::prelude::route;
 use laravel::task;
 use zesquad_core::auctions::{self, House, ItemPrices, Money};
 use zesquad_core::sales::{self, Sales};
@@ -8,15 +9,19 @@ use zesquad_core::time_of_day::Zone;
 use zesquad_core::{card, market};
 
 use super::{PRICE_DAYS, sold_a_day};
+use crate::http::handlers::auctions::item_cards;
+use crate::links;
 use crate::models::{AuctionHouse, Item, PricePoint};
 
 /// Item `id`'s card in `house` as of its snapshot at `at` (0 when it's in none).
 pub fn item_card_path(id: u32, house: House, at: i64) -> String {
-    format!(
-        "/auctions/items/{id}/card.png?region={}&house={}&at={at}",
-        house.region.as_str(),
-        house.id
-    )
+    links::to(route!(
+        item_cards::show,
+        item = id,
+        region = house.region.as_str(),
+        house = house.id,
+        at = at
+    ))
 }
 
 /// `item`'s card in `house`, whose latest prices of it are `latest`.

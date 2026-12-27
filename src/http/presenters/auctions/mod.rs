@@ -15,6 +15,8 @@ mod selling;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 
+use laravel::prelude::route;
+use laravel::url;
 use serde::{Serialize, Serializer};
 use zesquad_core::Region;
 use zesquad_core::auctions::{self, House, Money, Scope};
@@ -24,7 +26,10 @@ use zesquad_core::market;
 use zesquad_core::sales::{self, Sales};
 
 use super::ago;
+use crate::http::handlers::auctions as pages;
+use crate::links;
 use crate::models::Item;
+use sections::Section;
 
 pub use card::ItemCard;
 pub use item::{ItemQuery, ItemView, TZ_COOKIE};
@@ -109,36 +114,28 @@ struct Choice {
     on: bool,
 }
 
-/// The overview's link for `region` and `scope`; a filter left at all is left out.
+/// What a link's query or a form's hidden fields say, by name.
+type Fields = Vec<(&'static str, String)>;
+
+/// The overview's link for `region` and `scope`.
 fn overview_href(region: Region, scope: Scope) -> String {
-    format!("/auctions?{}", scope_query(region, scope))
+    Section::Overview.href(scope_fields(region, scope))
 }
 
-/// `region` and `scope` as a link's query: `region=eu&faction=horde&ruleset=pvp`, what doesn't
-/// narrow it left out.
-fn scope_query(region: Region, scope: Scope) -> String {
-    let mut query = format!("region={}", region.as_str());
-    if let Some(f) = scope.faction {
-        query.push_str("&faction=");
-        query.push_str(f.slug());
-    }
-    if let Some(p) = scope.pool {
-        query.push_str("&ruleset=");
-        query.push_str(p.slug());
-    }
-    query
-}
-
-/// `region` and `scope` as the fields of a form: what [`scope_query`] puts in a link.
-fn scope_fields(region: Region, scope: Scope) -> Vec<(&'static str, String)> {
-    [
+/// `region` and `scope` as a link or a form sends them, what doesn't narrow it left out.
+fn scope_fields(region: Region, scope: Scope) -> Fields {
+    links::given([
         ("region", Some(region.as_str().to_owned())),
         ("faction", scope.faction.map(|f| f.slug().to_owned())),
         ("ruleset", scope.pool.map(|p| p.slug().to_owned())),
-    ]
-    .into_iter()
-    .filter_map(|(k, v)| Some((k, v?)))
-    .collect()
+    ])
+}
+
+/// The link to `item`'s page with these fields in its query.
+fn item_link(item: u32, mut fields: Fields) -> String {
+    fields.push(("item", item.to_string()));
+
+    links::to(url::route(pages::items::show, fields))
 }
 
 /// Where an overview row's item page opens, so it shows what the row was about.
@@ -153,22 +150,20 @@ enum Opens {
 impl Opens {
     fn href(self, item: u32) -> String {
         match self {
-            Self::House(h) => format!(
-                "/auctions/items/{item}?region={}&house={}",
-                h.region.as_str(),
-                h.id
-            ),
-            Self::Scope(region, scope) => {
-                format!("/auctions/items/{item}?{}", scope_query(region, scope))
-            }
+            Self::House(h) => links::to(route!(
+                pages::items::show,
+                item = item,
+                region = h.region.as_str(),
+                house = h.id
+            )),
+            Self::Scope(region, scope) => item_link(item, scope_fields(region, scope)),
         }
     }
 }
 
-/// The filters of the auction page at `path`, with `region` and `scope` picked.
-fn scope_filters(path: &str, region: Region, scope: Scope) -> Vec<Filter> {
+/// The overview's filters, with `region` and `scope` picked.
+fn scope_filters(region: Region, scope: Scope) -> Vec<Filter> {
     use auctions::{Faction, Pool};
-    let overview_href = |region, scope| format!("{path}?{}", scope_query(region, scope));
     let regions = auctions::REGIONS
         .into_iter()
         .map(|r| Choice {

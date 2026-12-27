@@ -14,7 +14,7 @@ pub async fn show(
     request: Request,
 ) -> laravel::Result<View> {
     let browser = request.cookie(TZ_COOKIE);
-    let clock = (site.region()?, browser.as_deref());
+    let clock = (site.region, browser.as_deref());
 
     Ok(match ItemView::load(&item, query, clock).await? {
         ItemView::Page(page) => view("auction_item", page),

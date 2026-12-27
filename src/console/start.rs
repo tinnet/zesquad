@@ -23,6 +23,8 @@ pub async fn start(app: &Application, console: &mut Console) -> laravel::Result<
         ));
     }
 
+    crate::config::warn_of_gaps();
+    crate::config::database::create_folder()?;
     laravel::db::migrate().await?;
 
     let (serving, served) = watch::channel(());

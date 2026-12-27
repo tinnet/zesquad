@@ -1,11 +1,13 @@
 use laravel::Application;
 use laravel::foundation::ApplicationBuilder;
 use laravel::http::layer;
+use laravel::http::middleware::TokenMismatch;
 use laravel::prelude::*;
 use laravel::rate_limit::TooManyAttempts;
 use laravel::session::csrf_field;
 use laravel::view::Html;
-use laravel::view::minijinja::Value;
+use laravel::view::minijinja::value::{Rest, Value};
+use laravel::view::minijinja::{self, Environment, State};
 use tower_http::compression::CompressionLayer;
 use zesquad_core::limit::wait_text;
 
@@ -13,11 +15,12 @@ use crate::config::limits::Limits;
 use crate::config::services::BattleNet;
 use crate::config::site::Site;
 use crate::http::middleware::{
-    Page, cache_assets, drop_cookies_when_public, plain_cookies, require_password, share_page,
+    Page, answer_health_checks, cache_assets, drop_cookies_when_public, follow_app_url,
+    plain_cookies, require_password, share_page,
 };
 use crate::models::Users;
 use crate::services::battlenet_login::BattleNetLogin;
-use crate::{routes, version};
+use crate::{links, routes, version};
 
 laravel::db::migrations!(fn migrations = "database/migrations");
 
@@ -42,8 +45,7 @@ pub fn configure() -> ApplicationBuilder {
 
             routing
                 .web(move |route| routes::web::routes(route, &limits))
-                .routes(routes::visitor::routes)
-                .health("/healthz");
+                .routes(routes::visitor::routes);
             routing.web(move |route| routes::accounts::routes(route, &limits));
             if battlenet.is_enabled() {
                 routing.routes(routes::guilds::routes);
@@ -52,6 +54,8 @@ pub fn configure() -> ApplicationBuilder {
         .with_middleware(|middleware, config| {
             middleware
                 .trust_proxies(&config.section::<Site>().trusted_proxies)
+                .prepend(follow_app_url)
+                .prepend(answer_health_checks)
                 .replace(plain_cookies())
                 .append(layer(CompressionLayer::new()))
                 .append(cache_assets)
@@ -66,6 +70,9 @@ pub fn configure() -> ApplicationBuilder {
                 let page = view("errors.429", data! { wait => wait_text(seconds) });
 
                 Some((status, page).with_header("retry-after", seconds))
+            });
+            errors.render(|_: &TokenMismatch, _, status| {
+                Some((status, view("errors.form_expired", data! {})))
             });
             // htmx doesn't swap a 403 or 404, but it does follow HX-Refresh on a 200: the reload
             // shows the page as it is now (their session or membership ended, or someone else
@@ -85,11 +92,28 @@ pub fn configure() -> ApplicationBuilder {
             views.share("page", Page::default());
             // Forms carry a token when there's a session to check it with (see `resume_session`).
             views.minijinja(|environment| {
+                link_without_host(environment);
                 environment.add_function("csrf_field", || {
                     Value::from_safe_string(csrf_field().map_or_default(Html::into_string))
                 });
             });
         })
+}
+
+/// Makes the views' `route(..)` leave out scheme and host (see [`links::relative`] for why).
+fn link_without_host(environment: &mut Environment<'_>) {
+    let route = environment
+        .globals()
+        .find_map(|(name, function)| (name == "route").then_some(function));
+    let Some(route) = route else {
+        return;
+    };
+
+    environment.add_function("route", move |state: &State, arguments: Rest<Value>| {
+        let url = route.call(state, &arguments)?;
+
+        Ok::<_, minijinja::Error>(links::relative(url.as_str().unwrap_or_default()))
+    });
 }
 
 pub fn create() -> Application {

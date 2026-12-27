@@ -2,6 +2,7 @@ use laravel::http::{Method, Next, Redirect, Request, Response, StatusCode, middl
 use laravel::prelude::*;
 use zesquad_core::redirect::safe_next;
 
+use crate::http::handlers::password;
 use crate::links;
 use crate::services::site_password::SitePassword;
 
@@ -17,7 +18,7 @@ pub async fn require_password(
         return Ok(next.run(request).await);
     }
 
-    let login = links::password(&return_to(&request));
+    let login = links::to(route!(password::create, next = return_to(&request)));
     if is_htmx(&request) {
         // htmx would swap a redirect's target into the page. It only acts on the header of
         // responses it processes, so 200 is the safe choice.

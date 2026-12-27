@@ -14,4 +14,5 @@ mod guilds;
 mod pages;
 mod queries;
 mod queue;
+mod serving;
 mod squads;

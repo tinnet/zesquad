@@ -7,10 +7,10 @@ use serde::Serialize;
 use zesquad_core::auctions::{self, House, ItemPrices};
 use zesquad_core::items::{self, Material, Origin};
 
-use super::{Body, Section, SectionPage, Visit, house_choices, only};
+use super::{Body, Section, SectionPage, Visit, house_choices, only, sorted};
 use crate::http::presenters::auctions::prices::{HousePrices, Lead, RegionPrices, region_prices};
 use crate::http::presenters::auctions::{
-    Choice, Filter, Hint, Opens, PRICE_DAYS, docs, freshness, scope_query,
+    Choice, Filter, Hint, Opens, PRICE_DAYS, docs, freshness, scope_fields,
 };
 use crate::models::{AuctionHouse, Item};
 
@@ -31,11 +31,11 @@ impl Sort {
         }
     }
 
-    /// Its links' query, after the house's: empty for the default.
-    fn query(self) -> &'static str {
+    /// As links say it; `None` for the default.
+    fn slug(self) -> Option<&'static str> {
         match self {
-            Self::Level => "",
-            Self::Price => "&sort=price",
+            Self::Level => None,
+            Self::Price => Some("price"),
         }
     }
 }
@@ -128,20 +128,17 @@ pub async fn page(material: Material, visit: &Visit) -> laravel::Result<SectionP
             format!("No {name} is on sale in the {house} house right now.")
         }
     });
-    page.filters = house_choices(page.on, house, sort.query());
-    let sorted = |label: &'static str, by: Sort| Choice {
+    page.filters = house_choices(page.on, house, sort.slug());
+    let choice = |label: &'static str, by: Sort| Choice {
         label: label.to_owned(),
-        href: format!(
-            "{}?{}{}",
-            page.on.path(),
-            scope_query(house.region, only(house)),
-            by.query()
-        ),
+        href: page
+            .on
+            .href(sorted(scope_fields(house.region, only(house)), by.slug())),
         on: sort == by,
     };
     page.filters.push(Filter {
         label: "Sort",
-        choices: vec![sorted("Level", Sort::Level), sorted("Price", Sort::Price)],
+        choices: vec![choice("Level", Sort::Level), choice("Price", Sort::Price)],
     });
     if looking_up {
         page.pending = Some(format!(

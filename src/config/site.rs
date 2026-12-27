@@ -1,4 +1,5 @@
 use laravel::config::Section;
+use zesquad_core::Region;
 
 /// zesquad's own settings.
 #[derive(Clone, Section)]
@@ -8,8 +9,8 @@ pub struct Site {
     pub password: Option<String>,
 
     /// Region new squads start in (eu, us or tw).
-    #[env("SITE_REGION", default = "eu")]
-    pub region: String,
+    #[env("SITE_REGION", default = Region::Eu)]
+    pub region: Region,
 
     /// The reverse proxies whose `X-Forwarded-*` headers are believed, as networks, or `*` for
     /// whatever connects. Without a proxy, leave it empty: clients could claim any address.
@@ -25,10 +26,5 @@ impl Site {
     /// The shared password, when one is set.
     pub fn password(&self) -> Option<&str> {
         self.password.as_deref().filter(|p| !p.is_empty())
-    }
-
-    /// The region new squads start in.
-    pub fn region(&self) -> laravel::Result<zesquad_core::Region> {
-        Ok(self.region.parse()?)
     }
 }

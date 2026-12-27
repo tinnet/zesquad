@@ -10,8 +10,8 @@
   {%- endif %}
 {%- endblock %}
 {% block card %}
-  {%- if card_path %}
-  {{- cards.meta(page.origin ~ card_path if page.origin else none, card_alt) }}
+  {%- if card_version %}
+  {{- cards.meta(page.origin ~ route("squads::card::show", squad, v=card_version) if page.origin else none, card_alt) }}
   {%- else %}
   {{- super() }}
   {%- endif %}
@@ -22,15 +22,15 @@
     <h1 class="squad-name grow">{{ squad.name }}</h1>
     {%- if not private %}
     {#- The page's own address is the link; without script, the address bar has it. #}
-    <button type="button" class="quiet copy-link" data-copy-text="{{ page.origin|default("", true) }}{{ path }}" hidden>Copy link</button>
+    <button type="button" class="quiet copy-link" data-copy-text="{{ page.origin|default("", true) }}{{ route("squads::show", squad) }}" hidden>Copy link</button>
     {%- endif %}
     {%- if can.settings %}
-    <a href="{{ path }}/settings" class="settings-link">Settings</a>
+    <a href="{{ route("settings::edit", squad) }}" class="settings-link">Settings</a>
     {%- endif %}
   </div>
   <p class="hint">Characters from {{ region_name }}.
     {%- if can.see_members %}
-    {%- if not private %} Anyone with this link can look.{% endif %} To let friends edit, send them the invite link from <a href="{{ path }}/settings">Settings</a>.
+    {%- if not private %} Anyone with this link can look.{% endif %} To let friends edit, send them the invite link from <a href="{{ route("settings::edit", squad) }}">Settings</a>.
     {%- elif can.edit %} Share this link with your squad: anyone who has it can see and edit the squad.
     {%- else %} Anyone with this link can look.
     {%- endif %}</p>

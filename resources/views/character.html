@@ -3,19 +3,19 @@
 {% block meta %}
   {#- A preview names the character only where it may name the squad. #}
   <meta property="og:title" content="{% if private %}zesquad{% else %}{{ m.name }} {{ m.surname }}{% endif %}">
-  {%- if card_path %}
+  {%- if card_version %}
   <meta property="og:description" content="{{ card_alt }}, in {{ squad.name }}.">
   {%- endif %}
 {%- endblock %}
 {% block card %}
-  {%- if card_path %}
-  {{- cards.meta(page.origin ~ card_path if page.origin else none, card_alt) }}
+  {%- if card_version %}
+  {{- cards.meta(page.origin ~ route("characters::card::show", squad, m.id, v=card_version) if page.origin else none, card_alt) }}
   {%- else %}
   {{- super() }}
   {%- endif %}
 {%- endblock %}
 {% block content %}
-<p class="crumbs"><a href="{{ squad_path }}">{{ squad.name }}</a> › {{ m.name }} {{ m.surname }}</p>
+<p class="crumbs"><a href="{{ route("squads::show", squad) }}">{{ squad.name }}</a> › {{ m.name }} {{ m.surname }}</p>
 
 <section class="char-head class-{{ m.class_key }}">
   <span class="portrait big">{% if m.avatar_url %}<img src="{{ m.avatar_url }}" alt="" width="72" height="72">{% endif %}</span>
@@ -37,7 +37,7 @@
     </p>
     {% endif %}
     {% if m.status == "not_found" %}
-    <p class="line status">Not on the Armory: check the spelling, or log the character out once so Battle.net publishes it. A misspelled one can be removed on <a href="{{ squad_path }}">{{ squad.name }}</a> and added again.</p>
+    <p class="line status">Not on the Armory: check the spelling, or log the character out once so Battle.net publishes it. A misspelled one can be removed on <a href="{{ route("squads::show", squad) }}">{{ squad.name }}</a> and added again.</p>
     {% elif m.status == "failed" %}
     <p class="line status">Couldn't reach the Armory{% if m.checked %} ({{ m.checked }}){% endif %}{% if m.has_profile %}, so this is what it said before{% endif %}; trying again soon.</p>
     {% elif m.status == "pending" %}
@@ -46,14 +46,14 @@
       <p class="line sub">
       {{- freshness }}{% if freshness and m.armory_link %} · {% endif %}
       {%- if m.armory_link %}<a href="{{ m.armory_link }}" class="armory" target="_blank" rel="external noopener" title="This character on Blizzard's Armory">Armory<span aria-hidden="true"> ↗</span></a>{% endif %}
-      {%- if not private %}<button type="button" class="quiet copy-link" data-copy-text="{{ page.origin|default("", true) }}{{ path }}" hidden>Copy link</button>{% endif -%}
+      {%- if not private %}<button type="button" class="quiet copy-link" data-copy-text="{{ page.origin|default("", true) }}{{ m.link }}" hidden>Copy link</button>{% endif -%}
     </p>
     {%- if not private %}<script src="/js/share.js?v={{ asset_version }}" defer></script>{% endif %}
     {%- set typed = m.typed_tags %}
     {%- if typed %}
     <div class="tags head-tags">
       {%- for c in typed %}
-      <a href="{{ squad_path }}?tag={{ c.slug }}" class="chip{{ c.class }}" style="{{ c.style }}">{{ c.label }}</a>
+      <a href="{{ route("squads::show", squad, tag=c.key) }}" class="chip{{ c.class }}" style="{{ c.style }}">{{ c.label }}</a>
       {%- endfor %}
     </div>
     {%- endif %}

@@ -30,7 +30,7 @@ pub async fn index(
     site: Section<Site>,
     request: Request,
 ) -> laravel::Result<View> {
-    let picked = (site.region()?, remembered(&request));
+    let picked = (site.region, remembered(&request));
 
     Ok(view(
         "auctions",
@@ -49,7 +49,7 @@ fn remembered(request: &Request) -> Option<House> {
 
 /// The page beside the overview that `request` asks for with `query`.
 fn visit(query: ScopeQuery, site: &Site, request: &Request) -> laravel::Result<Visit> {
-    Visit::new(query, remembered(request), site.region()?)
+    Visit::new(query, remembered(request), site.region)
 }
 
 /// Such a page, remembering its house when the link picked it.

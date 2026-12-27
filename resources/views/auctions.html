@@ -59,8 +59,9 @@
 <p class="hint">Price collection is off. Set <code>AUCTIONS_ENABLED=true</code> (with the Battle.net credentials) to start it; what was collected before is shown below.</p>
 {%- endif %}
 
-<form id="auction-search" method="get" action="/auctions" class="add row" role="search"
-  hx-get="/auctions" hx-select="#prices" hx-target="#prices" hx-swap="outerHTML" hx-push-url="true"
+{%- set auctions = route("auctions::index") %}
+<form id="auction-search" method="get" action="{{ auctions }}" class="add row" role="search"
+  hx-get="{{ auctions }}" hx-select="#prices" hx-target="#prices" hx-swap="outerHTML" hx-push-url="true"
   hx-trigger="input changed delay:300ms from:find input[name=q], submit">
   <label class="grow">
     <span class="visually-hidden">Search items</span>

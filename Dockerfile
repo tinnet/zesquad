@@ -12,6 +12,7 @@ COPY --chmod=0755 dist/linux-${TARGETARCH}/zesquad /zesquad
 ENV SERVER_HOST=0.0.0.0 \
     SERVER_PORT=8080 \
     DATABASE_URL="sqlite:///data/zesquad.db?mode=rwc&journal_mode=wal&synchronous=normal&busy_timeout=5000" \
+    AUCTIONS_ARCHIVE_DIR=/data/archive \
     LOG_FORMAT=json
 # The database directory, owned by distroless's nonroot user (65532). Docker initialises a new
 # volume from it, so the app can create its database there; without it the volume is root's.

@@ -65,7 +65,7 @@ Environment variables (a `.env` file in the working directory is read too; see
 | `BATTLENET_REFRESH_MINUTES`     | `60`                 | how often a character's details are refreshed |
 | `SITE_REGION`                   | `eu`                 | region new squads start in: `eu`, `us`, `tw` |
 | `SITE_PASSWORD`                 |                      | shared password for the whole site; empty: none |
-| `TRUSTED_PROXIES`               |                      | behind a reverse proxy, its networks (`10.0.0.0/8,…`), or `*` for whatever connects: whose `X-Forwarded-*` headers to believe, for the rate limits and HTTPS. Without a proxy leave it empty, or clients could pick their address. Behind a proxy without it, all clients share one set of limits |
+| `TRUSTED_PROXIES`               |                      | behind a reverse proxy, its networks (`10.0.0.0/8,…`), or `*` for whatever connects: whose `X-Forwarded-*` headers to believe, for the rate limits (for HTTPS an `https` `APP_URL` is enough). Without a proxy leave it empty, or clients could pick their address. Behind a proxy without it, all clients share one set of limits |
 | `SERVER_HOST`                   | `127.0.0.1`          | address to listen on (`0.0.0.0` in Docker) |
 | `SERVER_PORT`                   | `8000`               | port to listen on (`8080` in Docker) |
 | `DATABASE_URL`                  | `storage/zesquad.db` | SQLite file, created if missing, as `sqlite:///path/zesquad.db?mode=rwc&journal_mode=wal&synchronous=normal&busy_timeout=5000` (in Docker `/data/zesquad.db`) |
@@ -73,7 +73,7 @@ Environment variables (a `.env` file in the working directory is read too; see
 | `QUEUE_CONNECTION`, `CACHE_STORE` | `database`         | where background jobs wait, and locks and limits are kept; the default survives restarts |
 | `AUCTIONS_ENABLED`              | `false`              | follow auction house prices (EU, US) |
 | `AUCTIONS_ARCHIVE`              | `false`              | keep every auction dump (zstd) |
-| `AUCTIONS_ARCHIVE_DIR`          | `storage/archive`    | the folder they're kept in |
+| `AUCTIONS_ARCHIVE_DIR`          | `storage/archive`    | the folder they're kept in (in Docker `/data/archive`) |
 | `AWS_BUCKET`                    |                      | upload them to this S3-compatible bucket instead |
 | `AWS_ENDPOINT`                  |                      | the bucket's service, when it isn't AWS; `AWS_USE_PATH_STYLE_ENDPOINT=true` for `https://ENDPOINT/BUCKET` |
 | `AWS_PREFIX`                    |                      | folder in the bucket |
@@ -81,12 +81,15 @@ Environment variables (a `.env` file in the working directory is read too; see
 | `AWS_ACCESS_KEY_ID`             |                      | the bucket's access key id |
 | `AWS_SECRET_ACCESS_KEY`         |                      | the bucket's secret access key |
 | `LOG_FORMAT`                    | `text`               | `json` logs JSON lines (the default in Docker) |
-| `LOG_LEVEL`                     | `info`               | log level, e.g. `info,zesquad=debug` |
+| `LOG_LEVEL`                     | `info`               | log level, e.g. `info,app=debug` (`app` is zesquad's own code) |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`   |                      | send traces (each request with its path, and its queries: invite links are paths too, so only to a collector you trust) over OTLP/HTTP to a collector such as Honeycomb (`https://api.honeycomb.io`, or `https://api.eu1.honeycomb.io`); off when unset |
 | `OTEL_EXPORTER_OTLP_HEADERS`    |                      | headers for it, e.g. `x-honeycomb-team=<ingest key>`; the other standard `OTEL_*` variables apply too |
 
-Back up the database file (or the `/data` volume). `/healthz` answers 200 while the server is
-up; the image's health check uses `zesquad healthcheck`.
+Log lines written while a request is answered name its path, and invite links are paths too: give
+the log only to people who may open every squad.
+
+Back up the database file (or the `/data` volume). `/healthz` answers 200 while the database
+is readable, 503 when it isn't; the image's health check uses `zesquad healthcheck`.
 
 ## Development
 

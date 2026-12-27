@@ -1,8 +1,9 @@
 {#- A tag's colour on the settings page, `t`: the picker, the chip as it looks, and saving or
     going back to the default. htmx swaps the colours back in after the redirect. #}
+{%- set colour = route("tags::update", squad, t.key) %}
 <li>
-  <form method="post" action="{{ path }}/tags/{{ t.slug }}" class="row"
-    hx-post="{{ path }}/tags/{{ t.slug }}" hx-trigger="change, submit"
+  <form method="post" action="{{ colour }}" class="row"
+    hx-post="{{ colour }}" hx-trigger="change, submit"
     hx-target="#tag-colours" hx-select="#tag-colours" hx-swap="outerHTML">{{ csrf_field() }}<input type="hidden" name="_method" value="put">
     <input type="color" name="colour" value="{{ t.picker }}" aria-label="Colour for {{ t.label }}">
     <span class="chip{{ t.class }}" style="{{ t.style }}">{{ t.label }}</span>

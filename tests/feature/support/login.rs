@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use laravel::axum::extract::Query;
+use zesquad::http::handlers::login;
 
 use super::*;
 
@@ -15,7 +16,8 @@ pub async fn log_in(app: &Application, password: &str, next: &str) -> TestRespon
 
 /// Starts a login with Battle.net: what holds the login's session, and the `state` sent along.
 pub async fn start_login(app: &Application, next: &str) -> (TestResponse, String) {
-    let response = app.get(zesquad::links::login(next)).await;
+    let login = route!(login::create, next = next).unwrap();
+    let response = app.get(login).await;
     let state = sent_to_battle_net(&response);
 
     (response, state)

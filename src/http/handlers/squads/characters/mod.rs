@@ -13,7 +13,6 @@ use zesquad_core::{CharacterName, parse_tags};
 
 use crate::http::presenters::{CHANGES_DAYS, Look, Member, Sheet, Story};
 use crate::http::rules::parsed_by;
-use crate::links;
 use crate::models::{Character, Squad, User};
 use crate::policies::SquadPolicy;
 use crate::services::armory::look_up_soon;
@@ -62,10 +61,12 @@ pub async fn show(
     let sheet = Sheet::of(&character.armory, &member.profile, &story.new_items).await?;
     let renders = character.visible_renders().get().await?;
 
-    let path = links::character(&squad.id, &character.page_id);
-    let looks: Vec<Look> = renders.iter().map(|r| Look::new(r, &path)).collect();
+    let looks: Vec<Look> = renders
+        .iter()
+        .map(|render| Look::new(render, &squad, &character))
+        .collect();
     let card = member.card(&squad.name, None);
-    let version = (!squad.is_private())
+    let card_version = (!squad.is_private())
         .then(|| member.card_version(&squad.name, renders.first().map(|r| r.id)));
 
     Ok(view(
@@ -73,15 +74,13 @@ pub async fn show(
         data! {
             squad,
             private => squad.is_private(),
-            squad_path => links::squad(&squad.id),
             freshness => member.freshness(),
             m => member,
             sheet,
             story,
             looks,
-            card_path => version.map(|v| format!("{path}/card.png?v={v}")),
+            card_version,
             card_alt => format!("{}: {}", card.name, card.headline),
-            path,
             changes_days => CHANGES_DAYS,
         },
     ))

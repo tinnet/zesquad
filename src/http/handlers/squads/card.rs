@@ -25,10 +25,11 @@ pub async fn show(
     let roster = Roster::of(&squad, false, RosterView::default()).await?;
     let version = roster.card_version(&squad);
     if query.v.as_ref() != Some(&version) {
-        return Ok(cards::moved(format!(
-            "{}/card.png?v={version}",
-            links::squad(&squad.id)
-        )));
+        return Ok(cards::moved(links::to(route!(
+            show,
+            squad = &squad,
+            v = version
+        ))));
     }
 
     cards

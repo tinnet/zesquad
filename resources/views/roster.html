@@ -1,18 +1,18 @@
 {#- Its forms go back to the page they're on; htmx follows the redirect and swaps the roster in
     from there, with what went wrong or who was added. #}
-{%- set base = roster.base -%}
 {%- set error_on = "character" if error("character") else "tags" if error("tags") else none -%}
 <section id="roster" hx-target="#roster" hx-select="#roster" hx-swap="outerHTML"{% if roster.total > 0 %} class="has-members"{% endif %}
   {#- The poll swaps the whole section, so it waits while someone is typing into it or has a
       character's Details open, which the swap would close. Inputs inside Details count only
       through that: the name fix comes filled in. #}
-  {%- if roster.polling %} hx-get="{{ base }}/roster{{ roster.query }}"
+  {%- if roster.polling %} hx-get="{{ roster.poll_link }}"
     hx-trigger="every 3s [!this.querySelector('input:not([type=hidden]):focus, input:not([type=hidden]):not(:placeholder-shown):not(details *), details.more[open]')]"{% endif %}>
   {#- Adding: on a phone it goes below the characters, once there are some. #}
   <div class="adding">
   {%- if roster.editable %}
-  <form method="post" action="{{ base }}/characters" class="add row"
-    hx-post="{{ base }}/characters" hx-disabled-elt="find button">{{ csrf_field() }}
+  {%- set characters = route("characters::store", roster.squad_id) %}
+  <form method="post" action="{{ characters }}" class="add row"
+    hx-post="{{ characters }}" hx-disabled-elt="find button">{{ csrf_field() }}
     <label class="grow">
       <span class="visually-hidden">Character</span>
       <input name="character" value="{% if error_on %}{{ old("character", "") }}{% endif %}" placeholder="Name-Surname" required autocomplete="off"
@@ -40,11 +40,11 @@
       <nav class="filter-tags" aria-label="Filter by tag">
         <a href="{{ roster.all_link }}" class="chip{% if not roster.filter %} on{% endif %}">all</a>
         {%- for t in roster.typed_tags %}
-        <a href="{{ roster.base }}?tag={{ t.slug }}{{ roster.sort_suffix }}" class="chip{{ t.class }}{% if roster.filter == t.key %} on{% endif %}" style="{{ t.style }}">{{ t.label }}</a>
+        <a href="{{ roster.link }}?tag={{ t.key|urlencode }}{{ roster.sort_suffix }}" class="chip{{ t.class }}{% if roster.filter == t.key %} on{% endif %}" style="{{ t.style }}">{{ t.label }}</a>
         {%- endfor %}
       </nav>
       {%- if roster.editable %}
-      <a href="{{ base }}/settings#tag-colours" class="colours-link">Tag colours</a>
+      <a href="{{ route("settings::edit", roster.squad_id) }}#tag-colours" class="colours-link">Tag colours</a>
       {%- endif %}
     </div>
     {%- set groups = roster.groups %}
@@ -58,7 +58,7 @@
           <dt>{{ group.label }}</dt>
           <dd>
             {%- for t in group.tags %}
-            <a href="{{ roster.base }}?tag={{ t.slug }}{{ roster.sort_suffix }}" class="chip{{ t.class }}{% if roster.filter == t.key %} on{% endif %}" style="{{ t.style }}">{{ t.label }}</a>
+            <a href="{{ roster.link }}?tag={{ t.key|urlencode }}{{ roster.sort_suffix }}" class="chip{{ t.class }}{% if roster.filter == t.key %} on{% endif %}" style="{{ t.style }}">{{ t.label }}</a>
             {%- endfor %}
           </dd>
         </div>

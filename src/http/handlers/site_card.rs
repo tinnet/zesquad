@@ -20,10 +20,7 @@ pub async fn show(
 ) -> laravel::Result<Response> {
     let version = version::short();
     if query.v.as_deref() != Some(version) {
-        return Ok(cards::moved(format!(
-            "/card.png?v={}",
-            links::urlencode(version)
-        )));
+        return Ok(cards::moved(links::to(route!(show, v = version))));
     }
 
     cards

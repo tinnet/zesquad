@@ -1145,3 +1145,14 @@ async fn your_squads_are_paged_when_there_are_many(app: Application) {
         "{page}"
     );
 }
+
+#[laravel::test]
+async fn regions_are_offered_in_their_own_order(app: Application) {
+    let page = app.page("/squads").await;
+    let at = |region: Region| {
+        page.find(&format!("<option value=\"{}\"", region.as_str()))
+            .expect("the region is offered")
+    };
+
+    assert!(Region::ALL.map(at).is_sorted(), "{page}");
+}

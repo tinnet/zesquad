@@ -37,7 +37,7 @@
 <p class="empty">Not on the Armory: no guild is called that in {{ guild.region }}, or it was disbanded.</p>
 <p class="ways">Look for it in
   {%- for name, href in guild.elsewhere %}{% if not loop.first %}{% if loop.last %} or{% else %},{% endif %}{% endif %} <a href="{{ href }}">{{ name }}</a>{% endfor %},
-  or go back to <a href="/squads">your squads</a>.</p>
+  or go back to <a href="{{ route("squads::index") }}">your squads</a>.</p>
 {%- elif guild.status == "pending" %}
 {%- if not guild.answered %}<p class="empty">Looking up the guild on the Armory…</p>{% endif %}
 {%- elif guild.status == "failed" %}

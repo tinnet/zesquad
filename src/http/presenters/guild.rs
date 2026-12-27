@@ -1,11 +1,14 @@
+use laravel::prelude::route;
 use laravel::time::Timestamp;
+use laravel::url;
 use serde::Serialize;
 use zesquad_core::card::{self, GuildCard};
-use zesquad_core::guild::{self, Level, MAX_LEVEL, Member, Query, Sort};
+use zesquad_core::guild::{self, Level, MAX_LEVEL, Member, Query, Slug, Sort};
 use zesquad_core::refresh::Status;
 use zesquad_core::{Region, paging, tags};
 
 use super::{ago, digest};
+use crate::http::handlers::guilds;
 use crate::links;
 use crate::models::Guild;
 use crate::services::guild_rosters::GuildData;
@@ -115,7 +118,7 @@ impl GuildPage {
         let title = data.guild.name.clone();
 
         Self {
-            link: links::guild(region, slug),
+            link: guild_link(region, slug),
             guessed: title.is_none(),
             title: title.unwrap_or_else(|| slug.name_guess()),
             region: region.name(),
@@ -128,10 +131,15 @@ impl GuildPage {
             elsewhere: Region::ALL
                 .into_iter()
                 .filter(|r| *r != region)
-                .map(|r| (r.name(), links::guild(r, slug)))
+                .map(|r| (r.name(), guild_link(r, slug)))
                 .collect(),
             card: guild_card(guild, data).map(|shown| CardLink {
-                link: links::guild_card(region, slug, &digest(&card::guild(&shown))),
+                link: links::to(route!(
+                    guilds::card::show,
+                    region = region.as_str(),
+                    slug = slug.as_str(),
+                    v = digest(&card::guild(&shown))
+                )),
                 alt: format!("{}: {}", shown.name, shown.summary),
             }),
             roster: (!data.members.is_empty()).then(|| Roster::new(guild, &data.members, query)),
@@ -206,7 +214,7 @@ impl Roster {
         };
 
         Self {
-            kept: ask.kept(),
+            kept: filters(&query),
             classes: ask.classes(everyone),
             levels: Level::ALL.map(|level| ask.level(level)).into(),
             ranks: ask.ranks(everyone),
@@ -234,7 +242,17 @@ impl Ask<'_> {
         query.page = 1;
         change(&mut query);
 
-        links::guild_members(*self.guild.region, &self.guild.slug, &query)
+        let search = Some(&query.search).filter(|search| !search.is_empty());
+        let page = (query.page > 1).then(|| query.page.to_string());
+        let mut asked = links::given([
+            ("region", Some(self.guild.region.to_string())),
+            ("slug", Some(self.guild.slug.as_str().to_owned())),
+            ("q", search.cloned()),
+        ]);
+        asked.extend(filters(&query));
+        asked.extend(page.map(|page| ("page", page)));
+
+        links::to(url::route(guilds::show, asked))
     }
 
     fn class_link(&self, class: Option<&str>) -> String {
@@ -425,20 +443,6 @@ impl Ask<'_> {
         ways
     }
 
-    fn kept(&self) -> Vec<(&'static str, String)> {
-        let query = self.query;
-
-        [
-            query.class.clone().map(|class| ("class", class)),
-            (query.level != Level::All).then(|| ("level", query.level.as_str().to_owned())),
-            query.rank.map(|rank| ("rank", rank.to_string())),
-            (query.sort != Sort::default()).then(|| ("sort", query.sort.as_str().to_owned())),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
-    }
-
     /// `None` when everyone fits on one page.
     fn pager(&self, shown: &guild::Page) -> Option<Pager> {
         let (page, pages) = (shown.page, shown.pages);
@@ -459,6 +463,24 @@ impl Ask<'_> {
                 .collect(),
         })
     }
+}
+
+/// `query` but for its search and page, as a link or form sends it; what's the default is left
+/// out.
+fn filters(query: &Query) -> Vec<(&'static str, String)> {
+    let level = Some(query.level).filter(|level| *level != Level::All);
+    let sort = Some(query.sort).filter(|sort| *sort != Sort::default());
+
+    links::given([
+        ("class", query.class.clone()),
+        ("level", level.map(|level| level.as_str().to_owned())),
+        ("rank", query.rank.map(|rank| rank.to_string())),
+        ("sort", sort.map(|sort| sort.as_str().to_owned())),
+    ])
+}
+
+fn guild_link(region: Region, slug: &Slug) -> String {
+    links::to(route!(guilds::show, region.as_str(), slug.as_str()))
 }
 
 fn members(n: usize) -> String {

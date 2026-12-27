@@ -17,6 +17,7 @@ use zesquad_core::discord::{self as news, Message, Post, Webhook};
 use zesquad_core::render;
 
 use crate::config::services::Discord as Config;
+use crate::http::handlers::squads::{self, characters};
 use crate::links;
 use crate::models::{ArmoryCharacter, ArmoryRender, Character, Squad, StaleCard};
 
@@ -50,12 +51,16 @@ pub struct Render {
 impl Discord {
     /// The squad's page, for linking to from a message.
     pub fn squad_link(&self, squad_id: &str) -> String {
-        format!("{}{}", self.public_url, links::squad(squad_id))
+        let page = links::to(route!(squads::show, squad_id));
+
+        format!("{}{page}", self.public_url)
     }
 
     /// A squad's character's page, for linking a card's title to.
     pub fn character_link(&self, squad_id: &str, page_id: &str) -> String {
-        format!("{}{}", self.public_url, links::character(squad_id, page_id))
+        let page = links::to(route!(characters::show, squad_id, page_id));
+
+        format!("{}{page}", self.public_url)
     }
 
     /// Posts a message without a picture.

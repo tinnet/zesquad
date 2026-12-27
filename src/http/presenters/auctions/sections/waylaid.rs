@@ -5,10 +5,10 @@ use serde::Serialize;
 use zesquad_core::auctions::{self, House};
 use zesquad_core::waylaid;
 
-use super::{Body, Section, SectionPage, Visit, house_choices, only};
+use super::{Body, Section, SectionPage, Visit, house_choices, only, sorted};
 use crate::http::presenters::auctions::{
     Coins, Figure, Hint, Known, Opens, OverviewRow, PRICE_DAYS, docs, freshness, item_row,
-    scope_query,
+    scope_fields,
 };
 use crate::models::{AuctionHouse, Item};
 
@@ -35,14 +35,14 @@ impl CrateSort {
         }
     }
 
-    /// Its links' query, after the house's: empty for the default.
-    fn query(self) -> &'static str {
+    /// As links say it; `None` for the default.
+    fn slug(self) -> Option<&'static str> {
         match self {
-            Self::Crate => "&sort=crate",
-            Self::Empty => "&sort=empty",
-            Self::Bundle => "&sort=bundle",
-            Self::Found => "&sort=found",
-            Self::Bought => "",
+            Self::Crate => Some("crate"),
+            Self::Empty => Some("empty"),
+            Self::Bundle => Some("bundle"),
+            Self::Found => Some("found"),
+            Self::Bought => None,
         }
     }
 }
@@ -137,12 +137,7 @@ fn crate_row(c: &waylaid::Crate, f: &waylaid::Filling, known: &Known, house: Hou
 /// by it.
 fn crate_heads(sort: CrateSort, house: House) -> Vec<SortHead> {
     let href = |by: CrateSort| {
-        format!(
-            "{}?{}{}",
-            Section::Waylaid.path(),
-            scope_query(house.region, only(house)),
-            by.query()
-        )
+        Section::Waylaid.href(sorted(scope_fields(house.region, only(house)), by.slug()))
     };
     let head = |wide, phone, by: Option<CrateSort>| SortHead {
         wide,
@@ -229,6 +224,6 @@ pub async fn page(visit: &Visit) -> laravel::Result<SectionPage> {
     .explain(at.is_some(), |house| {
         format!("No Waylaid crates or their materials are on sale in the {house} house.")
     });
-    page.filters = house_choices(page.on, house, sort.query());
+    page.filters = house_choices(page.on, house, sort.slug());
     Ok(page)
 }
