@@ -17,7 +17,7 @@ const KEPT: usize = 64;
 const ICONS_KEPT: usize = 256;
 
 pub struct Cards {
-    fonts: Arc<usvg::fontdb::Database>,
+    fonts: usvg::FontdbResolver,
     kept: Mutex<VecDeque<(String, Arc<Vec<u8>>)>>,
     icons: Option<Icons>,
 }
@@ -54,7 +54,7 @@ impl Cards {
             None
         };
         Ok(Self {
-            fonts: Arc::new(fonts),
+            fonts: usvg::FontdbResolver::new(move || fonts),
             kept: Mutex::new(VecDeque::new()),
             icons,
         })
@@ -82,7 +82,7 @@ impl Cards {
         svg: &str,
         icon: Option<Arc<Vec<u8>>>,
     ) -> anyhow::Result<Arc<Vec<u8>>> {
-        let png = Arc::new(render(svg, self.fonts.clone(), icon)?);
+        let png = Arc::new(render(svg, &self.fonts, icon)?);
         self.keep(key, png.clone());
         Ok(png)
     }
@@ -149,15 +149,17 @@ pub fn png_size(png: &[u8]) -> Option<(u32, u32)> {
 /// JPEG icon or a character's PNG render): the default resolver would read files the SVG names.
 fn render(
     svg: &str,
-    fonts: Arc<usvg::fontdb::Database>,
+    fonts: &usvg::FontdbResolver,
     icon: Option<Arc<Vec<u8>>>,
 ) -> anyhow::Result<Vec<u8>> {
     let options = usvg::Options {
-        fontdb: fonts,
         font_family: "Inter".to_owned(),
-        image_href_resolver: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _| None),
-            resolve_string: Box::new(move |href, _| {
+        ..usvg::Options::default()
+    };
+    let resolvers = usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_data: Box::new(|_, _, _, _| None),
+            resolve_string: Box::new(move |href, _, _| {
                 let icon = (href == card::ICON_HREF).then(|| icon.clone()).flatten()?;
                 Some(if icon.starts_with(b"\x89PNG") {
                     usvg::ImageKind::PNG(icon)
@@ -166,9 +168,9 @@ fn render(
                 })
             }),
         },
-        ..usvg::Options::default()
+        font: fonts,
     };
-    let tree = usvg::Tree::from_str(svg, &options)?;
+    let tree = usvg::Tree::from_str(svg, &options, &resolvers)?;
     let mut pixmap = tiny_skia::Pixmap::new(card::WIDTH, card::HEIGHT)
         .ok_or_else(|| anyhow::anyhow!("no room for a card"))?;
     resvg::render(&tree, tiny_skia::Transform::default(), &mut pixmap.as_mut());
@@ -322,11 +324,14 @@ mod tests {
             card::escape(s)
         );
         let options = usvg::Options {
-            fontdb: cards.fonts.clone(),
             font_family: "Inter".to_owned(),
             ..usvg::Options::default()
         };
-        let tree = usvg::Tree::from_str(&svg, &options).unwrap();
+        let resolvers = usvg::Resolvers {
+            font: &cards.fonts,
+            ..usvg::Resolvers::default()
+        };
+        let tree = usvg::Tree::from_str(&svg, &options, &resolvers).unwrap();
         f64::from(tree.root().abs_bounding_box().unwrap().width())
     }
 
