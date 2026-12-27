@@ -3831,6 +3831,47 @@ async fn a_login_must_come_back_to_where_it_started() {
 }
 
 #[tokio::test]
+async fn another_websites_form_changes_nothing() {
+    let app = app_tweaked(true, None, false, true, tight_limits).await;
+    let post = |path: &str, site: Option<&str>| {
+        let mut r = app
+            .http
+            .post(format!("{}{path}", app.base))
+            .form(&[("theme", "dark")]);
+        if let Some(site) = site {
+            r = r.header("sec-fetch-site", site);
+        }
+        async move { r.send().await.unwrap() }
+    };
+    // These need no cookie, which SameSite=Lax would keep back; their answers set some, which
+    // the browser would take.
+    for path in ["/logout", "/recent/x/forget", "/theme"] {
+        for site in ["cross-site", "same-site"] {
+            let r = post(path, Some(site)).await;
+            assert_eq!(r.status(), StatusCode::FORBIDDEN, "{path} {site}");
+            assert!(!r.headers().contains_key(header::SET_COOKIE), "{path}");
+            assert!(r.text().await.unwrap().contains("another website"));
+        }
+    }
+    // The site's own forms work, and so do clients that don't say where they come from. The
+    // refused ones didn't count towards the visitor's changes.
+    for site in [Some("same-origin"), Some("none"), None] {
+        let r = post("/theme", site).await;
+        assert_eq!(r.status(), StatusCode::SEE_OTHER, "{site:?}");
+        assert!(set_cookie(&r, "zesquad_theme").is_some(), "{site:?}");
+    }
+    // Links from anywhere open.
+    let r = app
+        .http
+        .get(format!("{}/squads", app.base))
+        .header("sec-fetch-site", "cross-site")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn without_a_public_url_there_is_no_battle_net_login() {
     let app = app(true).await;
     let (_, page) = app.get("/").await;

@@ -709,6 +709,12 @@ longest, and deletes squads with nobody else in them (`db::delete_user`, one tra
 `/squads` (**Squads** in the header, with accounts on) lists the public squads by name, with
 their character count and region.
 
+A form only counts when it was sent from zesquad's own pages: a `POST` whose `Sec-Fetch-Site`
+names another site, or a neighbouring subdomain, is a 403 (`own_forms_only` in `web.rs`).
+`SameSite=Lax` keeps the cookies out of another site's form, but logging out and forgetting a
+squad work without one, and their answers clear cookies. Browsers send the header over HTTPS and
+on localhost; requests without it pass.
+
 Each client may start 10 logins a minute (Battle.net or the shared password), 10 squads an hour
 and 60 other changes (any other form post) a minute; pages, polling and logging out aren't
 limited (`limits.rs`, counting in `zesquad_core::limit`). Over a limit is a 429 with
