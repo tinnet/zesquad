@@ -74,6 +74,10 @@ struct Fake {
     items_limited: Arc<AtomicBool>,
     /// Item media requests.
     media_requests: Arc<AtomicUsize>,
+    /// Icons asked for by the server, for its link-preview cards.
+    icon_requests: Arc<AtomicUsize>,
+    /// Icons answer 503.
+    icons_down: Arc<AtomicBool>,
     /// House 110 serves its next dumps (see [`next_dump`]).
     next_dumps: Arc<AtomicBool>,
 }
@@ -195,6 +199,15 @@ fn multipart(body: &[u8], boundary: &str) -> Vec<(String, Vec<u8>)> {
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Blizzard's render host again: some picture for every item icon.
+async fn fake_icon(State(fake): State<Fake>) -> Response {
+    fake.icon_requests.fetch_add(1, Ordering::SeqCst);
+    if fake.icons_down.load(Ordering::SeqCst) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    include_bytes!("../../zesquad-core/fixtures/render.png").into_response()
 }
 
 /// Blizzard's render host: the fixture render for the known character.
@@ -694,6 +707,7 @@ async fn start_fake() -> (String, Fake) {
             patch(fake_discord_edit),
         )
         .route("/forever-eu/character/{file}", get(fake_render))
+        .route("/forever-eu/icons/56/{file}", get(fake_icon))
         .with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -4564,6 +4578,35 @@ impl App {
         assert_eq!(r.status(), StatusCode::FOUND, "{path}");
         r.headers()[header::LOCATION].to_str().unwrap().to_owned()
     }
+}
+
+#[tokio::test]
+async fn a_card_without_its_icon_is_not_kept_for_good() {
+    let app = app_tweaked(true, None, true, false, |s| s.card_icons = true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let (_, page) = app.get("/auctions/items/2589?region=eu&house=113").await;
+    let card = og_image(&page);
+
+    app.fake.icons_down.store(true, Ordering::SeqCst);
+    let get = || app.http.get(format!("{}{card}", app.base)).send();
+    let r = get().await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=60");
+    let without = r.bytes().await.unwrap();
+    assert!(without.starts_with(b"\x89PNG"));
+
+    // Asked again right away, the server doesn't bother Blizzard again.
+    app.fake.icons_down.store(false, Ordering::SeqCst);
+    let r = get().await.unwrap();
+    assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=60");
+    assert_eq!(r.bytes().await.unwrap(), without);
+    assert_eq!(app.fake.icon_requests.load(Ordering::SeqCst), 1);
+
+    // A card with its icon is kept.
+    let (_, page) = app.get("/auctions/items/2592?region=eu&house=113").await;
+    app.card(&og_image(&page)).await;
+    assert_eq!(app.fake.icon_requests.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

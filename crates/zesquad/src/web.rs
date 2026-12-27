@@ -5577,6 +5577,7 @@ async fn item_card(
         .cards
         .icon(&items::icon_url(found.as_ref().and_then(|f| f.icon), 56))
         .await;
+    let missing = icon.is_none() && state.cards.has_icons();
     let card = item_card_of(
         id,
         house,
@@ -5585,6 +5586,16 @@ async fn item_card(
         (&series, &sold),
         icon.is_some(),
     );
+    if missing {
+        // Drawn without the icon it should have: not this URL's card for good.
+        let mut response =
+            draw_card(&state, format!("{key}/no-icon"), || card::item(&card), None).await?;
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("public, max-age=60"),
+        );
+        return Ok(response);
+    }
     draw_card(&state, key, || card::item(&card), icon).await
 }
 
