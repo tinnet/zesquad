@@ -718,8 +718,8 @@ their character count and region.
 Each client may start 10 logins a minute (Battle.net or the shared password), 10 squads an hour
 and 60 other changes (any other form post) a minute; pages, polling and logging out aren't
 limited (`limits.rs`, counting in `zesquad_core::limit`). Over a limit is a 429 with
-`Retry-After` and a page saying how long to wait; with htmx, `slow-down.js` says so in an
-alert. A client is an IPv4 address or an IPv6 /64. Behind a reverse proxy every
+`Retry-After` and a page saying how long to wait; htmx doesn't swap that, so `slow-down.js`
+says so in an alert. A client is an IPv4 address or an IPv6 /64. Behind a reverse proxy every
 request comes from the proxy, so `ZESQUAD_TRUST_PROXY` names where the proxy puts the client's
 address: `cloudflare` reads `CF-Connecting-IP`, which only Cloudflare sets; `forwarded-for`
 reads the last `X-Forwarded-For` entry across all its header lines, the one the proxy added
