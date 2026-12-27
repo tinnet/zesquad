@@ -1024,6 +1024,21 @@ async fn a_stopped_servers_database_file_holds_everything() {
 }
 
 #[tokio::test]
+async fn a_stopped_servers_file_holds_everything_even_with_a_connection_left_open() {
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let stopped = stop.clone().notified_owned();
+    let (app, server) = app_until(stopped, false, None, false, false, |_| {}).await;
+    app.squad("Raiders").await;
+    // Has read the database and keeps it open, so the server's last connection isn't the last.
+    let path = app.dir.path().join("zesquad.db");
+    let other = zesquad::db::open(&path, Region::Eu).await.unwrap();
+    stop.notify_one();
+    server.await.unwrap().unwrap();
+    assert_eq!(squads_in_a_copy(&app).await, 1);
+    other.close().await;
+}
+
+#[tokio::test]
 async fn a_request_that_never_ends_does_not_hold_up_a_stop() {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let stop = Arc::new(tokio::sync::Notify::new());

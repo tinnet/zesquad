@@ -8,8 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
 use serde_json::Value;
-use sqlx::ConnectOptions as _;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use sqlx::{ConnectOptions as _, Connection as _};
 use tracing::Instrument as _;
 use zesquad_core::access::{Role, Visibility};
 use zesquad_core::armory::{Documents, Endpoint, Profile};
@@ -63,6 +63,29 @@ pub async fn open(path: &Path, default_region: Region) -> anyhow::Result<SqliteP
         .execute(&pool)
         .await?;
     Ok(pool)
+}
+
+/// Closes the database and moves what's still in the `-wal` file into the database file, which
+/// then holds everything on its own.
+///
+/// SQLite does that itself when the last connection closes, but not while any other is open. One
+/// can be: a task aborted just as the pool hands it a connection drops it, and it closes on its
+/// own thread without the pool waiting for it. So it's asked for explicitly.
+///
+/// # Errors
+///
+/// When the changes can't be moved; they stay in the `-wal` file then.
+pub async fn close(db: &SqlitePool) -> anyhow::Result<()> {
+    db.close().await;
+    let mut last = SqliteConnectOptions::clone(&db.connect_options())
+        .connect()
+        .await?;
+    let (busy, _, _): (bool, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(TRUNCATE)")
+        .fetch_one(&mut last)
+        .await?;
+    last.close().await?;
+    anyhow::ensure!(!busy, "another connection is using it");
+    Ok(())
 }
 
 /// Starts a transaction that writes. `BEGIN IMMEDIATE` takes the write lock up front, waiting
