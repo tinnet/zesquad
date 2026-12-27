@@ -2316,6 +2316,11 @@ async fn a_character_dropped_a_month_ago(app: &App) -> String {
     let page = app.wait_for(&first, "Level 26").await;
     // The render is kept a moment after the level is stored.
     app.wait_for(&character_page(&page, 0), "/looks/").await;
+    app.post(
+        &format!("{first}/characters/{}/delete", member_id(&page, 0)),
+        &[],
+    )
+    .await;
     sqlx::query(
         "UPDATE armory SET fetched_at = fetched_at - 2592000, answered_at = answered_at - 2592000;
          UPDATE armory_snapshots SET fetched_at = fetched_at - 2592000;
@@ -2324,14 +2329,6 @@ async fn a_character_dropped_a_month_ago(app: &App) -> String {
     .execute(&app.db().await)
     .await
     .unwrap();
-    // Seen once as old as that: the server keeps what it parsed by the second it's from, and
-    // the next lookup may still be in the same one as the first.
-    app.get(&first).await;
-    app.post(
-        &format!("{first}/characters/{}/delete", member_id(&page, 0)),
-        &[],
-    )
-    .await;
     let second = app.squad("Second").await;
     let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
     app.post(&format!("{second}/discord"), &[("webhook", url.as_str())])

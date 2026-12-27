@@ -1504,8 +1504,7 @@ impl<T> Default for Cache<T> {
 /// a few KB parsed.
 pub type ArmoryCache = Cache<Armory>;
 
-/// `fetched_at` is in seconds; the status tells apart two fetches in the same second that
-/// stored different results (found, then not found).
+/// `fetched_at`, in seconds, and the status.
 type Version = (i64, Option<String>);
 
 impl<T: Clone> Cache<T> {
@@ -1520,7 +1519,12 @@ impl<T: Clone> Cache<T> {
             .map(|(_, armory)| armory.clone())
     }
 
-    fn put(&self, key: (String, String), version: Version, value: T) {
+    /// Keeps what was parsed, for a page asked for at `asked`. Not while the second of the
+    /// fetch isn't over: another one in it would have the same version, and never show.
+    fn put(&self, key: (String, String), version: Version, asked: i64, value: T) {
+        if version.0 >= asked {
+            return;
+        }
         let mut cache = self
             .0
             .lock()
@@ -1554,6 +1558,7 @@ pub async fn members(
     cache: &ArmoryCache,
     squad_id: &str,
 ) -> anyhow::Result<Vec<Member>> {
+    let asked = now();
     let rows: Vec<MemberRow> = sqlx::query_as(
         "SELECT c.id, c.page_id, c.name, c.surname, c.region, c.char_key, a.status, a.fetched_at,
                 a.answered_at
@@ -1588,7 +1593,7 @@ pub async fn members(
                     armory
                 } else {
                     let armory = load_armory(db, &key.0, &key.1).await?;
-                    cache.put(key, version, armory.clone());
+                    cache.put(key, version, asked, armory.clone());
                     armory
                 }
             }
@@ -1911,6 +1916,7 @@ pub async fn guild(
     region: Region,
     slug: &Slug,
 ) -> anyhow::Result<Option<GuildPage>> {
+    let asked = now();
     let row: Option<(String, Option<i64>)> =
         sqlx::query_as("SELECT status, fetched_at FROM guilds WHERE region = ? AND slug = ?")
             .bind(region.as_str())
@@ -1929,7 +1935,7 @@ pub async fn guild(
                 data
             } else {
                 let data = Arc::new(load_guild(db, region, slug).await?);
-                cache.put(key, version, data.clone());
+                cache.put(key, version, asked, data.clone());
                 data
             }
         }
@@ -3277,6 +3283,28 @@ mod tests {
                 auctions: 2,
             }],
             fingerprint,
+        }
+    }
+
+    #[tokio::test]
+    async fn fetches_in_the_same_second_each_show() {
+        let (_dir, db) = temp_db().await;
+        sqlx::query("INSERT INTO squads (id, name, created_at, region) VALUES ('s', 'S', 0, 'eu')")
+            .execute(&db)
+            .await
+            .unwrap();
+        let name = CharacterName::new("Aldric", "Thornwood").unwrap();
+        add_character(&db, "s", Region::Eu, &name, &[], false)
+            .await
+            .unwrap();
+        let cache = ArmoryCache::default();
+        // Far quicker than a second each.
+        for level in 1..=20 {
+            let summary = serde_json::json!({ "level": level });
+            let fetched = Fetched::Found(vec![(Endpoint::Summary, summary)]);
+            store(&db, "eu", &name.key(), fetched).await.unwrap();
+            let shown = members(&db, &cache, "s").await.unwrap();
+            assert_eq!(shown[0].armory.profile.level, Some(level));
         }
     }
 
