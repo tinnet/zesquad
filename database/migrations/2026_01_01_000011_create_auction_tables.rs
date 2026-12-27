@@ -106,12 +106,13 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 /// schema builder doesn't have: without an id and an index beside it they're half the size, and
 /// each snapshot's rows are next to each other on disk, as they're written, read and pruned.
 ///
-/// `item_id` is an item's, but no foreign key: looking the item up for every row written or
-/// deleted would make pruning a third slower. Items are never deleted.
+/// `item_id` is an item's and `auction_snapshot_id` a snapshot's, but no foreign keys: checking
+/// them for every row written or deleted would make pruning about three times slower. Items are
+/// never deleted, and `AuctionHouse::condense` deletes snapshots together with their rows.
 const PER_ITEM: [&str; 4] = [
     // What's on sale in a snapshot.
     "CREATE TABLE auction_prices (
-        auction_snapshot_id INTEGER NOT NULL REFERENCES auction_snapshots (id) ON DELETE CASCADE,
+        auction_snapshot_id INTEGER NOT NULL,
         item_id INTEGER NOT NULL,
         min_price INTEGER NOT NULL,
         median_price INTEGER NOT NULL,
@@ -122,7 +123,7 @@ const PER_ITEM: [&str; 4] = [
     // What sold since the snapshot before, estimated by matching auction ids from one dump to
     // the next (see zesquad_core::sales).
     "CREATE TABLE auction_sales (
-        auction_snapshot_id INTEGER NOT NULL REFERENCES auction_snapshots (id) ON DELETE CASCADE,
+        auction_snapshot_id INTEGER NOT NULL,
         item_id INTEGER NOT NULL,
         sold INTEGER NOT NULL,
         value INTEGER NOT NULL,

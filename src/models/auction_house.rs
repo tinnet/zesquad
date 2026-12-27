@@ -237,14 +237,39 @@ impl AuctionHouse {
         }
         if let Some(through) = self.condensed_through {
             let keep_from = (today - keep_days).min(through + 1) * auctions::DAY;
-            // Their prices and sales go with them.
-            self.snapshots()
-                .filter(AuctionSnapshot::before(keep_from)?)
-                .delete()
-                .await?;
+            self.delete_before(keep_from).await?;
         }
 
         Ok(())
+    }
+
+    /// Deletes the snapshots taken before `at`, with their prices and sales.
+    async fn delete_before(&self, at: i64) -> laravel::Result<()> {
+        let old: Vec<i64> = self
+            .snapshots()
+            .filter(AuctionSnapshot::before(at)?)
+            .pluck(AuctionSnapshot::id)
+            .await?;
+        if old.is_empty() {
+            return Ok(());
+        }
+
+        db::transaction(async |_| {
+            db::table(AuctionPrice::TABLE)
+                .filter(AuctionPrice::auction_snapshot_id.is_in(&old))
+                .delete()
+                .await?;
+            db::table(AuctionSale::TABLE)
+                .filter(AuctionSale::auction_snapshot_id.is_in(&old))
+                .delete()
+                .await?;
+            self.snapshots()
+                .filter(AuctionSnapshot::id.is_in(&old))
+                .delete()
+                .await
+        })
+        .await
+        .map(drop)
     }
 
     /// Condenses one `day` into prices and sales.

@@ -20,9 +20,7 @@ use super::{
 };
 use crate::http::presenters::ago;
 use crate::links;
-use crate::models::{
-    AuctionHistory, AuctionHours, AuctionHouse, AuctionListings, AuctionSnapshot, Item,
-};
+use crate::models::{AuctionHistory, AuctionHours, AuctionHouse, AuctionListings, Item};
 use crate::services::auctions::KEEP_DAYS;
 
 #[derive(Serialize)]
@@ -226,27 +224,14 @@ type InHouses = Vec<(House, Option<(i64, ItemPrices)>)>;
 
 /// `item` in every house.
 async fn in_houses(item: &Item) -> laravel::Result<InHouses> {
-    let houses =
-        AuctionHouse::followed(AuctionHouse::query().with(AuctionHouse::latest_snapshot)).await?;
-    let latest = houses
-        .iter()
-        .filter_map(|(_, row)| row.latest_snapshot.as_ref())
-        .map(|snapshot| snapshot.id);
-    let on_sale = item
-        .snapshots()
-        .joined()
-        .query(|query| query.filter(AuctionSnapshot::id.is_in(latest)))
-        .get()
-        .await?;
+    let mut houses = Vec::new();
+    for (house, row) in AuctionHouse::followed(AuctionHouse::query()).await? {
+        let now = row.prices_now(&[item.id], None).await?;
+        let now = now.and_then(|(at, prices)| Some((at, *prices.first()?)));
+        houses.push((house, now));
+    }
 
-    Ok(houses
-        .into_iter()
-        .map(|(house, row)| {
-            let now = on_sale.iter().find(|now| now.auction_house_id == row.id);
-            let now = now.map(|now| (now.taken_at.as_second(), ItemPrices::from(&now.join)));
-            (house, now)
-        })
-        .collect())
+    Ok(houses)
 }
 
 /// The house an item's page opens on, with its prices there: the one asked for, else in
