@@ -239,25 +239,24 @@ async fn serve(
             Ok(())
         }
     };
-    if tokio::time::timeout(CLOSE_DATABASE, close(&db, syncs))
-        .await
-        .is_err()
-    {
-        tracing::warn!("the database is still busy: its last changes stay in the -wal file");
+    let closed = tokio::time::timeout(CLOSE_DATABASE, close(&db, syncs)).await;
+    if let Err(e) = closed.map_err(Into::into).flatten() {
+        tracing::warn!(
+            "closing the database failed, its last changes stay in the -wal file: {e:#}"
+        );
     }
     served.context("serving HTTP")
 }
 
-/// Stops the syncs and closes the database. Closing the last connection moves what's still in
-/// the `-wal` file into the database file, which then holds everything on its own.
-async fn close(db: &SqlitePool, syncs: Vec<tokio::task::JoinHandle<()>>) {
+/// Stops the syncs and closes the database (see [`db::close`]).
+async fn close(db: &SqlitePool, syncs: Vec<tokio::task::JoinHandle<()>>) -> anyhow::Result<()> {
     for sync in &syncs {
         sync.abort();
     }
     for sync in syncs {
         let _ = sync.await;
     }
-    db.close().await;
+    db::close(db).await
 }
 
 /// Resolves on SIGINT or SIGTERM.
