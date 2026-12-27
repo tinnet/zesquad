@@ -73,10 +73,10 @@ second 401 fails the fetch.
 Every good fetch also writes each document to `armory_snapshots` when its JSON differs from that
 endpoint's last snapshot, so a character's gear, talents and levels over time are there to look
 at later. The first good fetch after a character is new, or starts over, writes every document,
-changed or not: a squad's history of it starts there. Unchanged refreshes add nothing, but the summary changes on every login
-(`last_login_timestamp`), so it's most of the rows. Snapshots have no foreign key to `armory`
-and stay when a character leaves every squad. The migration seeded them with the documents
-stored at the time. Nothing reads them yet except the Discord gear posts, which ask for every
+changed or not: a squad's history of it starts there. Unchanged refreshes add nothing, but the
+summary changes on every login (`last_login_timestamp`), so it's most of the rows. Snapshots
+have no foreign key to `armory` and stay when a character leaves every squad. The migration
+seeded them with the documents stored at the time. Nothing reads them yet except the Discord gear posts, which ask for every
 item id a character was seen wearing (`db::worn_items`).
 
 Renders are kept the same way, in `armory_renders`: the full-body render cropped to the
@@ -458,8 +458,8 @@ A typed tag's key the squad already has keeps the spelling it was first given th
 added to a character that are too long are reported in its row, open, with what was typed kept to
 shorten; the others are added (`split_tags`). A character the Armory hasn't answered for, or no
 longer finds, can have its name fixed in its row (`/s/{squad}/characters/{id}/name`): same row,
-tags and page, counted as added then. Only its capitals changed, it's the same character and
-keeps its data.
+tags and page, counted as added then. With only its capitals changed it's still the same
+character and keeps its data.
 
 On the roster, a character's row shows only its typed tags; the automatic ones are the words
 of its line (race, class, faction), which link to the roster filtered by them. The filter shows
