@@ -15,6 +15,8 @@ pub async fn start(app: &Application) -> laravel::Result<()> {
         ));
     }
 
+    crate::config::warn_of_gaps();
+    crate::config::database::create_folder()?;
     laravel::db::migrate().await?;
 
     let server = &config.server;

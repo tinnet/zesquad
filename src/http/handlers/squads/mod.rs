@@ -129,7 +129,7 @@ pub async fn index(
             public,
             search,
             regions,
-            default_region => site.region()?.as_str(),
+            default_region => site.region.as_str(),
         },
     );
 
@@ -150,7 +150,7 @@ pub async fn store(
 
     let region = match form.region {
         Some(region) => region.parse()?,
-        None => site.region()?,
+        None => site.region,
     };
     let squad = Squad::start(&SquadName::new(&form.name)?, region, user.as_ref()).await?;
 
