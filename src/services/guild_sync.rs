@@ -9,7 +9,7 @@ use serde_json::Value;
 use zesquad_core::guild::Endpoint;
 
 use crate::config::services::BattleNet as Config;
-use crate::jobs::{HIGH, RefreshGuild};
+use crate::jobs::{RefreshGuild, dispatch_now};
 use crate::models::Guild;
 use crate::services::battlenet::{BattleNet, Lookup};
 
@@ -39,11 +39,7 @@ pub async fn queue_due(config: Section<Config>) -> laravel::Result<()> {
 
 /// Looks up a guild that was just opened for the first time, ahead of the routine refreshes.
 pub async fn look_up_soon(guild: Guild) -> laravel::Result<()> {
-    RefreshGuild { guild }
-        .dispatch()
-        .on_queue(HIGH)
-        .await
-        .map(drop)
+    dispatch_now(RefreshGuild { guild }).await
 }
 
 impl GuildSync {

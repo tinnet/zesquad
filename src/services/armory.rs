@@ -15,7 +15,7 @@ use zesquad_core::refresh::Status;
 
 use crate::config::services::BattleNet as Config;
 use crate::events::CharacterRefreshed;
-use crate::jobs::{AnnounceJoin, HIGH, RefreshCharacter, UpdateCard};
+use crate::jobs::{AnnounceJoin, RefreshCharacter, UpdateCard, dispatch_now};
 use crate::models::{Armory, ArmoryCharacter, Character};
 use crate::services::battlenet::{BattleNet, Lookup};
 use crate::services::discord::Discord;
@@ -56,11 +56,9 @@ pub async fn look_up_soon(character: &mut Character) -> laravel::Result<()> {
     let config = laravel::config();
     let config = config.section::<Config>();
     if config.is_enabled() && character.armory.is_due(config.refresh_secs()) {
-        RefreshCharacter {
+        dispatch_now(RefreshCharacter {
             character: ArmoryCharacter::clone(&character.armory),
-        }
-        .dispatch()
-        .on_queue(HIGH)
+        })
         .await?;
     }
 

@@ -7,7 +7,7 @@ use laravel::task;
 use laravel::testing::MakesConsoleRequests as _;
 use tokio::sync::watch;
 
-use crate::jobs::{AUCTIONS, HIGH};
+use crate::jobs::{AUCTIONS, HIGH, SOMEONE_WAITS};
 
 /// Run the pending migrations, then the server, the queue workers and the scheduler together.
 ///
@@ -72,6 +72,7 @@ async fn work(app: Application, stop: Stop) -> laravel::Result<()> {
     tokio::join!(
         keep_working(&app, &default, &stop),
         keep_working(&app, &auctions, &stop),
+        work_at_once(&app, &stop),
         run_schedule(&app, &stop),
         async {
             stop.wait().await;
@@ -91,6 +92,23 @@ async fn keep_working(app: &Application, worker: &str, stop: &Stop) {
             tokio::select! {
                 () = stop.wait() => {}
                 () = task::sleep(Duration::from_secs(10)) => {}
+            }
+        }
+    }
+}
+
+/// Works what someone waits for as soon as it's queued, not when the workers next look. They
+/// still take over what's queued while this is busy.
+async fn work_at_once(app: &Application, stop: &Stop) {
+    let work = format!("queue:work --queue={HIGH} --concurrency=4 --stop-when-empty --quiet");
+    while !stop.is_requested() {
+        tokio::select! {
+            () = stop.wait() => {}
+            () = SOMEONE_WAITS.notified() => {
+                let worked = app.command(&work).await;
+                if worked.exit_code() != 0 {
+                    tracing::error!("working at once failed: {}", worked.error_output());
+                }
             }
         }
     }
