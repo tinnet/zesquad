@@ -41,7 +41,7 @@ pub struct Syncer {
 
 impl Syncer {
     /// Runs until the task is dropped.
-    pub async fn run(self) {
+    pub async fn run(self: Arc<Self>) {
         loop {
             if let Err(e) = self.refresh_due().await {
                 tracing::warn!("armory refresh failed: {e:#}");

@@ -6358,10 +6358,10 @@ fn guild_card_of(region: Region, stored: &db::GuildPage) -> Option<card::GuildCa
 }
 
 async fn healthz(State(state): State<AppState>) -> Response {
-    match sqlx::query("SELECT 1").execute(&state.db).await {
-        Ok(_) => (StatusCode::OK, "ok").into_response(),
+    match db::check(&state.db).await {
+        Ok(()) => (StatusCode::OK, "ok").into_response(),
         Err(e) => {
-            tracing::error!("health check failed: {e}");
+            tracing::error!("health check failed: {e:#}");
             (StatusCode::SERVICE_UNAVAILABLE, "database unavailable").into_response()
         }
     }

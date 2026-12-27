@@ -71,7 +71,7 @@ working directory is read too):
 | `OTEL_EXPORTER_OTLP_ENDPOINT` |                     | send traces (each request by route, with slow queries in it) over OTLP/HTTP to a collector such as Honeycomb (`https://api.honeycomb.io`, or `https://api.eu1.honeycomb.io`); off when unset |
 | `OTEL_EXPORTER_OTLP_HEADERS`  |                     | headers for it, e.g. `x-honeycomb-team=<ingest key>`; the other standard `OTEL_*` variables apply too |
 
-`/healthz` answers 200 while the database is reachable; the image's health check uses
+`/healthz` answers 200 while the database can be read; the image's health check uses
 `zesquad healthcheck`.
 
 ## Backups

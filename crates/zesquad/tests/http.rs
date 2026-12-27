@@ -998,6 +998,27 @@ async fn health_version_and_static_files() {
     assert_eq!(app.get("/static/x/nope.js").await.0, StatusCode::NOT_FOUND);
 }
 
+#[tokio::test]
+async fn an_unreadable_database_is_not_healthy() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("zesquad.db");
+    // Closed, so that everything is in the file itself.
+    let db = zesquad::db::open(&path, Region::Eu).await.unwrap();
+    db.close().await;
+    let there = |s: &mut Settings| s.database.clone_from(&path);
+    let app = app_tweaked(false, None, false, false, there).await;
+    for _ in 0..3 {
+        assert_eq!(app.get("/healthz").await.0, StatusCode::OK);
+    }
+    let size = std::fs::metadata(&path).unwrap().len();
+    let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.write_all(&vec![0; usize::try_from(size).unwrap()])
+        .unwrap();
+    let broken = StatusCode::SERVICE_UNAVAILABLE;
+    assert_eq!(app.get("/healthz").await.0, broken);
+}
+
 /// How many squads a copy of the database file alone holds.
 async fn squads_in_a_copy(app: &App) -> i64 {
     let copy = app.dir.path().join("copy.db");

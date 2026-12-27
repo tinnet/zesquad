@@ -42,7 +42,7 @@ pub struct AuctionSync {
 
 impl AuctionSync {
     /// Runs until the task is dropped.
-    pub async fn run(self) {
+    pub async fn run(self: Arc<Self>) {
         loop {
             for house in auctions::followed() {
                 if let Err(e) = self.check(house).await {
