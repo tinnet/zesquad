@@ -53,12 +53,16 @@ struct Fake {
     professions: Arc<std::sync::Mutex<std::collections::HashMap<String, (u64, u64)>>>,
     /// Messages posted to the fake Discord: the webhook path (with query) and the JSON body.
     discord: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
+    /// Posts to Discord wait while a test holds this for writing.
+    discord_gate: Arc<tokio::sync::RwLock<()>>,
     /// The picture uploaded with each of those messages, if any.
     discord_pictures: Arc<std::sync::Mutex<Vec<Option<Vec<u8>>>>>,
     /// The known character is a hunter, with the fixture's pets.
     hunter: Arc<AtomicBool>,
     /// Character renders answer 404.
     renders_down: Arc<AtomicBool>,
+    /// Character renders wait while a test holds this for writing.
+    render_gate: Arc<tokio::sync::RwLock<()>>,
     /// The character render is another picture (`fixtures/render-2.png`).
     render_changed: Arc<AtomicBool>,
     /// When Blizzard drew the render (Unix seconds), sent as Last-Modified and compared with
@@ -118,6 +122,7 @@ async fn fake_discord(
         }
         None => (serde_json::from_slice(&raw).unwrap(), None),
     };
+    let _open = fake.discord_gate.read().await;
     if id == DELETED_WEBHOOK {
         return (
             StatusCode::NOT_FOUND,
@@ -203,6 +208,7 @@ async fn fake_render(
     Path(file): Path<String>,
     headers: HeaderMap,
 ) -> Response {
+    let _open = fake.render_gate.read().await;
     if fake.renders_down.load(Ordering::SeqCst) || file != "1-main-raw.png" {
         return StatusCode::NOT_FOUND.into_response();
     }
@@ -1883,6 +1889,87 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
     app.add(&squad, "Brena-Ashvale", "").await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(app.fake.discord_messages().len(), 3);
+}
+
+impl App {
+    /// A squad posting to Discord with the known character, whose join is posted. Gives back the
+    /// squad's path and the character's refresh button's.
+    async fn squad_on_discord(&self) -> (String, String) {
+        let squad = self.squad("Raiders").await;
+        let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+        self.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+            .await;
+        self.add(&squad, "Aldric-Thornwood", "").await;
+        let page = self.wait_for(&squad, "Level 26").await;
+        self.discord_messages(2).await;
+        let refresh = format!("{squad}/characters/{}/refresh", member_id(&page, 0));
+        (squad, refresh)
+    }
+
+    /// Waits until the server takes no more connections: it's stopping.
+    async fn refuses_connections(&self) {
+        let address = self.base.trim_start_matches("http://");
+        while tokio::net::TcpStream::connect(address).await.is_ok() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
+/// Reaches level 27 with new gear, so there's news and a render to fetch, and stops the server
+/// while `gate` holds up one of the two. Gives back what was posted since the join.
+async fn level_up_during_a_stop(gate: impl Fn(&Fake) -> &tokio::sync::RwLock<()>) -> Vec<String> {
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let stopped = stop.clone().notified_owned();
+    let (app, mut server) = app_until(stopped, true, None, false, false, |_| {}).await;
+    let (squad, refresh) = app.squad_on_discord().await;
+    app.fake.level.store(27, Ordering::SeqCst);
+    let gloves = equipped(9001, "Gloves of the Quiet Lantern", "Hands", "rare");
+    app.fake.gear.lock().unwrap().push(gloves);
+    let held = gate(&app.fake).write().await;
+    app.post(&refresh, &[]).await;
+    app.wait_for(&squad, "Level 27").await;
+    stop.notify_one();
+    app.refuses_connections().await;
+    // The program would exit here, and the post with it.
+    let ended = tokio::time::timeout(Duration::from_millis(200), &mut server).await;
+    assert!(ended.is_err(), "stopped with news still to post");
+    drop(held);
+    server.await.unwrap().unwrap();
+    app.fake.discord_messages()[2..].to_vec()
+}
+
+#[tokio::test]
+async fn a_level_up_is_posted_when_the_server_stops_before_the_render_came() {
+    let posted = level_up_during_a_stop(|fake| &fake.render_gate).await;
+    assert_eq!(posted, ["Aldric Thornwood reached level 27"]);
+}
+
+#[tokio::test]
+async fn a_level_up_is_posted_when_the_server_stops_before_discord_took_it() {
+    let posted = level_up_during_a_stop(|fake| &fake.discord_gate).await;
+    assert_eq!(posted, ["Aldric Thornwood reached level 27"]);
+}
+
+#[tokio::test]
+async fn a_level_up_is_posted_when_the_render_cant_be_kept() {
+    let app = app(true).await;
+    let (_, refresh) = app.squad_on_discord().await;
+    sqlx::raw_sql(
+        "CREATE TRIGGER full BEFORE INSERT ON armory_renders
+         BEGIN SELECT RAISE(ABORT, 'no room'); END",
+    )
+    .execute(&app.db().await)
+    .await
+    .unwrap();
+    app.fake.render_changed.store(true, Ordering::SeqCst);
+    app.fake.level.store(27, Ordering::SeqCst);
+    let gloves = equipped(9001, "Gloves of the Quiet Lantern", "Hands", "rare");
+    app.fake.gear.lock().unwrap().push(gloves);
+    app.post(&refresh, &[]).await;
+    assert_eq!(
+        app.discord_messages(3).await[2],
+        "Aldric Thornwood reached level 27"
+    );
 }
 
 impl App {

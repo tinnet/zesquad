@@ -53,12 +53,15 @@ erDiagram
 
 ## Stopping
 
-Docker kills a container ten seconds after asking it to stop, so a stop takes at most eight. Open
-requests get four seconds to finish. Then the background tasks are aborted and the database is
-closed, for which there are two seconds: SQLite keeps recent changes in a `-wal` file beside the
-database, and closing the last connection moves them into the database file, so that a stopped
-server's file holds everything on its own. When it can't be closed in time, or the process is
-killed, the changes stay in the `-wal` file and the next start reads them from there. Sending the last
+Docker kills a container ten seconds after asking it to stop, so a stop takes at most eight.
+The background tasks are aborted. Open requests and news on its way to Discord
+(`discord::Outgoing`) get four seconds to finish: once a character's new level is stored, the
+next fetch finds nothing new, so what's left from there to the post isn't cut off. A post that
+takes longer than that, or a crash, still loses its news. Then the database is closed, for
+which there are two seconds: SQLite keeps recent changes in a `-wal` file beside the database,
+and closing the last connection moves them into the database file, so that a stopped server's
+file holds everything on its own. When it can't be closed in time, or the process is killed,
+the changes stay in the `-wal` file and the next start reads them from there. Sending the last
 traces and work left on other threads get a second each.
 
 ## Noticing trouble

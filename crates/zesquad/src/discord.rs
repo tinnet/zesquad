@@ -11,6 +11,8 @@ use zesquad_core::discord::{self as news, Message, Webhook};
 use zesquad_core::render;
 
 use sqlx::SqlitePool;
+use tokio::sync::watch;
+use tokio::task::{JoinError, JoinHandle};
 use zesquad_core::Region;
 
 use crate::db;
@@ -30,6 +32,8 @@ pub struct Config {
 }
 
 pub struct Discord {
+    /// News on its way out, which a stop waits for.
+    pub outgoing: Outgoing,
     http: reqwest::Client,
     config: Config,
 }
@@ -43,7 +47,11 @@ impl Discord {
             .timeout(Duration::from_secs(10))
             .user_agent(concat!("zesquad/", env!("CARGO_PKG_VERSION")))
             .build()?;
-        Ok(Self { http, config })
+        Ok(Self {
+            outgoing: Outgoing::default(),
+            http,
+            config,
+        })
     }
 
     /// The squad's page, for linking to from a message.
@@ -184,7 +192,7 @@ impl Discord {
     /// behind, so it's remembered to edit when the new one comes (see `stale_cards`).
     pub fn send(self: &Arc<Self>, hook: Webhook, message: Message, stale: Option<Stale>) {
         let discord = self.clone();
-        tokio::spawn(async move {
+        self.outgoing.spawn(async move {
             match discord.post(&hook, &message).await {
                 Err(e) => tracing::warn!("discord: {e:#}"),
                 Ok(Some(id)) => {
@@ -199,6 +207,44 @@ impl Discord {
                 Ok(None) => {}
             }
         });
+    }
+}
+
+/// Tasks that would lose a squad's news if they were cut off. Each holds a receiver while it
+/// runs, so the channel is closed when none is left.
+#[derive(Default)]
+pub struct Outgoing(watch::Sender<()>);
+
+impl Outgoing {
+    /// Runs `work` in the background.
+    fn spawn<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> JoinHandle<T> {
+        let open = self.0.subscribe();
+        tokio::spawn(async move {
+            let _open = open;
+            work.await
+        })
+    }
+
+    /// Runs `work` and waits for it. When the caller is aborted meanwhile, it still finishes; a
+    /// panic in it is the caller's.
+    pub async fn run<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = T> + Send + 'static,
+    ) -> T {
+        match self.spawn(work).await.map_err(JoinError::try_into_panic) {
+            Ok(done) => done,
+            Err(Ok(panic)) => std::panic::resume_unwind(panic),
+            // Nobody aborts it, so the whole program is ending.
+            Err(Err(_)) => std::future::pending().await,
+        }
+    }
+
+    /// Waits until everything started has ended, and what that started.
+    pub async fn finished(&self) {
+        self.0.closed().await;
     }
 }
 

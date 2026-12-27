@@ -1,5 +1,6 @@
 //! Keeps squad members' and viewed guilds' Armory data fresh in the background.
 
+use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -46,7 +47,10 @@ impl Syncer {
             if let Err(e) = self.refresh_due().await {
                 tracing::warn!("armory refresh failed: {e:#}");
             }
-            if let Err(e) = self.announce_joins().await {
+            // A join marked as announced has to be sent, so a stop waits here too.
+            let syncer = self.clone();
+            let joins = async move { syncer.announce_joins().await };
+            if let Err(e) = self.discord.outgoing.run(joins).await {
                 tracing::warn!("announcing joins failed: {e:#}");
             }
             if let Err(e) = self.refresh_guilds().await {
@@ -61,7 +65,7 @@ impl Syncer {
 
     /// Fetches every character that's due. Fails only on database errors; Battle.net errors
     /// are stored per character instead.
-    async fn refresh_due(&self) -> anyhow::Result<()> {
+    async fn refresh_due(self: &Arc<Self>) -> anyhow::Result<()> {
         let interval = i64::try_from(self.interval.as_secs()).unwrap_or(i64::MAX);
         let due = db::due(&self.db, db::now(), interval).await?;
         for (region, key) in &due {
@@ -74,13 +78,29 @@ impl Syncer {
     /// Fetches one character, stores it, keeps its render and announces its news. The span
     /// names only the region; a failed fetch's warning, in it, names the character.
     #[tracing::instrument(name = "armory refresh", skip(self, key))]
-    async fn refresh_one(&self, region: Region, key: &str) -> anyhow::Result<()> {
+    async fn refresh_one(self: &Arc<Self>, region: Region, key: &str) -> anyhow::Result<()> {
         let before = db::armory_profile(&self.db, region, key).await?;
         let worn = db::worn_items(&self.db, region, key).await?;
         let fetched = self.fetch(region, key).await;
         if let Fetched::Failed(e) = &fetched {
             tracing::warn!(character = %key, %region, "armory fetch failed: {e}");
         }
+        // Once it's stored, the next fetch finds nothing new to post. So a stop, which aborts
+        // the sync wherever it is, waits for the rest.
+        let (syncer, key) = (self.clone(), key.to_owned());
+        let rest = async move { syncer.keep(region, &key, before, worn, fetched).await };
+        self.discord.outgoing.run(rest.in_current_span()).await
+    }
+
+    /// Stores what was fetched for a character, keeps its render and announces its news.
+    async fn keep(
+        &self,
+        region: Region,
+        key: &str,
+        before: Arc<Profile>,
+        worn: HashSet<u64>,
+        fetched: Fetched,
+    ) -> anyhow::Result<()> {
         let after = match &fetched {
             Fetched::Found(docs) => {
                 let mut parsed = Documents::default();
@@ -93,7 +113,9 @@ impl Syncer {
         };
         db::store(&self.db, region.as_str(), key, fetched).await?;
         if let Some(after) = after {
-            self.keep_render(region, key, &before, &after).await?;
+            if let Err(e) = self.keep_render(region, key, &before, &after).await {
+                tracing::warn!(character = %key, %region, "keeping the render failed: {e:#}");
+            }
             if let Some(news) = discord::news(&before, &after, &worn) {
                 self.announce(region, key, &news, &after).await?;
             }
