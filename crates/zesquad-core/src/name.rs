@@ -3,6 +3,8 @@
 use std::fmt;
 use std::str::FromStr;
 
+use crate::text::is_blank;
+
 /// Longest first name or surname we accept. The game allows 12 letters for a first name;
 /// Forever's surname limit isn't documented, so this is generous rather than exact.
 const MAX_PART: usize = 24;
@@ -66,7 +68,7 @@ fn normalise(part: &str, lower_rest: bool) -> Result<String, NameError> {
     if !(MIN_PART..=MAX_PART).contains(&len) {
         return Err(NameError::Length);
     }
-    if !part.chars().all(char::is_alphabetic) {
+    if !part.chars().all(|c| c.is_alphabetic() && !is_blank(c)) {
         return Err(NameError::Letters);
     }
     // Judged on the letters after the first, so normalising twice changes nothing.
@@ -140,6 +142,11 @@ mod tests {
         );
         assert_eq!(
             "Arthas-Mene-thil".parse::<CharacterName>(),
+            Err(NameError::Letters)
+        );
+        // Letters to Unicode, but with nothing to see.
+        assert_eq!(
+            "\u{3164}\u{3164}-Menethil".parse::<CharacterName>(),
             Err(NameError::Letters)
         );
     }
