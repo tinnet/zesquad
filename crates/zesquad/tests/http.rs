@@ -2526,9 +2526,9 @@ async fn a_squad_sees_nothing_from_before_it_added_a_character() {
     );
 }
 
-/// A character some squad had at level 26, last looked up a month ago, and dropped. Returns
+/// A character some squad had at level 26, last looked up four weeks ago, and dropped. Returns
 /// the page of another squad, with a Discord channel, that can add it again.
-async fn a_character_dropped_a_month_ago(app: &App) -> String {
+async fn a_character_dropped_weeks_ago(app: &App) -> String {
     let first = app.squad("First").await;
     app.add(&first, "Aldric-Thornwood", "").await;
     let page = app.wait_for(&first, "Level 26").await;
@@ -2540,9 +2540,9 @@ async fn a_character_dropped_a_month_ago(app: &App) -> String {
     )
     .await;
     sqlx::query(
-        "UPDATE armory SET fetched_at = fetched_at - 2592000, answered_at = answered_at - 2592000;
-         UPDATE armory_snapshots SET fetched_at = fetched_at - 2592000;
-         UPDATE armory_renders SET fetched_at = fetched_at - 2592000;",
+        "UPDATE armory SET fetched_at = fetched_at - 2419200, answered_at = answered_at - 2419200;
+         UPDATE armory_snapshots SET fetched_at = fetched_at - 2419200;
+         UPDATE armory_renders SET fetched_at = fetched_at - 2419200;",
     )
     .execute(&app.db().await)
     .await
@@ -2568,7 +2568,7 @@ fn progress(app: &App, level: u64, gear: (u64, &str)) {
 #[tokio::test]
 async fn a_character_added_again_starts_from_where_it_is_now() {
     let app = app(true).await;
-    let second = a_character_dropped_a_month_ago(&app).await;
+    let second = a_character_dropped_weeks_ago(&app).await;
     progress(&app, 40, (9001, "Gloves of the Quiet Lantern"));
     app.add(&second, "Aldric-Thornwood", "").await;
     let roster = app.wait_for(&second, "Level 40").await;
@@ -2581,8 +2581,8 @@ async fn a_character_added_again_starts_from_where_it_is_now() {
         assert!(!page.contains(hidden), "{hidden:?} in {page}");
     }
 
-    // What happens from then on is told, on the page and on Discord, where the month before
-    // wasn't.
+    // What happens from then on is told, on the page and on Discord, where the weeks before
+    // weren't.
     progress(&app, 41, (9002, "Mittens of the Loud Lantern"));
     let refresh = format!("{second}/characters/{}/refresh", member_id(&roster, 0));
     app.discord_messages(2).await;
@@ -2602,8 +2602,8 @@ async fn a_character_added_again_starts_from_where_it_is_now() {
 #[tokio::test]
 async fn a_character_added_again_unchanged_still_has_a_start() {
     let app = app(true).await;
-    let second = a_character_dropped_a_month_ago(&app).await;
-    // It didn't play for that month: the Armory says exactly what it said then.
+    let second = a_character_dropped_weeks_ago(&app).await;
+    // It didn't play in those weeks: the Armory says exactly what it said then.
     app.add(&second, "Aldric-Thornwood", "").await;
     let roster = app.wait_for(&second, "Level 26").await;
     progress(&app, 27, (9001, "Gloves of the Quiet Lantern"));
@@ -2623,7 +2623,7 @@ async fn a_character_added_again_unchanged_still_has_a_start() {
 #[tokio::test]
 async fn squads_adding_a_character_again_together_both_start_from_now() {
     let app = app(true).await;
-    let second = a_character_dropped_a_month_ago(&app).await;
+    let second = a_character_dropped_weeks_ago(&app).await;
     let third = app.squad("Third").await;
     progress(&app, 40, (9001, "Gloves of the Quiet Lantern"));
     // The third adds it before the second's lookup is back.
@@ -2645,7 +2645,7 @@ async fn squads_adding_a_character_again_together_both_start_from_now() {
 #[tokio::test]
 async fn a_name_fixed_to_a_character_known_long_ago_starts_from_where_it_is_now() {
     let app = app(true).await;
-    let second = a_character_dropped_a_month_ago(&app).await;
+    let second = a_character_dropped_weeks_ago(&app).await;
     app.add(&second, "Aldric-Thornwod", "").await;
     let roster = app.wait_for(&second, "Not on the Armory").await;
     // Its join is posted as text, so there's no card to come.
@@ -3291,6 +3291,186 @@ async fn a_429_leaves_characters_for_a_later_round() {
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     panic!("never looked up again");
+}
+
+/// Everything the Armory said so far was 31 days ago.
+async fn a_month_passes(db: &sqlx::SqlitePool) {
+    sqlx::raw_sql(
+        "UPDATE armory SET fetched_at = fetched_at - 2678400, answered_at = answered_at - 2678400;
+         UPDATE armory_snapshots SET fetched_at = fetched_at - 2678400;
+         UPDATE armory_renders SET fetched_at = fetched_at - 2678400;
+         UPDATE guilds SET fetched_at = fetched_at - 2678400;
+         UPDATE characters SET added_at = added_at - 2678400, history_from = history_from - 2678400;",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+/// How many documents, snapshots and looks are stored, of every character.
+async fn armory_rows(db: &sqlx::SqlitePool) -> (i64, i64, i64) {
+    sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM armory_documents), (SELECT COUNT(*) FROM armory_snapshots),
+                (SELECT COUNT(*) FROM armory_renders)",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn armory_data_is_deleted_a_month_after_the_last_answer() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.add(&squad, "Aldric-Thornwood", "tank").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let refresh = format!("{squad}/characters/{}/refresh", member_id(&page, 0));
+    let path = character_page(&page, 0);
+    app.wait_for(&path, "/looks/").await;
+    app.discord_messages(2).await;
+    let db = app.db().await;
+
+    // The Armory stops finding it: everything stays for now.
+    app.fake.gone.store(true, Ordering::SeqCst);
+    app.post(&refresh, &[]).await;
+    app.wait_for(&squad, "Not on the Armory right now").await;
+    let (documents, snapshots, renders) = armory_rows(&db).await;
+    assert!(documents > 0 && snapshots > 0 && renders > 0);
+
+    // Still nothing a month later. The page was just shown, so what it keeps in memory has to
+    // go too; the name and the tag are the squad's own.
+    a_month_passes(&db).await;
+    app.post(&refresh, &[]).await;
+    let page = app.wait_for(&squad, "check the spelling").await;
+    assert!(page.contains("Aldric") && page.contains("tank"), "{page}");
+    assert!(!page.contains("Level 26"), "{page}");
+    let (_, character) = app.get(&path).await;
+    assert!(!character.contains("/looks/"), "{character}");
+    assert!(!character.contains("Red Defias Mask"), "{character}");
+    assert_eq!(armory_rows(&db).await, (0, 0, 0));
+
+    // Back again, it starts over: what happened meanwhile isn't news.
+    app.fake.gone.store(false, Ordering::SeqCst);
+    app.fake.level.store(40, Ordering::SeqCst);
+    app.post(&refresh, &[]).await;
+    let page = app.wait_for(&squad, "Level 40").await;
+    assert!(!page.contains("this week"), "{page}");
+    app.wait_for(&path, "/looks/").await;
+    app.fake.level.store(41, Ordering::SeqCst);
+    app.post(&refresh, &[]).await;
+    assert_eq!(
+        app.discord_messages(3).await[2],
+        "Aldric Thornwood reached level 41"
+    );
+}
+
+#[tokio::test]
+async fn armory_data_of_a_character_no_squad_has_is_deleted_after_a_month() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    app.wait_for(&character_page(&page, 0), "/looks/").await;
+    app.post(
+        &format!("{squad}/characters/{}/delete", member_id(&page, 0)),
+        &[],
+    )
+    .await;
+    let db = app.db().await;
+    assert!(armory_rows(&db).await.0 > 0, "kept for now");
+    a_month_passes(&db).await;
+    // Adding someone else starts a round.
+    app.add(&squad, "Brena-Ashvale", "").await;
+    for _ in 0..100 {
+        if armory_rows(&db).await == (0, 0, 0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(armory_rows(&db).await, (0, 0, 0));
+    let left: Vec<String> = sqlx::query_scalar("SELECT char_key FROM armory")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(left, ["brena-ashvale"], "not even its name stays");
+}
+
+#[tokio::test]
+async fn a_character_that_still_answers_after_a_month_keeps_its_history() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let path = character_page(&page, 0);
+    app.wait_for(&path, "/looks/").await;
+    let db = app.db().await;
+    // Guilds come last in a round, so once one is there, the round is past its deleting.
+    let guild = format!("/g/eu/{GUILD}");
+    app.get(&guild).await;
+    app.wait_for(&guild, "Brannoc").await;
+    let before = armory_rows(&db).await;
+    let guild_lookups = app.fake.guild_lookups.load(Ordering::SeqCst);
+    // As if the server had been off for a month: it asks again before it deletes.
+    a_month_passes(&db).await;
+    app.fake.level.store(27, Ordering::SeqCst);
+    app.add(&squad, "Brena-Ashvale", "").await;
+    app.wait_for(&squad, "Level 27").await;
+    let page = app.wait_for(&path, "Reached level 27").await;
+    assert!(page.contains("Added to Raiders at level 26"), "{page}");
+    for _ in 0..100 {
+        if app.fake.guild_lookups.load(Ordering::SeqCst) > guild_lookups {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(app.fake.guild_lookups.load(Ordering::SeqCst) > guild_lookups);
+    let after = armory_rows(&db).await;
+    assert_eq!((after.0, after.2), (before.0, before.2));
+    assert!(after.1 > before.1, "{after:?}");
+}
+
+#[tokio::test]
+async fn armory_data_without_a_last_answer_goes_by_its_newest_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = zesquad::db::open(&dir.path().join("zesquad.db"), Region::Eu)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO armory (region, char_key, status, fetched_at, answered_at) VALUES
+             ('eu', 'old-snapshot', 'failed', 500, NULL),
+             ('eu', 'new-snapshot', 'failed', 500, NULL),
+             ('eu', 'old-answer', 'not_found', 500, 99),
+             ('eu', 'new-answer', 'found', 100, 100),
+             ('eu', 'never-answered', 'not_found', 50, NULL);
+         INSERT INTO armory_snapshots (region, char_key, endpoint, fetched_at, body) VALUES
+             ('eu', 'old-snapshot', 'summary', 50, '{}'), ('eu', 'old-snapshot', 'summary', 99, '{}'),
+             ('eu', 'new-snapshot', 'summary', 50, '{}'), ('eu', 'new-snapshot', 'summary', 100, '{}'),
+             ('eu', 'old-answer', 'summary', 50, '{}'), ('eu', 'new-answer', 'summary', 50, '{}');",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(zesquad::db::expire_armory(&db, 100).await.unwrap(), 2);
+    assert_eq!(zesquad::db::expire_armory(&db, 100).await.unwrap(), 0);
+    let kept: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT char_key, (SELECT COUNT(*) FROM armory_snapshots s WHERE s.char_key = a.char_key)
+         FROM armory a ORDER BY char_key",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    let kept: Vec<(&str, i64)> = kept.iter().map(|(k, n)| (k.as_str(), *n)).collect();
+    assert_eq!(
+        kept,
+        [
+            ("never-answered", 0),
+            ("new-answer", 1),
+            ("new-snapshot", 2)
+        ]
+    );
 }
 
 #[tokio::test]
@@ -4627,9 +4807,19 @@ async fn every_page_links_the_privacy_page() {
     assert!(front.contains("href=\"/privacy\""), "{front}");
     let (status, privacy) = app.get("/privacy").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(privacy.contains("account id") && privacy.contains("zesquad_recent"));
+    assert!(privacy.contains("account id"));
+    for cookie in ["user", "login", "recent", "theme", "house", "tz"] {
+        assert!(privacy.contains(&format!("zesquad_{cookie}<")), "{cookie}");
+    }
+    assert!(!privacy.contains("zesquad_session"), "{privacy}");
     // Without logging in there's no account to see.
     assert_eq!(app.get("/account").await.0, StatusCode::NOT_FOUND);
+
+    // Only a site with a shared password has a cookie for it.
+    let app = app_with(false, Some(PASSWORD)).await;
+    let cookie = session(&log_in(&app, PASSWORD, "/").await);
+    let r = app.get_with("/privacy", &cookie).await;
+    assert!(r.text().await.unwrap().contains("zesquad_session"));
 }
 
 #[tokio::test]

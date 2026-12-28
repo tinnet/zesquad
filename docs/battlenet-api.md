@@ -418,6 +418,22 @@ Forever's Waylaid crates are items 248682 to 248699 (gathered goods) and 248702 
 - 404 means unknown character **or** a character that hasn't logged out since its data was
   published; the API doesn't tell them apart.
 
+### Keeping player data
+
+Blizzard's [data protection notice and FAQ](https://us.forums.blizzard.com/en/blizzard/t/data-protection-notice-and-faq/609)
+(2019-2020, so from before Forever; read 2026-12-28) asks that:
+
+- player data is refreshed at least every 30 days, as "it could belong to a user who has asked for
+  their data to be made private or erased"; "anything past 30 days is non-compliant";
+- data is deleted, not hidden or anonymised, when the API answers 404. It may be stored again if it
+  comes back;
+- guilds and leaderboards are public data and exempt.
+
+A 404 also has harmless causes (see above), so zesquad keeps a character's data through one and
+deletes it 30 days after the last good answer. That grace period is our reading; the FAQ doesn't
+spell it out. Nor does it say whether older versions may be kept while a character is still
+refreshed; zesquad keeps them.
+
 ## Verified with our client
 
 Requests made with zesquad's own client credentials (app token, EU host) on 2026-11-17, two
@@ -461,7 +477,7 @@ launch. Now the path is routed: real characters return data, and unknown ones ge
   race, class, faction, guild, last login, avatar, talents, professions, gear and pets (not
   item levels, see the summary above). A 404 on the summary shows "not on
   the Armory": a typo, or a character that hasn't logged out since it was created. One found
-  before keeps its last data.
+  before keeps its last data for 30 days.
 - With `ZESQUAD_AUCTIONS`, a second background job follows auction houses 110, 111, 113 and 114
   in EU and US (both factions, PvP and PvE). It reads both dumps of a house about hourly and
   keeps prices per item (lowest, median by units, quantity, auctions) for a week, and condensed

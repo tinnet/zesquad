@@ -1618,8 +1618,9 @@ impl<T> Default for Cache<T> {
 /// a few KB parsed.
 pub type ArmoryCache = Cache<Armory>;
 
-/// `fetched_at`, in seconds, and the status.
-type Version = (i64, Option<String>);
+/// `fetched_at`, in seconds, the status and, for a character, `answered_at`: that one goes when
+/// its data expires, which is no fetch.
+type Version = (i64, Option<String>, Option<i64>);
 
 impl<T: Clone> Cache<T> {
     fn get(&self, key: &(String, String), version: &Version) -> Option<T> {
@@ -1702,7 +1703,7 @@ pub async fn members(
             None => Armory::default(),
             Some(at) => {
                 let key = (r.region, r.char_key);
-                let version = (at, r.status.clone());
+                let version = (at, r.status.clone(), r.answered_at);
                 if let Some(armory) = cache.get(&key, &version) {
                     armory
                 } else {
@@ -1995,6 +1996,52 @@ pub async fn store(
     Ok(())
 }
 
+/// Deletes what the Armory said about each character it last gave details for before `before`:
+/// the documents, every snapshot and look, and the Discord cards waiting for one. A squad's
+/// character stays, with its name and tags, as if it had never been answered for; one no squad
+/// has goes altogether. Returns how many characters that was.
+///
+/// Without an `answered_at` (the last try failed when that column came, or a squad has just
+/// added the character again) the newest snapshot says when that was.
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all)]
+pub async fn expire_armory(db: &SqlitePool, before: i64) -> anyhow::Result<usize> {
+    let mut tx = begin_write(db).await?;
+    let expired: Vec<(String, String)> = sqlx::query_as(
+        "SELECT region, char_key FROM armory a
+         WHERE COALESCE(answered_at,
+             (SELECT MAX(s.fetched_at) FROM armory_snapshots s
+              WHERE s.region = a.region AND s.char_key = a.char_key)) < ?",
+    )
+    .bind(before)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (region, key) in &expired {
+        for delete in [
+            "DELETE FROM armory_documents WHERE region = ? AND char_key = ?",
+            "DELETE FROM armory_snapshots WHERE region = ? AND char_key = ?",
+            "DELETE FROM armory_renders WHERE region = ? AND char_key = ?",
+            "DELETE FROM render_waits WHERE region = ? AND char_key = ?",
+            "DELETE FROM stale_cards WHERE region = ? AND char_key = ?",
+            "UPDATE armory SET answered_at = NULL WHERE region = ? AND char_key = ?",
+            "DELETE FROM armory WHERE region = ? AND char_key = ?
+             AND NOT EXISTS (SELECT 1 FROM characters c
+                 WHERE (c.region, c.char_key) = (armory.region, armory.char_key))",
+        ] {
+            sqlx::query(delete)
+                .bind(region)
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(expired.len())
+}
+
 // ---- guilds ----
 
 /// A guild page's guild: where its fetching stands and what its documents say.
@@ -2044,7 +2091,7 @@ pub async fn guild(
         None => Arc::default(),
         Some(at) => {
             let key = (region.as_str().to_owned(), slug.as_str().to_owned());
-            let version = (at, Some(status.clone()));
+            let version = (at, Some(status.clone()), None);
             if let Some(data) = cache.get(&key, &version) {
                 data
             } else {
