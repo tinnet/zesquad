@@ -136,7 +136,15 @@ pub async fn invite_token(path: &str) -> Option<String> {
 
 /// Puts `user` in a squad without an invite.
 pub async fn join(path: &str, user: &User) {
-    squad(path).await.admit(user).await.unwrap();
+    assert!(squad(path).await.admit(user).await.unwrap());
+}
+
+/// Has `user` join by an invite link that's reset after it was found to work. Whether they're in.
+pub async fn join_while_reset(path: &str, user: &User) -> bool {
+    let invited = squad(path).await;
+    squad(path).await.reset_invite().await.unwrap();
+
+    invited.admit(user).await.unwrap()
 }
 
 /// Everyone in a squad with their role: the owner, then in the order they joined.

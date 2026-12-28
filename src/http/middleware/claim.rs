@@ -17,7 +17,8 @@ pub async fn claim_open_squad(
         let squad = request.model::<Squad>("squad").await?;
         if squad.is_open() {
             if squad.claim(&user).await? {
-                tracing::info!(user = user.id, squad = squad.id, "claimed a squad");
+                // The framework names the path in every log line, and this one's links the squad.
+                tracing::debug!(user = user.id, "claimed a squad");
             }
 
             let uri = request.uri();

@@ -208,7 +208,7 @@ pub async fn update(mut squad: Squad, Valid(form): Valid<NewName>) -> laravel::R
 pub async fn destroy(auth: Auth<User>, squad: Squad) -> laravel::Result<Redirect> {
     auth.authorize(SquadPolicy::own, &squad).await?;
 
-    tracing::info!(squad = squad.id, "squad deleted");
+    tracing::info!("squad deleted");
     squad.delete().await?;
 
     Ok(redirect!(index))

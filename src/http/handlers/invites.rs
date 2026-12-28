@@ -18,9 +18,10 @@ pub async fn show(squad: Squad, user: Authenticated<User>) -> laravel::Result<Re
 }
 
 pub async fn store(squad: Squad, user: Authenticated<User>) -> laravel::Result<Redirect> {
-    squad.admit(&user).await?;
-    // The framework names the path in every log line, and this one's is a working invite.
-    tracing::debug!(user = user.id, squad = squad.id, "joined a squad");
+    if squad.admit(&user).await? {
+        // The framework names the path in every log line, and this one's is a working invite.
+        tracing::debug!(user = user.id, "joined a squad");
+    }
 
     Ok(redirect!(squads::show, &squad))
 }

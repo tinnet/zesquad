@@ -667,6 +667,20 @@ async fn the_owner_can_reset_the_invite_link(app: Application) {
     r.assert_found();
 }
 
+#[laravel::test(app = with_login)]
+async fn an_invite_reset_while_someone_joins_keeps_them_out(app: Application) {
+    let _services = Services::fake();
+    let owner = db::user("Testhero#1234").await;
+    let friend = db::user("Friendly#5678").await;
+    let squad = app.squad_by(Some(&owner), "Thursday raiders").await;
+
+    assert!(!db::join_while_reset(&squad, &friend).await);
+
+    // They can look, like anyone with the squad's link, and no more.
+    let page = app.get(&squad).acting_as(&friend).await.text();
+    assert!(page.contains("Ask a member for the invite link"), "{page}");
+}
+
 #[laravel::test]
 async fn without_accounts_there_are_no_invites(app: Application) {
     let squad = app.squad("Thursday raiders").await;

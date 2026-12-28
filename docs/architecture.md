@@ -642,8 +642,9 @@ fetch with the new one (`discord::news`). Only Discord's own
 webhook URLs are taken, so a squad can't make the server send requests elsewhere; the
 webhook's path is kept in `squads.discord_webhook`, and pages only ever show the end of its id,
 since the token is a secret. Setting one up posts a hello and waits for it, so a wrong or
-deleted webhook is refused on the spot; later posts are jobs, tried again
-for about 20 minutes unless Discord refuses them for good. Messages turn mentions off (`allowed_mentions`) and escape Markdown, so names can't
+deleted webhook is refused on the spot; later posts are jobs, tried again for about 20 minutes
+unless Discord refuses them for good. Errors name the webhook without its token. Messages turn
+mentions off (`allowed_mentions`) and escape Markdown, so names can't
 ping anyone or add links, and they link the squad on `APP_URL`. Group DMs
 can't have webhooks, so it's a server channel or one of its threads (`?thread_id=`).
 
@@ -742,7 +743,8 @@ it on; the squad page keeps only the view link (left out for a private squad, wh
 a 404 to anyone else). Opening it logged
 out sends you to log in and back; logged in, it asks "Join *squad*?" with one button. Only the
 POST joins, so a chat app previewing the link can't join anyone. The owner can **Reset** the
-token; the old link stops working, and members who joined with it stay.
+token; the old link stops working at once, even for someone joining in that moment
+(`Squad::admit` checks it again as it lets them in), and members who joined with it stay.
 
 The owner picks who can see the squad on its settings page: **Only members** (`private`), **Anyone
 with the link** (`unlisted`) or **Everyone** (`public`); `open` isn't offered. A private squad's

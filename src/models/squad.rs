@@ -158,12 +158,24 @@ impl Squad {
             .await
     }
 
-    /// Lets someone in as a member; nothing changes if they're in it already.
-    pub async fn admit(&self, user: &User) -> laravel::Result<()> {
-        match self.joiners().attach(user).await {
-            Err(error) if db::is_unique_violation(&error) => Ok(()),
-            attached => attached,
-        }
+    /// Lets someone in as a member who has the invite token it was loaded with. `false` when
+    /// nothing changed: they're in it already, or the token was reset since.
+    pub async fn admit(&self, user: &User) -> laravel::Result<bool> {
+        let invited = Self::query()
+            .filter(Self::id.eq(&self.id) & Self::invite_token.eq(&self.invite_token))
+            .lock_for_update();
+
+        db::transaction(async |_| {
+            if !invited.exists().await? {
+                return Ok(false);
+            }
+
+            match self.joiners().attach(user).await {
+                Err(error) if db::is_unique_violation(&error) => Ok(false),
+                attached => attached.map(|()| true),
+            }
+        })
+        .await
     }
 
     /// `user`'s place in it; `None` when they aren't in it. Asked once per request.
