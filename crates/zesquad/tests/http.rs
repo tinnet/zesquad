@@ -80,6 +80,10 @@ struct Fake {
     icons_down: Arc<AtomicBool>,
     /// House 110 serves its next dumps (see [`next_dump`]).
     next_dumps: Arc<AtomicBool>,
+    /// House 110's next dumps come out right after its items dump was asked for once more.
+    dumps_due: Arc<AtomicBool>,
+    /// House 110's items dump lists no auctions.
+    empty_items: Arc<AtomicBool>,
 }
 
 /// Whether a request to the fake Battle.net carries the app's token.
@@ -563,6 +567,9 @@ async fn fake_auctions(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let next = house == "110" && fake.next_dumps.load(Ordering::SeqCst);
+    if house == "110" && !commodities && fake.dumps_due.swap(false, Ordering::SeqCst) {
+        fake.next_dumps.store(true, Ordering::SeqCst);
+    }
     // EU house 113's commodities changed later than the rest.
     let modified = if (region, house, commodities) == ("eu", "113", true) || next {
         NEXT_MODIFIED
@@ -572,7 +579,9 @@ async fn fake_auctions(
     if since == Some(DUMPS_MODIFIED) && modified == DUMPS_MODIFIED {
         return StatusCode::NOT_MODIFIED.into_response();
     }
-    let body = if next {
+    let body = if house == "110" && !commodities && fake.empty_items.load(Ordering::SeqCst) {
+        r#"{"auctions":[]}"#.to_owned()
+    } else if next {
         next_dump(commodities)
     } else if house == "110" {
         let name = if commodities {
@@ -7127,6 +7136,105 @@ async fn unchanged_auction_dumps_are_not_downloaded_again() {
             .checked_at,
         Some(2_000)
     );
+}
+
+/// An auction sync against the fake with a database of its own, keeping raw dumps in the folder's
+/// `archive`.
+async fn auction_sync(
+    fake_url: &str,
+    dir: &std::path::Path,
+) -> (sqlx::SqlitePool, zesquad::auctions::AuctionSync) {
+    let db = zesquad::db::open(&dir.join("zesquad.db"), Region::Eu)
+        .await
+        .unwrap();
+    let config = zesquad::armory::Config::new(
+        CLIENT_ID.into(),
+        CLIENT_SECRET.into(),
+        Some(fake_url),
+        &format!("{fake_url}/token"),
+    )
+    .unwrap();
+    let archive = zesquad::archive::Archive::new(archive_config(fake_url, &dir.join("archive")));
+    let sync = zesquad::auctions::AuctionSync {
+        db: db.clone(),
+        client: Arc::new(zesquad::armory::Client::new(config).unwrap()),
+        archive: Some(Arc::new(archive.unwrap())),
+    };
+    (db, sync)
+}
+
+#[tokio::test]
+async fn an_auction_dump_published_between_two_requests_is_archived_and_compared() {
+    use zesquad::db;
+    use zesquad_core::auctions::followed;
+
+    let (fake_url, fake) = start_fake().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (db, sync) = auction_sync(&fake_url, dir.path()).await;
+    let eu110 = followed()
+        .find(|h| h.region == Region::Eu && h.id == 110)
+        .unwrap();
+    sync.update(eu110, 1_000).await.unwrap();
+    fake.auction_requests.lock().unwrap().clear();
+
+    // The items dump hasn't changed yet, the commodities have: asked again, so has the other.
+    fake.dumps_due.store(true, Ordering::SeqCst);
+    sync.update(eu110, 4_600).await.unwrap();
+    assert_eq!(
+        *fake.auction_requests.lock().unwrap(),
+        [
+            "eu/110 if-modified-since",
+            "eu/110/commodities if-modified-since",
+            "eu/110"
+        ]
+    );
+    for (kind, commodities) in [("items", false), ("commodities", true)] {
+        let kept = dir.path().join(format!(
+            "archive/eu/110/2026-11-20/20261120T212348Z-{kind}.json.zst"
+        ));
+        assert!(kept.exists(), "the new {kind} dump is kept");
+        assert_eq!(
+            unzstd(&std::fs::read(kept).unwrap()),
+            next_dump(commodities)
+        );
+    }
+    let sales = db::sales_since(&db, Region::Eu, 110, None, 0)
+        .await
+        .unwrap();
+    assert_eq!((sales.seconds, sales.items.len()), (3_600, 2));
+}
+
+#[tokio::test]
+async fn a_dump_without_auctions_is_not_a_house_selling_out() {
+    use zesquad::db;
+    use zesquad_core::auctions::followed;
+
+    let (fake_url, fake) = start_fake().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (db, sync) = auction_sync(&fake_url, dir.path()).await;
+    let eu110 = followed()
+        .find(|h| h.region == Region::Eu && h.id == 110)
+        .unwrap();
+    sync.update(eu110, 1_000).await.unwrap();
+    let sales = || db::sales_since(&db, Region::Eu, 110, None, 0);
+    let status = || db::house_status(&db, Region::Eu, 110);
+
+    // An hour later the items dump is there but empty: nothing is stored, and the house says so.
+    fake.next_dumps.store(true, Ordering::SeqCst);
+    fake.empty_items.store(true, Ordering::SeqCst);
+    sync.update(eu110, 4_600).await.unwrap();
+    assert_eq!(sales().await.unwrap().items, []);
+    let failed = status().await.unwrap();
+    assert_eq!(failed.snapshots, 1);
+    assert!(failed.error.unwrap().contains("without auctions"));
+
+    // Once it's whole again, it's compared with the last whole one.
+    fake.empty_items.store(false, Ordering::SeqCst);
+    sync.update(eu110, 5_500).await.unwrap();
+    let sales = sales().await.unwrap();
+    assert_eq!((sales.seconds, sales.items.len()), (3_600, 2));
+    let status = status().await.unwrap();
+    assert_eq!((status.snapshots, status.error), (2, None));
 }
 
 /// `html`'s text, each tag a space.
