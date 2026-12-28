@@ -5758,7 +5758,8 @@ async fn seed_house_at(db: &sqlx::SqlitePool, house: u32, at: i64, prices: &[(u3
                 auctions: 3,
             })
             .collect(),
-        fingerprint: u64::from(house),
+        // Another time's is another snapshot, not a repeat of the last.
+        fingerprint: u64::try_from(at).unwrap() + u64::from(house),
     };
     db::store_auctions(db, Region::Eu, house, at, &snapshot)
         .await
@@ -6211,6 +6212,77 @@ async fn a_craft_costs_the_same_on_its_item_page_and_the_cooldowns_page() {
         panel.contains(&format!("Profit buying the reagents {profit}")),
         "{panel}"
     );
+}
+
+/// The text of the craft table's row for `craft`, words squashed.
+fn craft_row(page: &str, craft: &str) -> String {
+    let at = page.find(&format!("{craft}</a>")).expect(craft);
+    let row = &page[at..at + page[at..].find("</tr>").unwrap()];
+    text_of(row)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[tokio::test]
+async fn a_craft_sells_for_the_price_its_profit_comes_from() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // Mooncloth typically costs 5g and a day ago 4g, but one is up at 3g now; two Felcloth
+    // cost 2g. A Major Mana Potion is typically 2g, one is up at 1g 50s.
+    let now = zesquad::db::now();
+    seed_house_at(&db, 113, now - 86_400, &[(14342, 40_000)]).await;
+    seed_house(
+        &db,
+        113,
+        &[(14256, 10_000), (14342, 50_000), (13444, 20_000)],
+    )
+    .await;
+    seed_listings(&db, 113, now, &[(14342, 30_000, 1), (13444, 15_000, 1)]).await;
+
+    // 3g less the 5% cut is 2g 85s: 85s more than the Felcloth. The range stays the typical
+    // price's, and the tooltip says so.
+    let (_, page) = app
+        .get("/auctions/cooldowns?region=eu&faction=horde&ruleset=pvp")
+        .await;
+    let row = craft_row(&page, "Mooncloth");
+    assert!(row.contains("2 g 3 g 4 g – 5 g 95 s"), "{row}");
+    assert!(row.contains("85 s"), "{row}");
+    assert!(
+        page.contains(r#"title="Typical price over 7 days: average 4g 50s, lowest 4g"#),
+        "{page}"
+    );
+    let (_, page) = app
+        .get("/auctions/potions?region=eu&faction=horde&ruleset=pvp")
+        .await;
+    let row = craft_row(&page, "Major Mana Potion");
+    assert!(row.contains("not on sale 1 g 50 s — —"), "{row}");
+}
+
+#[tokio::test]
+async fn a_craft_that_sold_out_is_not_on_sale() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // Mooncloth and a Major Mana Potion were last on sale five days ago; Felcloth is now.
+    let now = zesquad::db::now();
+    let before = [(14256, 10_000), (14342, 40_000), (13444, 20_000)];
+    seed_house_at(&db, 113, now - 5 * 86_400, &before).await;
+    sqlx::query("DELETE FROM auction_listings")
+        .execute(&db)
+        .await
+        .unwrap();
+    seed_house_at(&db, 113, now, &[(14256, 10_000), (785, 100), (2447, 50)]).await;
+
+    let (_, page) = app
+        .get("/auctions/cooldowns?region=eu&faction=horde&ruleset=pvp")
+        .await;
+    let row = craft_row(&page, "Mooncloth");
+    assert!(row.contains("2 g not on sale — —"), "{row}");
+    // Neither its herbs nor the potion: counted with the others, not listed.
+    let (_, page) = app
+        .get("/auctions/potions?region=eu&faction=horde&ruleset=pvp")
+        .await;
+    assert!(!page.contains("Major Mana Potion</a>"), "{page}");
 }
 
 #[tokio::test]

@@ -304,9 +304,9 @@ the house hasn't been collected lately), and work out
 what they show on the spot: no ranking is stored. Each has the overview's search box.
 
 - `/auctions/cooldowns`: each cooldown craft, priced as in `docs/crafting.md` from the house's
-  listings: the reagents and the result, the result's line over the last week, the profit using your
-  own reagents and buying them, each with what it comes to a day over the cooldown, best a day
-  first.
+  listings: the reagents and the result, its typical price's line and range over the last week,
+  the profit using your own reagents and buying them, each with what it comes to a day over the
+  cooldown, best a day first.
 - `/auctions/processing`: each processing recipe (smelting, bolts, leather and hides,
   essences, enchanting and alchemy reagents): what it sells for, what its materials cost, what
   processing gains over selling the materials as they are, and the profit buying them. Best

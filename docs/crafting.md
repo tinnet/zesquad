@@ -74,7 +74,8 @@ All per craft, from the house's listings in its last dumps, as a crafter would d
   (`pricing::buy`), or for one vendors sell (a vial) the item data's `purchase_price` for its
   `purchase_quantity`. Not enough on sale means no total and no profit.
 - **Sells for**: the product's cheapest listing, times how many a craft makes. Matching it
-  puts a listing first in line (see `selling.md`).
+  puts a listing first in line (see `selling.md`). The line and range under it on the
+  cooldowns and potions pages are the typical price over the last week, which is often higher.
 - **Profit buying the reagents**: the sale after the house's cut, less the reagents' cost.
 - **Gain over selling your own reagents**: the sale after the cut, less what selling the
   auction-house reagents at their cheapest listing would have left after the cut, less the
