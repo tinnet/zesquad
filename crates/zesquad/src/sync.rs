@@ -20,6 +20,10 @@ use crate::discord::{Discord, Stale};
 const TICK: Duration = Duration::from_secs(60);
 /// Guilds nobody opened for this long stop being refreshed.
 const GUILD_INTEREST: i64 = 7 * 86_400;
+/// How long a character's Armory data is kept after the Armory last gave it. Blizzard wants
+/// player data refreshed or deleted within 30 days, as the player may have asked for it to be
+/// erased (see "Keeping player data" in `docs/battlenet-api.md`).
+const DATA_LIFE: i64 = 30 * 86_400;
 /// How long the sync keeps checking for a character's new render (see `render_waits`).
 const RENDER_PATIENCE: i64 = 2 * 86_400;
 /// How long a join waits for a first fetch that keeps failing, or that Battle.net keeps asking
@@ -46,6 +50,12 @@ impl Syncer {
         loop {
             if let Err(e) = self.refresh_due().await {
                 tracing::warn!("armory refresh failed: {e:#}");
+            }
+            // After the refresh, so a server that was off for a month asks before it deletes.
+            match db::expire_armory(&self.db, db::now() - DATA_LIFE).await {
+                Ok(0) => {}
+                Ok(characters) => tracing::info!(characters, "deleted expired armory data"),
+                Err(e) => tracing::warn!("deleting expired armory data failed: {e:#}"),
             }
             if let Err(e) = self.announce_joins().await {
                 tracing::warn!("announcing joins failed: {e:#}");

@@ -35,9 +35,10 @@ erDiagram
   regions took their characters' region, or `ZESQUAD_BNET_REGION` when empty.
 - A character belongs to one squad; the same character in two squads is two rows.
 - `armory` holds one row per `(region, char_key)`, shared by every squad with that character, so
-  each character is fetched once. Rows for characters no squad has any more are kept but not
-  refreshed. When a squad adds one of those again, its row starts over (`db::follow`): the last
-  data may be months old, so it isn't shown, and the first fetch isn't compared with it.
+  each character is fetched once. Rows for characters no squad has any more aren't refreshed,
+  and go after 30 days (see Expiry). When a squad adds one of those again, its row starts over
+  (`db::follow`): the last data may be weeks old, so it isn't shown, and the first fetch isn't
+  compared with it.
 - `tag_colours` holds the colours picked for a squad's tags, by tag key, separate from the
   tags themselves: a colour stays when a tag goes away and comes back.
 - `guilds` holds one row per `(region, slug)` someone opened a page for, apart from squads, and
@@ -109,9 +110,21 @@ look is kept when it differs from the last one. Discord cards show the newest ke
 posted while the character waits is remembered in `stale_cards` and edited to show the new look
 when it comes (the webhook may edit its own messages, `PATCH .../messages/{id}`).
 
-**TODO:** nothing is ever deleted. Once the tables get big, expire old snapshots (keep, say, the
-last one per level and per week) or move them and the renders to object storage like the auction
-archive.
+**TODO:** a character the Armory keeps answering for keeps every snapshot. Once the tables get
+big, thin them out (keep, say, the last one per level and per week) or move them and the renders
+to object storage like the auction archive.
+
+### Expiry
+
+Blizzard wants player data refreshed or deleted within 30 days (see Keeping player data in
+`docs/battlenet-api.md`). So after each round of refreshes the sync deletes everything the Armory
+said about a character it last gave details for more than 30 days ago (`db::expire_armory`):
+documents, snapshots, renders, and Discord cards waiting for a render. That's a character the
+Armory answers 404 for, one no squad has any more, or all of them after a month's outage. In a
+squad, the character stays with its name and tags, and its next good fetch is its first again.
+When the last answer was is `armory.answered_at`, or the newest snapshot where that's empty.
+Guilds don't expire: Blizzard counts them as public data. Backups aren't touched, so they keep
+expired data for as long as they're kept.
 
 ## Guilds
 
