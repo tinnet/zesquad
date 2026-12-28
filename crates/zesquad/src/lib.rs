@@ -34,6 +34,7 @@ use axum::http::{Request, Response, StatusCode};
 use futures_util::FutureExt as _;
 use sqlx::SqlitePool;
 use tokio::sync::Notify;
+use tokio::task::JoinHandle;
 use tower_http::compression::CompressionLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
@@ -44,8 +45,9 @@ const SLOW_RESPONSE: Duration = Duration::from_millis(250);
 // Docker kills a container ten seconds after asking it to stop. All of a stop fits well within
 // that: these two, then a second each for the last traces (`telemetry`) and for work left on
 // other threads (`main`).
-/// How long open requests get to finish once the server is told to stop.
-const LAST_REQUESTS: Duration = Duration::from_secs(4);
+/// How long open requests and news on its way to Discord get to finish once the server is told
+/// to stop.
+const LAST_WORK: Duration = Duration::from_secs(4);
 /// How long closing the database may take after that.
 const CLOSE_DATABASE: Duration = Duration::from_secs(2);
 
@@ -114,12 +116,13 @@ pub struct Settings {
 pub struct Running {
     /// The bound address (useful when listening on port 0).
     pub addr: SocketAddr,
-    pub server: tokio::task::JoinHandle<anyhow::Result<()>>,
+    pub server: JoinHandle<anyhow::Result<()>>,
 }
 
 /// Opens the database, binds the listener and spawns the server, the Armory sync and, when
-/// asked for, the auction sync. When `shutdown` completes the server stops: open requests get
-/// [`LAST_REQUESTS`] to finish, the syncs are aborted, and the database is closed.
+/// asked for, the auction sync. When `shutdown` completes the server stops: the syncs are
+/// aborted, open requests and news on its way to Discord get [`LAST_WORK`] to finish, and the
+/// database is closed.
 ///
 /// # Errors
 ///
@@ -198,7 +201,7 @@ pub async fn start(
         armory_cache: Arc::default(),
         guild_cache: Arc::default(),
         auth,
-        discord,
+        discord: discord.clone(),
         limiter: Arc::new(limits::Limiter::new(settings.limits, settings.trust_proxy)),
         cards: Arc::new(cards::Cards::new(icon_host)?),
     };
@@ -214,7 +217,7 @@ pub async fn start(
         .await
         .with_context(|| format!("listening on {}", settings.listen))?;
     let addr = listener.local_addr()?;
-    let server = tokio::spawn(serve(listener, app, shutdown, db, syncs));
+    let server = tokio::spawn(serve(listener, app, shutdown, db, syncs, discord));
     Ok(Running { addr, server })
 }
 
@@ -235,15 +238,16 @@ async fn keep_running<F: Future<Output = ()>>(task: &str, run: impl Fn() -> F) {
     }
 }
 
-/// Serves until `shutdown` completes, then stops within [`LAST_REQUESTS`] and
-/// [`CLOSE_DATABASE`].
+/// Serves until `shutdown` completes, then stops within [`LAST_WORK`] and [`CLOSE_DATABASE`].
 async fn serve(
     listener: tokio::net::TcpListener,
     app: axum::Router,
     shutdown: impl Future<Output = ()> + Send + 'static,
     db: SqlitePool,
-    syncs: Vec<tokio::task::JoinHandle<()>>,
+    syncs: Vec<JoinHandle<()>>,
+    discord: Arc<discord::Discord>,
 ) -> anyhow::Result<()> {
+    let running: Vec<_> = syncs.iter().map(JoinHandle::abort_handle).collect();
     let stopping = Arc::new(Notify::new());
     let told = stopping.clone();
     let serve = axum::serve(
@@ -252,37 +256,38 @@ async fn serve(
     )
     .with_graceful_shutdown(async move {
         shutdown.await;
+        for sync in running {
+            sync.abort();
+        }
         told.notify_one();
     });
+    let finish = async {
+        let served = serve.await;
+        // Only then can no more news come.
+        for sync in syncs {
+            let _ = sync.await;
+        }
+        discord.outgoing.finished().await;
+        served
+    };
     let out_of_time = async {
         stopping.notified().await;
-        tokio::time::sleep(LAST_REQUESTS).await;
+        tokio::time::sleep(LAST_WORK).await;
     };
     let served = tokio::select! {
-        served = serve => served,
+        served = finish => served,
         () = out_of_time => {
-            tracing::warn!("stopping with requests still open");
+            tracing::warn!("stopping with requests or Discord posts still open");
             Ok(())
         }
     };
-    let closed = tokio::time::timeout(CLOSE_DATABASE, close(&db, syncs)).await;
+    let closed = tokio::time::timeout(CLOSE_DATABASE, db::close(&db)).await;
     if let Err(e) = closed.map_err(Into::into).flatten() {
         tracing::warn!(
             "closing the database failed, its last changes stay in the -wal file: {e:#}"
         );
     }
     served.context("serving HTTP")
-}
-
-/// Stops the syncs and closes the database (see [`db::close`]).
-async fn close(db: &SqlitePool, syncs: Vec<tokio::task::JoinHandle<()>>) -> anyhow::Result<()> {
-    for sync in &syncs {
-        sync.abort();
-    }
-    for sync in syncs {
-        let _ = sync.await;
-    }
-    db::close(db).await
 }
 
 /// Resolves on SIGINT or SIGTERM.

@@ -40,7 +40,7 @@ where
     })
 }
 
-/// How long sending the last traces may hold up a stop (see `LAST_REQUESTS` in the crate root).
+/// How long sending the last traces may hold up a stop (see `LAST_WORK` in the crate root).
 const LAST_TRACES: Duration = Duration::from_secs(1);
 
 /// Exports spans while it lives; [`Exporter::shutdown`] sends what's still queued.
