@@ -114,7 +114,7 @@
 
   {%- if access.allows(Action::Configure) %}
   {%- if let Some(hint) = webhook_hint() %}
-  <h2>Posting to Discord</h2>
+  <h2 id="discord">Posting to Discord</h2>
   <div class="row">
     <p class="grow">New characters and level-ups go to a Discord channel (webhook {{ hint }}).</p>
     <form method="post" action="{{ base }}/discord/delete">
@@ -122,7 +122,15 @@
     </form>
   </div>
   {%- else %}
-  <h2>Post to Discord</h2>
+  <h2 id="discord">Post to Discord</h2>
+  {%- if let Some(when) = webhook_deleted() %}
+  <div class="row">
+    <p class="grow error">Posting stopped {{ when }}: the webhook was deleted in Discord. Set up a new one to go on.</p>
+    <form method="post" action="{{ base }}/discord/delete">
+      <button type="submit" class="quiet">Don't post any more</button>
+    </form>
+  </div>
+  {%- endif %}
   <p class="hint">
     Post new characters and level-ups to a channel in your Discord server: in the channel's
     settings, open Integrations, then Webhooks, make a new webhook and copy its URL.
@@ -130,12 +138,15 @@
   <form method="post" action="{{ base }}/discord" class="row">
     <label class="grow">
       <span class="visually-hidden">Discord webhook URL</span>
-      <input name="webhook" type="url" placeholder="https://discord.com/api/webhooks/…" required autocomplete="off">
+      {#- After an error the browser goes to it, far down the page. The URL is a secret, so it
+          isn't put back. #}
+      <input name="webhook" type="url" placeholder="https://discord.com/api/webhooks/…" required autocomplete="off"
+        {%- if discord_error.is_some() %} aria-invalid="true" aria-describedby="discord-error" autofocus{% endif %}>
     </label>
     <button type="submit">Start posting</button>
   </form>
   {%- endif %}
-  {% if let Some(error) = discord_error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if let Some(error) = discord_error %}<p class="error" role="alert" id="discord-error">{{ error }}</p>{% endif %}
   {%- endif %}
 
   {%- if access.allows(Action::Own) %}
@@ -147,4 +158,5 @@
   {%- endif %}
 </section>
 <script src="{{ crate::assets::base() }}/share.js" defer></script>
+<script src="{{ crate::assets::base() }}/keyboard.js" defer></script>
 {% endblock %}

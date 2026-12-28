@@ -18,6 +18,10 @@ use zesquad_core::Region;
 use crate::db;
 use crate::web::{character_path, squad_path};
 
+/// The code in Discord's 404 when the webhook itself is gone. A deleted thread or message is a
+/// 404 too, with another code (10003, 10008). See "JSON error codes" in Discord's API docs.
+const UNKNOWN_WEBHOOK: u64 = 10_015;
+
 /// Discord's API host.
 pub const API_URL: &str = "https://discord.com";
 
@@ -36,13 +40,15 @@ pub struct Discord {
     pub outgoing: Outgoing,
     http: reqwest::Client,
     config: Config,
+    /// To drop webhooks that were deleted in Discord.
+    db: SqlitePool,
 }
 
 impl Discord {
     /// # Errors
     ///
     /// When the HTTP client can't be built.
-    pub fn new(config: Config) -> anyhow::Result<Self> {
+    pub fn new(config: Config, db: SqlitePool) -> anyhow::Result<Self> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(10))
             .user_agent(concat!("zesquad/", env!("CARGO_PKG_VERSION")))
@@ -51,6 +57,7 @@ impl Discord {
             outgoing: Outgoing::default(),
             http,
             config,
+            db,
         })
     }
 
@@ -90,9 +97,10 @@ impl Discord {
         let response = request
             .send()
             .await
+            // reqwest's errors carry the URL, which here holds the webhook's token.
+            .map_err(reqwest::Error::without_url)
             .with_context(|| format!("posting to Discord {hook}"))?;
-        let status = response.status();
-        anyhow::ensure!(status.is_success(), "Discord {hook} answered {status}");
+        let response = self.accepted(hook, response).await?;
         let posted: serde_json::Value = response.json().await.unwrap_or_default();
         Ok(posted["id"].as_str().map(str::to_owned))
     }
@@ -119,10 +127,31 @@ impl Discord {
         let response = request
             .send()
             .await
+            .map_err(reqwest::Error::without_url)
             .with_context(|| format!("editing a message of Discord {hook}"))?;
-        let status = response.status();
-        anyhow::ensure!(status.is_success(), "Discord {hook} answered {status}");
+        self.accepted(hook, response).await?;
         Ok(())
+    }
+
+    /// Discord's answer when it took the request, else an error. When the webhook was deleted in
+    /// Discord, squads stop posting to it, and their pages say so.
+    async fn accepted(
+        &self,
+        hook: &Webhook,
+        response: reqwest::Response,
+    ) -> anyhow::Result<reqwest::Response> {
+        let status = response.status();
+        if status.is_success() {
+            return Ok(response);
+        }
+        let answer: serde_json::Value = response.json().await.unwrap_or_default();
+        if status == reqwest::StatusCode::NOT_FOUND && answer["code"] == UNKNOWN_WEBHOOK {
+            db::forget_webhook(&self.db, hook)
+                .await
+                .with_context(|| format!("dropping Discord {hook}, which was deleted"))?;
+            anyhow::bail!("Discord {hook} was deleted; nothing is posted there any more");
+        }
+        anyhow::bail!("Discord {hook} answered {status}");
     }
 
     /// A character's render (`profile.render_url`) cropped to the character, for the corner of

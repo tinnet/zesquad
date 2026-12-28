@@ -67,7 +67,7 @@ impl Auth {
         constant_time_eq(&given, &self.password_hash)
     }
 
-    fn has_session(&self, headers: &HeaderMap) -> bool {
+    pub fn has_session(&self, headers: &HeaderMap) -> bool {
         cookie(headers, COOKIE)
             .is_some_and(|v| constant_time_eq(v.as_bytes(), self.token.as_bytes()))
     }
@@ -113,7 +113,11 @@ pub async fn require(State(state): State<AppState>, request: Request, next: Next
     }
     let login = format!(
         "/login?next={}",
-        crate::web::urlencode(&return_to(&request))
+        crate::web::urlencode(&return_to(
+            request.method(),
+            request.uri(),
+            request.headers()
+        ))
     );
     if Htmx::of(request.headers()) {
         // htmx would swap a redirect's target into the page; HX-Redirect makes it navigate
@@ -130,9 +134,8 @@ pub async fn require(State(state): State<AppState>, request: Request, next: Next
 /// The page to come back to after logging in. A GET is the page itself. An htmx request is a
 /// fragment or a form post, so it's the page htmx was on (`HX-Current-URL`); any other form
 /// post can't be repeated by a GET, so it's the page it came from (`Referer`), or `/`.
-fn return_to(request: &Request) -> String {
-    let uri = request.uri();
-    if request.method() == Method::GET && !Htmx::of(request.headers()) {
+pub fn return_to(method: &Method, uri: &Uri, headers: &HeaderMap) -> String {
+    if method == Method::GET && !Htmx::of(headers) {
         return uri
             .path_and_query()
             .map_or("/", PathAndQuery::as_str)
@@ -140,7 +143,7 @@ fn return_to(request: &Request) -> String {
     }
     let page = ["hx-current-url", header::REFERER.as_str()]
         .iter()
-        .find_map(|name| request.headers().get(*name)?.to_str().ok())
+        .find_map(|name| headers.get(*name)?.to_str().ok())
         .and_then(|url| url.parse::<Uri>().ok())
         .and_then(|url| url.path_and_query().map(|p| p.as_str().to_owned()));
     zesquad_core::redirect::safe_next(page.as_deref()).to_owned()

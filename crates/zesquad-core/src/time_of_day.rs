@@ -1042,6 +1042,33 @@ mod tests {
     }
 
     #[test]
+    fn a_first_hour_with_nothing_sold_draws_no_chart() {
+        // One snapshot compared, in which nobody bought anything: too few for a spread.
+        let at = 1_700_000_000;
+        let point = Point {
+            at,
+            lowest: 1,
+            median: 1,
+            quantity: 5,
+        };
+        let compared = Compared {
+            at,
+            seconds: 3_500,
+            sold: 0,
+            house_sold: 0,
+        };
+        let p = profile(&[point], &[compared], &zone("cet"), i64::MIN).unwrap();
+        let size = Size {
+            plot_w: 720.0,
+            price_h: 200.0,
+            gap: 10.0,
+            sold_h: 60.0,
+        };
+        assert_eq!(band_chart(&p, size), None);
+        assert_eq!(heatmap(&p, 720.0, 16.0), None);
+    }
+
+    #[test]
     fn lone_hours_still_draw() {
         assert_eq!(
             path(
@@ -1085,7 +1112,12 @@ mod tests {
                 }
             }
             let size = Size { plot_w: 720.0, price_h: 200.0, gap: 10.0, sold_h: 60.0 };
-            let c = band_chart(&p, size).unwrap();
+            let chart = band_chart(&p, size);
+            // No chart exactly when there's nothing to draw: no spread and nothing sold.
+            let spread = p.hours.iter().any(|h| h.lowest.is_some() || h.median.is_some());
+            let sold = compared.iter().any(|c| c.sold > 0);
+            prop_assert_eq!(chart.is_some(), spread || sold);
+            let Some(c) = chart else { return Ok(()) };
             prop_assert!(c.levels.len() >= 2 && c.levels.len() <= 10, "{:?}", c.levels);
             prop_assert!(c.zero >= -0.1 && c.zero <= size.price_h + 0.1);
             for d in [&c.band, &c.line, &c.median] {

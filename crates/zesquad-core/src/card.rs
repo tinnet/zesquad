@@ -6,6 +6,7 @@ use std::fmt::Write as _;
 
 use crate::auctions::Money;
 use crate::sparkline::Sparkline;
+use crate::text::is_not_xml;
 
 pub const WIDTH: u32 = 1200;
 pub const HEIGHT: u32 = 630;
@@ -587,8 +588,8 @@ pub fn escape(s: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
-            // Control characters aren't allowed in XML.
-            c if c.is_control() => {}
+            // Not allowed in XML.
+            c if c.is_control() || is_not_xml(c) => {}
             c => out.push(c),
         }
     }

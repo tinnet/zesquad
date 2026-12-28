@@ -27,18 +27,43 @@ pub enum Event {
     },
 }
 
+/// The snapshots from `from` on, of one endpoint's, oldest first.
+fn starting<T>(snapshots: &[(i64, T)], from: i64) -> &[(i64, T)] {
+    &snapshots[snapshots.partition_point(|(at, _)| *at < from)..]
+}
+
+/// The character's level at `at`: the last one seen before then, or else the first seen from
+/// then on (a character is added before its first fetch). Levels from before `from` don't
+/// count, as in [`history`].
+#[must_use]
+pub fn level_at(levels: &[(i64, u64)], from: i64, at: i64) -> Option<u64> {
+    // Seconds are coarse: a refresh in the second it was added comes after.
+    let levels = starting(levels, from);
+    levels
+        .iter()
+        .rev()
+        .find(|(seen, _)| *seen < at)
+        .or_else(|| levels.iter().find(|(seen, _)| *seen >= at))
+        .map(|(_, level)| *level)
+}
+
 /// The events in a character's snapshots from `since` on, newest first. Each list is one
 /// endpoint's snapshots, oldest first, with when they were fetched. Earlier snapshots still
 /// count as what came before: gear worn before `since` isn't new after it.
+///
+/// Those from before `from` are too old to compare with (nobody followed the character for a
+/// while): the first from then on is where it starts, not news. They only say what gear it
+/// has worn.
 #[must_use]
 pub fn history(
     levels: &[(i64, u64)],
     equipment: &[(i64, Vec<Item>)],
     professions: &[(i64, Vec<Profession>)],
+    from: i64,
     since: i64,
 ) -> Vec<Entry> {
     let mut entries = Vec::new();
-    for pair in levels.windows(2) {
+    for pair in starting(levels, from).windows(2) {
         let ((_, was), (at, level)) = (pair[0], pair[1]);
         if level > was {
             entries.push(Entry {
@@ -48,8 +73,9 @@ pub fn history(
         }
     }
     let mut worn: HashSet<u64> = HashSet::new();
+    let start = equipment.len() - starting(equipment, from).len();
     for (i, (at, gear)) in equipment.iter().enumerate() {
-        if i > 0 {
+        if i > start {
             let gear = new_items(gear, &worn, "uncommon");
             if !gear.is_empty() {
                 entries.push(Entry {
@@ -60,7 +86,7 @@ pub fn history(
         }
         worn.extend(gear.iter().filter_map(|item| item.id));
     }
-    for pair in professions.windows(2) {
+    for pair in starting(professions, from).windows(2) {
         for craft in craft_gains(&pair[0].1, &pair[1].1) {
             entries.push(Entry {
                 at: pair[1].0,
@@ -209,7 +235,7 @@ mod tests {
         ];
         let professions = [(10, tailoring(70, 75)), (40, tailoring(75, 150))];
         assert_eq!(
-            history(&levels, &equipment, &professions, 0),
+            history(&levels, &equipment, &professions, 0, 0),
             [
                 Entry {
                     at: 40,
@@ -238,7 +264,7 @@ mod tests {
         );
         // From a later time on, only what happened since; the earlier gear still isn't new.
         assert_eq!(
-            history(&levels, &equipment, &professions, 35),
+            history(&levels, &equipment, &professions, 0, 35),
             [
                 Entry {
                     at: 40,
@@ -259,6 +285,64 @@ mod tests {
 
     #[test]
     fn nothing_kept_is_no_history() {
-        assert_eq!(history(&[], &[], &[], 0), []);
+        assert_eq!(history(&[], &[], &[], 0, 0), []);
+    }
+
+    #[test]
+    fn what_changed_while_nobody_followed_is_not_history() {
+        let levels = [(10, 26), (100, 40), (120, 41)];
+        let equipment = [
+            (10, vec![item(1, "rare")]),
+            (100, vec![item(2, "rare")]),
+            // Back into the piece from long ago, and a new one.
+            (120, vec![item(1, "rare"), item(3, "rare")]),
+        ];
+        let professions = [
+            (10, tailoring(70, 75)),
+            (100, tailoring(140, 150)),
+            (120, tailoring(150, 225)),
+        ];
+        let told = history(&levels, &equipment, &professions, 100, 100);
+        assert_eq!(
+            told,
+            [
+                Entry {
+                    at: 120,
+                    event: Event::Levelled { level: 41 }
+                },
+                Entry {
+                    at: 120,
+                    event: Event::Geared {
+                        gear: vec![item(3, "rare")]
+                    }
+                },
+                Entry {
+                    at: 120,
+                    event: Event::Crafted {
+                        craft: Craft {
+                            profession: "Tailoring".into(),
+                            step: CraftStep::Rank("Expert")
+                        }
+                    }
+                },
+            ]
+        );
+        // Followed all along, the same snapshots tell what happened by 100 too.
+        assert_eq!(history(&levels, &equipment, &professions, 0, 100).len(), 6);
+    }
+
+    #[test]
+    fn the_level_a_character_was_added_at() {
+        let levels = [(10, 26), (100, 40), (120, 41)];
+        // The last seen before, or the first there is.
+        assert_eq!(level_at(&levels, 0, 110), Some(40));
+        assert_eq!(level_at(&levels, 0, 5), Some(26));
+        // In the second it was added, the one seen then comes after.
+        assert_eq!(level_at(&levels, 0, 100), Some(26));
+        // Nobody followed it before 90: 26 is too old to say.
+        assert_eq!(level_at(&levels, 90, 90), Some(40));
+        assert_eq!(level_at(&levels, 90, 110), Some(40));
+        assert_eq!(level_at(&levels, 130, 130), None);
+        assert_eq!(level_at(&[], 0, 0), None);
     }
 }

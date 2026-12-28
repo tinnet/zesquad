@@ -19,7 +19,7 @@ use zesquad_core::guild::{self, Guild, Member as GuildMember, Slug};
 use zesquad_core::refresh::{Status, is_due};
 use zesquad_core::sales;
 use zesquad_core::tags::Colour;
-use zesquad_core::{CharacterName, Region, SquadName, Tag};
+use zesquad_core::{CharacterName, MAX_TAGS, Region, SquadName, Tag};
 
 /// Statements taking longer than this are logged as warnings, with their SQL (sqlx's default
 /// is a second, too slow to notice what makes a page sluggish).
@@ -177,6 +177,10 @@ pub struct Squad {
     pub region: Region,
     /// The Discord webhook's path, as stored; see [`Squad::webhook`].
     discord_webhook: Option<String>,
+    /// When its webhook turned out to be deleted in Discord, until someone sets up another or
+    /// stops posting.
+    #[sqlx(rename = "discord_webhook_deleted_at")]
+    pub webhook_deleted_at: Option<i64>,
     #[sqlx(try_from = "String")]
     pub visibility: Visibility,
     /// The secret in its `/join/<token>` link; `None` for squads nobody owns yet.
@@ -204,11 +208,32 @@ pub async fn set_webhook(
     squad_id: &str,
     webhook: Option<&Webhook>,
 ) -> anyhow::Result<()> {
-    sqlx::query("UPDATE squads SET discord_webhook = ? WHERE id = ?")
-        .bind(webhook.map(Webhook::path))
-        .bind(squad_id)
-        .execute(db)
-        .await?;
+    sqlx::query(
+        "UPDATE squads SET discord_webhook = ?, discord_webhook_deleted_at = NULL WHERE id = ?",
+    )
+    .bind(webhook.map(Webhook::path))
+    .bind(squad_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Stops posting to a webhook that was deleted in Discord, for every squad that does, and
+/// keeps when, so their pages can say so. One set in its place meanwhile stays.
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all)]
+pub async fn forget_webhook(db: &SqlitePool, webhook: &Webhook) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE squads SET discord_webhook = NULL, discord_webhook_deleted_at = ?
+         WHERE discord_webhook = ?",
+    )
+    .bind(now())
+    .bind(webhook.path())
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -222,7 +247,8 @@ pub struct DiscordSquad {
     pub webhook: Webhook,
 }
 
-/// The squads with a Discord channel that have this character.
+/// The squads with a Discord channel that have this character. One whose join is still to be
+/// posted is left out: the join says how the character is then.
 ///
 /// # Errors
 ///
@@ -237,6 +263,7 @@ pub async fn discord_squads_with(
         "SELECT s.id, s.name, c.page_id, c.name, c.surname, s.discord_webhook
          FROM characters c JOIN squads s ON s.id = c.squad_id
          WHERE c.region = ? AND c.char_key = ? AND s.discord_webhook IS NOT NULL
+           AND c.announce_join = 0
          ORDER BY s.id",
     )
     .bind(region.as_str())
@@ -391,6 +418,9 @@ pub struct CharacterRef {
     pub key: String,
     /// When the squad added it; its page shows nothing from before.
     pub added_at: i64,
+    /// Snapshots from before this are too old to say how it was when it was added; 0 when all
+    /// of them count.
+    pub history_from: i64,
 }
 
 /// The squad's character with this page id; nothing for one the squad doesn't have.
@@ -404,27 +434,30 @@ pub async fn character_by_page(
     squad_id: &str,
     page_id: &str,
 ) -> anyhow::Result<Option<CharacterRef>> {
-    let row: Option<(i64, String, String, i64)> = sqlx::query_as(
-        "SELECT id, region, char_key, added_at FROM characters
+    let row: Option<(i64, String, String, i64, i64)> = sqlx::query_as(
+        "SELECT id, region, char_key, added_at, COALESCE(history_from, 0) FROM characters
          WHERE squad_id = ? AND page_id = ?",
     )
     .bind(squad_id)
     .bind(page_id)
     .fetch_optional(db)
     .await?;
-    Ok(row.and_then(|(id, region, key, added_at)| {
+    Ok(row.and_then(|(id, region, key, added_at, history_from)| {
         Some(CharacterRef {
             id,
             region: Region::try_from(region).ok()?,
             key,
             added_at,
+            history_from,
         })
     }))
 }
 
 /// A character's snapshots that tell its history, each oldest first with when it was
-/// fetched: levels, equipment and professions.
+/// fetched: levels, equipment and professions. `from` is where a squad's history of it starts
+/// (see [`CharacterRef::history_from`]).
 pub struct CharacterSnapshots {
+    pub from: i64,
     pub levels: Vec<(i64, u64)>,
     pub equipment: Vec<(i64, Vec<zesquad_core::armory::Item>)>,
     pub professions: Vec<(i64, Vec<zesquad_core::armory::Profession>)>,
@@ -438,18 +471,22 @@ pub async fn character_snapshots(
     db: &SqlitePool,
     region: Region,
     key: &str,
+    from: i64,
 ) -> anyhow::Result<CharacterSnapshots> {
-    // The summary changes at every login, so only its level is read, and only when it changed.
+    // The summary changes at every login, so only its level is read, and only when it changed;
+    // the first from `from` on always counts, as that's the level it starts at.
     let levels: Vec<(i64, i64)> = sqlx::query_as(
         "SELECT fetched_at, level FROM (
-             SELECT fetched_at, json_extract(body, '$.level') AS level,
-                    lag(json_extract(body, '$.level')) OVER (ORDER BY id) AS was
-             FROM armory_snapshots WHERE region = ? AND char_key = ? AND endpoint = ?
-         ) WHERE typeof(level) = 'integer' AND level IS NOT was",
+             SELECT id, fetched_at, json_extract(body, '$.level') AS level,
+                    lag(json_extract(body, '$.level'))
+                        OVER (PARTITION BY fetched_at >= ?4 ORDER BY id) AS was
+             FROM armory_snapshots WHERE region = ?1 AND char_key = ?2 AND endpoint = ?3
+         ) WHERE typeof(level) = 'integer' AND level IS NOT was ORDER BY id",
     )
     .bind(region.as_str())
     .bind(key)
     .bind(Endpoint::Summary.as_str())
+    .bind(from)
     .fetch_all(db)
     .await?;
     let documents = |endpoint: Endpoint| async move {
@@ -473,6 +510,7 @@ pub async fn character_snapshots(
         )
     };
     Ok(CharacterSnapshots {
+        from,
         levels: levels
             .into_iter()
             .filter_map(|(at, level)| Some((at, u64::try_from(level).ok()?)))
@@ -581,8 +619,7 @@ pub async fn wait_for_render(
     Ok(())
 }
 
-/// Ends a character's wait for its render, handing back the cards to edit (all of them when
-/// the render came, to be dropped when it gave up).
+/// Ends a character's wait for its render, which came, handing back the cards to edit.
 ///
 /// # Errors
 ///
@@ -653,6 +690,36 @@ pub async fn remember_stale_card(
     .bind(body.to_string())
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Ends the waits for a render whose time is up, and drops the cards nothing will edit any more:
+/// those whose character isn't waiting, and those posted to a webhook no squad uses now (the
+/// squad was deleted or stopped posting), so its token isn't kept.
+///
+/// A card is only remembered for a character that was already waiting when it was posted, so
+/// none is dropped for being early.
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all)]
+pub async fn forget_stale_cards(db: &SqlitePool) -> anyhow::Result<()> {
+    let mut tx = begin_write(db).await?;
+    sqlx::query("DELETE FROM render_waits WHERE until < ?")
+        .bind(now())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "DELETE FROM stale_cards
+         WHERE NOT EXISTS (SELECT 1 FROM squads s WHERE s.discord_webhook = stale_cards.webhook)
+            OR NOT EXISTS (SELECT 1 FROM render_waits w
+                           WHERE w.region = stale_cards.region
+                             AND w.char_key = stale_cards.char_key)",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -774,7 +841,8 @@ fn invite_token() -> String {
 #[tracing::instrument(skip_all)]
 pub async fn squad(db: &SqlitePool, id: &str) -> anyhow::Result<Option<Squad>> {
     Ok(sqlx::query_as(
-        "SELECT id, name, region, discord_webhook, visibility, invite_token
+        "SELECT id, name, region, discord_webhook, discord_webhook_deleted_at, visibility,
+                invite_token
              FROM squads WHERE id = ?",
     )
     .bind(id)
@@ -790,7 +858,8 @@ pub async fn squad(db: &SqlitePool, id: &str) -> anyhow::Result<Option<Squad>> {
 #[tracing::instrument(skip_all)]
 pub async fn squad_by_invite(db: &SqlitePool, token: &str) -> anyhow::Result<Option<Squad>> {
     Ok(sqlx::query_as(
-        "SELECT id, name, region, discord_webhook, visibility, invite_token
+        "SELECT id, name, region, discord_webhook, discord_webhook_deleted_at, visibility,
+                invite_token
          FROM squads WHERE invite_token = ?",
     )
     .bind(token)
@@ -798,23 +867,27 @@ pub async fn squad_by_invite(db: &SqlitePool, token: &str) -> anyhow::Result<Opt
     .await?)
 }
 
-/// Makes `user_id` a member of a squad; nothing changes if they're in it already.
+/// Makes `user_id` a member of the squad this invite token is for at this very moment. `false`
+/// when nothing changed: they're in it already, or the token was reset just now.
 ///
 /// # Errors
 ///
 /// On database errors.
 #[tracing::instrument(skip_all)]
-pub async fn join(db: &SqlitePool, squad_id: &str, user_id: i64) -> anyhow::Result<()> {
-    sqlx::query(
-        "INSERT INTO squad_members (squad_id, user_id, role, joined_at) VALUES (?, ?, 'member', ?)
+pub async fn join(db: &SqlitePool, token: &str, user_id: i64) -> anyhow::Result<bool> {
+    let joined = sqlx::query(
+        "INSERT INTO squad_members (squad_id, user_id, role, joined_at)
+         SELECT id, ?, 'member', ? FROM squads WHERE invite_token = ?
          ON CONFLICT DO NOTHING",
     )
-    .bind(squad_id)
     .bind(user_id)
     .bind(now())
+    .bind(token)
     .execute(db)
-    .await?;
-    Ok(())
+    .await?
+    .rows_affected()
+        == 1;
+    Ok(joined)
 }
 
 /// Makes `user_id` the owner of an `open` squad (one from before accounts): it turns unlisted
@@ -1315,7 +1388,7 @@ pub async fn rename_squad(db: &SqlitePool, id: &str, name: &SquadName) -> anyhow
 ///
 /// # Errors
 ///
-/// On database errors.
+/// On database errors, and for more than [`MAX_TAGS`] tags, which `parse_tags` never gives.
 #[tracing::instrument(skip_all, fields(%region))]
 pub async fn add_character(
     db: &SqlitePool,
@@ -1325,6 +1398,7 @@ pub async fn add_character(
     tags: &[Tag],
     announce: bool,
 ) -> anyhow::Result<bool> {
+    anyhow::ensure!(tags.len() <= MAX_TAGS, "too many tags");
     let mut tx = begin_write(db).await?;
     let inserted = sqlx::query(
         "INSERT INTO characters
@@ -1347,13 +1421,45 @@ pub async fn add_character(
     for tag in tags {
         insert_tag(&mut tx, id, tag).await?;
     }
-    sqlx::query("INSERT INTO armory (region, char_key) VALUES (?, ?) ON CONFLICT DO NOTHING")
-        .bind(region.as_str())
-        .bind(character.key())
-        .execute(&mut *tx)
-        .await?;
+    follow(&mut tx, id).await?;
     tx.commit().await?;
     Ok(true)
+}
+
+/// Queues a character that was just added, or got another name, for the Armory. If no other
+/// squad has it, what's stored is from whenever one last had: that's forgotten, so the first
+/// answer isn't taken for news (the snapshots stay). Until there is that answer nothing says
+/// how the character is now, so the squad's history of it starts there too.
+async fn follow(tx: &mut sqlx::SqliteConnection, character_id: i64) -> anyhow::Result<()> {
+    sqlx::query(
+        "INSERT INTO armory (region, char_key)
+         SELECT region, char_key FROM characters WHERE id = ?1
+         ON CONFLICT DO UPDATE SET
+             status = 'pending', fetched_at = NULL, answered_at = NULL, error = NULL
+         WHERE NOT EXISTS (SELECT 1 FROM characters c
+             WHERE (c.region, c.char_key) = (armory.region, armory.char_key) AND c.id != ?1)",
+    )
+    .bind(character_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM armory_documents WHERE (region, char_key) =
+             (SELECT a.region, a.char_key FROM armory a JOIN characters c USING (region, char_key)
+              WHERE c.id = ? AND a.fetched_at IS NULL)",
+    )
+    .bind(character_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "UPDATE characters SET history_from = (SELECT characters.added_at FROM armory a
+             WHERE (a.region, a.char_key) = (characters.region, characters.char_key)
+               AND a.answered_at IS NULL)
+         WHERE id = ?",
+    )
+    .bind(character_id)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
 }
 
 /// Gives a squad's character another name, keeping its tags and page, and queues the new name
@@ -1371,6 +1477,12 @@ pub async fn rename_character(
     character: &CharacterName,
 ) -> anyhow::Result<bool> {
     let mut tx = begin_write(db).await?;
+    let before: Option<String> =
+        sqlx::query_scalar("SELECT char_key FROM characters WHERE squad_id = ? AND id = ?")
+            .bind(squad_id)
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
     let renamed = sqlx::query(
         "UPDATE characters SET name = ?, surname = ?, char_key = ?, added_at = ?
          WHERE squad_id = ? AND id = ?",
@@ -1387,26 +1499,44 @@ pub async fn rename_character(
         Err(sqlx::Error::Database(e)) if e.is_unique_violation() => return Ok(false),
         other => other?,
     };
-    sqlx::query(
-        "INSERT INTO armory (region, char_key)
-         SELECT region, char_key FROM characters WHERE squad_id = ? AND id = ?
-         ON CONFLICT DO NOTHING",
-    )
-    .bind(squad_id)
-    .bind(id)
-    .execute(&mut *tx)
-    .await?;
+    // Only spelled in other capitals, it's the same character.
+    if before.is_some_and(|key| key != character.key()) {
+        follow(&mut tx, id).await?;
+    }
     tx.commit().await?;
     Ok(true)
 }
 
+/// Tags a character. `false` when that would be new tags beyond [`MAX_TAGS`]: roll back then.
+/// One that has more from before there was a limit keeps them.
+async fn insert_tags(
+    tx: &mut sqlx::SqliteConnection,
+    character_id: i64,
+    tags: &[Tag],
+) -> anyhow::Result<bool> {
+    let mut added = false;
+    for tag in tags {
+        added |= insert_tag(tx, character_id, tag).await?;
+    }
+    if !added {
+        return Ok(true);
+    }
+    let total: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM character_tags WHERE character_id = ?")
+            .bind(character_id)
+            .fetch_one(tx)
+            .await?;
+    Ok(usize::try_from(total)? <= MAX_TAGS)
+}
+
+/// `false` when the character has the tag already.
 async fn insert_tag(
     tx: &mut sqlx::SqliteConnection,
     character_id: i64,
     tag: &Tag,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     // A tag the squad already has keeps the spelling it was first given, everywhere.
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO character_tags (character_id, tag_key, label)
          VALUES (?1, ?2, COALESCE(
              (SELECT t.label FROM character_tags t JOIN characters c ON c.id = t.character_id
@@ -1421,7 +1551,7 @@ async fn insert_tag(
     .bind(tag.label())
     .execute(tx)
     .await?;
-    Ok(())
+    Ok(inserted.rows_affected() > 0)
 }
 
 /// # Errors
@@ -1437,7 +1567,8 @@ pub async fn remove_character(db: &SqlitePool, squad_id: &str, id: i64) -> anyho
     Ok(())
 }
 
-/// Tags a character, if it's in the squad.
+/// Tags a character, if it's in the squad. `false`, and none added, when it would then have
+/// more than [`MAX_TAGS`].
 ///
 /// # Errors
 ///
@@ -1448,7 +1579,7 @@ pub async fn add_tags(
     squad_id: &str,
     id: i64,
     tags: &[Tag],
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let mut tx = begin_write(db).await?;
     let in_squad: Option<i64> =
         sqlx::query_scalar("SELECT id FROM characters WHERE squad_id = ? AND id = ?")
@@ -1456,13 +1587,11 @@ pub async fn add_tags(
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
-    if in_squad.is_some() {
-        for tag in tags {
-            insert_tag(&mut tx, id, tag).await?;
-        }
+    if in_squad.is_some() && !insert_tags(&mut tx, id, tags).await? {
+        return Ok(false);
     }
     tx.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
 /// # Errors
@@ -1516,7 +1645,9 @@ pub struct Member {
     /// `(label, key)`.
     pub tags: Vec<(String, String)>,
     pub status: Status,
+    /// When the Armory was last asked, and when it last sent the details in `armory`.
     pub fetched_at: Option<i64>,
+    pub answered_at: Option<i64>,
     pub armory: Armory,
 }
 
@@ -1524,7 +1655,7 @@ pub struct Member {
 #[derive(Debug, Default, Clone)]
 pub struct Armory {
     pub profile: Arc<Profile>,
-    /// The Armory has answered for this character (kept through a failed refresh).
+    /// The Armory has answered for this character (kept when it later fails or says 404).
     pub answered: bool,
 }
 
@@ -1543,9 +1674,9 @@ impl<T> Default for Cache<T> {
 /// a few KB parsed.
 pub type ArmoryCache = Cache<Armory>;
 
-/// `fetched_at` is in seconds; the status tells apart two fetches in the same second that
-/// stored different results (found, then not found).
-type Version = (i64, Option<String>);
+/// `fetched_at`, in seconds, the status and, for a character, `answered_at`: that one goes when
+/// its data expires, which is no fetch.
+type Version = (i64, Option<String>, Option<i64>);
 
 impl<T: Clone> Cache<T> {
     fn get(&self, key: &(String, String), version: &Version) -> Option<T> {
@@ -1559,7 +1690,12 @@ impl<T: Clone> Cache<T> {
             .map(|(_, armory)| armory.clone())
     }
 
-    fn put(&self, key: (String, String), version: Version, value: T) {
+    /// Keeps what was parsed, for a page asked for at `asked`. Not while the second of the
+    /// fetch isn't over: another one in it would have the same version, and never show.
+    fn put(&self, key: (String, String), version: Version, asked: i64, value: T) {
+        if version.0 >= asked {
+            return;
+        }
         let mut cache = self
             .0
             .lock()
@@ -1578,6 +1714,7 @@ struct MemberRow {
     char_key: String,
     status: Option<String>,
     fetched_at: Option<i64>,
+    answered_at: Option<i64>,
 }
 
 /// The squad's members in the order they were added. Filtering by tag happens after, since
@@ -1592,8 +1729,10 @@ pub async fn members(
     cache: &ArmoryCache,
     squad_id: &str,
 ) -> anyhow::Result<Vec<Member>> {
+    let asked = now();
     let rows: Vec<MemberRow> = sqlx::query_as(
-        "SELECT c.id, c.page_id, c.name, c.surname, c.region, c.char_key, a.status, a.fetched_at
+        "SELECT c.id, c.page_id, c.name, c.surname, c.region, c.char_key, a.status, a.fetched_at,
+                a.answered_at
          FROM characters c LEFT JOIN armory a USING (region, char_key)
          WHERE c.squad_id = ? ORDER BY c.added_at, c.id",
     )
@@ -1620,12 +1759,12 @@ pub async fn members(
             None => Armory::default(),
             Some(at) => {
                 let key = (r.region, r.char_key);
-                let version = (at, r.status.clone());
+                let version = (at, r.status.clone(), r.answered_at);
                 if let Some(armory) = cache.get(&key, &version) {
                     armory
                 } else {
                     let armory = load_armory(db, &key.0, &key.1).await?;
-                    cache.put(key, version, armory.clone());
+                    cache.put(key, version, asked, armory.clone());
                     armory
                 }
             }
@@ -1639,6 +1778,7 @@ pub async fn members(
             name: r.name,
             surname: r.surname,
             fetched_at: r.fetched_at,
+            answered_at: r.answered_at,
         });
     }
     Ok(members)
@@ -1647,6 +1787,7 @@ pub async fn members(
 /// The level each of a squad's characters had at `since`, or when the squad added it if
 /// that's later, by character id: from the last summary snapshot before then, else the first
 /// from then on (seconds are coarse: a refresh in the second it was added comes after).
+/// Snapshots from before its history starts don't count (see [`CharacterRef::history_from`]).
 /// Characters without a level snapshot are left out.
 ///
 /// # Errors
@@ -1663,6 +1804,7 @@ pub async fn levels_since(
              (SELECT json_extract(s.body, '$.level') FROM armory_snapshots s
               WHERE s.region = c.region AND s.char_key = c.char_key AND s.endpoint = ?2
                 AND s.fetched_at < max(?3, c.added_at)
+                AND s.fetched_at >= COALESCE(c.history_from, 0)
               ORDER BY s.id DESC LIMIT 1),
              (SELECT json_extract(s.body, '$.level') FROM armory_snapshots s
               WHERE s.region = c.region AND s.char_key = c.char_key AND s.endpoint = ?2
@@ -1817,8 +1959,10 @@ pub enum Fetched<E = Endpoint> {
     Failed(String),
 }
 
-/// Records a fetch. A failure keeps the documents from the last good fetch. A good one also
-/// adds a snapshot of each document that differs from its last one.
+/// Records a fetch. Only a good one replaces the documents: a 404 doesn't say the character is
+/// gone, so like a failure it keeps what the last good fetch had, and `answered_at` says when
+/// that was. A good one also adds a snapshot of each document that differs from its last one,
+/// or of each when it's the first since the character is followed: histories start there.
 ///
 /// # Errors
 ///
@@ -1837,24 +1981,33 @@ pub async fn store(
         Fetched::NotFound => (Status::NotFound, None),
         Fetched::Failed(e) => (Status::Failed, Some(e.as_str())),
     };
+    let first: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM armory
+             WHERE region = ? AND char_key = ? AND answered_at IS NULL)",
+    )
+    .bind(region)
+    .bind(key)
+    .fetch_one(&mut *tx)
+    .await?;
     sqlx::query(
-        "UPDATE armory SET status = ?, fetched_at = ?, error = ? WHERE region = ? AND char_key = ?",
+        "UPDATE armory SET status = ?, fetched_at = ?, error = ?,
+                answered_at = COALESCE(?, answered_at)
+         WHERE region = ? AND char_key = ?",
     )
     .bind(status.as_str())
     .bind(at)
     .bind(error)
+    .bind((status == Status::Found).then_some(at))
     .bind(region)
     .bind(key)
     .execute(&mut *tx)
     .await?;
-    if !matches!(fetched, Fetched::Failed(_)) {
+    if let Fetched::Found(docs) = fetched {
         sqlx::query("DELETE FROM armory_documents WHERE region = ? AND char_key = ?")
             .bind(region)
             .bind(key)
             .execute(&mut *tx)
             .await?;
-    }
-    if let Fetched::Found(docs) = fetched {
         for (endpoint, body) in docs {
             let body = body.to_string();
             sqlx::query("INSERT INTO armory_documents (region, char_key, endpoint, body) VALUES (?, ?, ?, ?)")
@@ -1867,7 +2020,7 @@ pub async fn store(
             sqlx::query(
                 "INSERT INTO armory_snapshots (region, char_key, endpoint, fetched_at, body)
                  SELECT ?1, ?2, ?3, ?4, ?5
-                 WHERE ?5 IS NOT (
+                 WHERE ?6 OR ?5 IS NOT (
                      SELECT body FROM armory_snapshots
                      WHERE region = ?1 AND char_key = ?2 AND endpoint = ?3
                      ORDER BY id DESC LIMIT 1
@@ -1878,6 +2031,7 @@ pub async fn store(
             .bind(endpoint.as_str())
             .bind(at)
             .bind(&body)
+            .bind(first)
             .execute(&mut *tx)
             .await?;
             // Worn items get a row like auctioned ones, so the item sync finds their icons.
@@ -1898,6 +2052,52 @@ pub async fn store(
     Ok(())
 }
 
+/// Deletes what the Armory said about each character it last gave details for before `before`:
+/// the documents, every snapshot and look, and the Discord cards waiting for one. A squad's
+/// character stays, with its name and tags, as if it had never been answered for; one no squad
+/// has goes altogether. Returns how many characters that was.
+///
+/// Without an `answered_at` (the last try failed when that column came, or a squad has just
+/// added the character again) the newest snapshot says when that was.
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all)]
+pub async fn expire_armory(db: &SqlitePool, before: i64) -> anyhow::Result<usize> {
+    let mut tx = begin_write(db).await?;
+    let expired: Vec<(String, String)> = sqlx::query_as(
+        "SELECT region, char_key FROM armory a
+         WHERE COALESCE(answered_at,
+             (SELECT MAX(s.fetched_at) FROM armory_snapshots s
+              WHERE s.region = a.region AND s.char_key = a.char_key)) < ?",
+    )
+    .bind(before)
+    .fetch_all(&mut *tx)
+    .await?;
+    for (region, key) in &expired {
+        for delete in [
+            "DELETE FROM armory_documents WHERE region = ? AND char_key = ?",
+            "DELETE FROM armory_snapshots WHERE region = ? AND char_key = ?",
+            "DELETE FROM armory_renders WHERE region = ? AND char_key = ?",
+            "DELETE FROM render_waits WHERE region = ? AND char_key = ?",
+            "DELETE FROM stale_cards WHERE region = ? AND char_key = ?",
+            "UPDATE armory SET answered_at = NULL WHERE region = ? AND char_key = ?",
+            "DELETE FROM armory WHERE region = ? AND char_key = ?
+             AND NOT EXISTS (SELECT 1 FROM characters c
+                 WHERE (c.region, c.char_key) = (armory.region, armory.char_key))",
+        ] {
+            sqlx::query(delete)
+                .bind(region)
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(expired.len())
+}
+
 // ---- guilds ----
 
 /// A guild page's guild: where its fetching stands and what its documents say.
@@ -1914,7 +2114,7 @@ pub struct GuildPage {
 pub struct GuildData {
     pub guild: Guild,
     pub members: Vec<GuildMember>,
-    /// The Armory has answered for this guild (kept through a failed refresh).
+    /// The Armory has answered for this guild (kept when it later fails or says 404).
     pub answered: bool,
 }
 
@@ -1933,6 +2133,7 @@ pub async fn guild(
     region: Region,
     slug: &Slug,
 ) -> anyhow::Result<Option<GuildPage>> {
+    let asked = now();
     let row: Option<(String, Option<i64>)> =
         sqlx::query_as("SELECT status, fetched_at FROM guilds WHERE region = ? AND slug = ?")
             .bind(region.as_str())
@@ -1946,12 +2147,12 @@ pub async fn guild(
         None => Arc::default(),
         Some(at) => {
             let key = (region.as_str().to_owned(), slug.as_str().to_owned());
-            let version = (at, Some(status.clone()));
+            let version = (at, Some(status.clone()), None);
             if let Some(data) = cache.get(&key, &version) {
                 data
             } else {
                 let data = Arc::new(load_guild(db, region, slug).await?);
-                cache.put(key, version, data.clone());
+                cache.put(key, version, asked, data.clone());
                 data
             }
         }
@@ -2061,7 +2262,7 @@ pub async fn due_guilds(
         .collect())
 }
 
-/// Records a guild fetch. A failure keeps the documents from the last good fetch.
+/// Records a guild fetch. A failure or a 404 keeps the documents from the last good fetch.
 ///
 /// # Errors
 ///
@@ -2089,14 +2290,12 @@ pub async fn store_guild(
     .bind(slug.as_str())
     .execute(&mut *tx)
     .await?;
-    if !matches!(fetched, Fetched::Failed(_)) {
+    if let Fetched::Found(docs) = fetched {
         sqlx::query("DELETE FROM guild_documents WHERE region = ? AND slug = ?")
             .bind(region.as_str())
             .bind(slug.as_str())
             .execute(&mut *tx)
             .await?;
-    }
-    if let Fetched::Found(docs) = fetched {
         for (endpoint, body) in docs {
             sqlx::query(
                 "INSERT INTO guild_documents (region, slug, endpoint, body) VALUES (?, ?, ?, ?)",
@@ -2809,19 +3008,33 @@ pub async fn sales_since(
     .bind(since)
     .fetch_one(db)
     .await?;
-    let items = items.map(serde_json::to_string).transpose()?;
-    let rows: Vec<(u32, i64, i64)> = sqlx::query_as(
-        "SELECT item, SUM(sold), SUM(value) FROM auction_sales
-         WHERE region = ?1 AND house = ?2 AND at >= ?3
-           AND (?4 IS NULL OR item IN (SELECT value FROM json_each(?4)))
-         GROUP BY item ORDER BY item",
-    )
-    .bind(region.as_str())
-    .bind(house)
-    .bind(since)
-    .bind(items)
-    .fetch_all(db)
-    .await?;
+    // A few items are looked up by key in each snapshot, like [`price_series`]: reading every
+    // item's sales to pick theirs takes far longer. CROSS JOIN, as SQLite would start with the
+    // sales otherwise.
+    let query = match items {
+        Some(items) => sqlx::query_as(
+            "SELECT x.item, SUM(x.sold), SUM(x.value)
+             FROM auction_snapshot_times t
+             CROSS JOIN auction_sales x
+               ON x.region = t.region AND x.house = t.house AND x.at = t.at
+              AND x.item IN (SELECT value FROM json_each(?4))
+             WHERE t.region = ?1 AND t.house = ?2 AND t.at >= ?3
+             GROUP BY x.item ORDER BY x.item",
+        )
+        .bind(region.as_str())
+        .bind(house)
+        .bind(since)
+        .bind(serde_json::to_string(items)?),
+        None => sqlx::query_as(
+            "SELECT item, SUM(sold), SUM(value) FROM auction_sales
+             WHERE region = ?1 AND house = ?2 AND at >= ?3
+             GROUP BY item ORDER BY item",
+        )
+        .bind(region.as_str())
+        .bind(house)
+        .bind(since),
+    };
+    let rows: Vec<(u32, i64, i64)> = query.fetch_all(db).await?;
     Ok(sales::Sales {
         seconds,
         items: rows
@@ -2950,7 +3163,7 @@ pub async fn price_series(
 
 /// A reading's row: time, median, lowest and highest median (`None` for a day condensed
 /// before its lowest was kept), lowest listing, units on sale, units sold (`None` when not
-/// compared).
+/// compared, or for a snapshot, whose sales are read on their own).
 type ReadingRow = (i64, i64, Option<i64>, Option<i64>, i64, i64, Option<i64>);
 
 /// One item's prices and sales in a house since `since`, for its chart.
@@ -3036,12 +3249,10 @@ pub async fn item_history(
     if let Some(from) = first_snapshot {
         let rows: Vec<ReadingRow> = sqlx::query_as(
             "SELECT t.at, s.median_price, s.median_price, s.median_price, s.min_price,
-                    s.quantity, x.sold
+                    s.quantity, NULL
              FROM auction_snapshot_times t
              JOIN auction_snapshots s
                ON s.region = t.region AND s.house = t.house AND s.at = t.at AND s.item = ?1
-             LEFT JOIN auction_sales x
-               ON x.region = t.region AND x.house = t.house AND x.at = t.at AND x.item = ?1
              WHERE t.region = ?2 AND t.house = ?3 AND t.at >= ?4
              ORDER BY t.at",
         )
@@ -3052,6 +3263,24 @@ pub async fn item_history(
         .fetch_all(db)
         .await?;
         rows.into_iter().for_each(&mut push);
+        // On their own: once an item sells out, its last sales come with a snapshot it isn't in.
+        let sales: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT t.at, x.sold
+             FROM auction_snapshot_times t
+             JOIN auction_sales x
+               ON x.region = t.region AND x.house = t.house AND x.at = t.at AND x.item = ?1
+             WHERE t.region = ?2 AND t.house = ?3 AND t.at >= ?4
+             ORDER BY t.at",
+        )
+        .bind(item)
+        .bind(region.as_str())
+        .bind(house)
+        .bind(from)
+        .fetch_all(db)
+        .await?;
+        history
+            .sales
+            .extend(sales.into_iter().map(|(at, sold)| (at, uint(sold))));
     }
     Ok(history)
 }
@@ -3139,11 +3368,12 @@ pub async fn item_reach(
     item: u32,
     since: i64,
 ) -> anyhow::Result<Vec<u64>> {
-    // Looked up by key in each snapshot, like the item's history: a few hundred lookups.
+    // Looked up by key in each snapshot, like the item's history: a few hundred lookups. CROSS
+    // JOIN, as SQLite would read every item's sales first otherwise.
     let rows: Vec<(i64,)> = sqlx::query_as(
         "SELECT x.high
          FROM auction_snapshot_times t
-         JOIN auction_sales x
+         CROSS JOIN auction_sales x
            ON x.region = t.region AND x.house = t.house AND x.at = t.at AND x.item = ?1
          WHERE t.region = ?2 AND t.house = ?3 AND t.at >= ?4 AND x.high > 0",
     )
@@ -3301,6 +3531,28 @@ mod tests {
                 auctions: 2,
             }],
             fingerprint,
+        }
+    }
+
+    #[tokio::test]
+    async fn fetches_in_the_same_second_each_show() {
+        let (_dir, db) = temp_db().await;
+        sqlx::query("INSERT INTO squads (id, name, created_at, region) VALUES ('s', 'S', 0, 'eu')")
+            .execute(&db)
+            .await
+            .unwrap();
+        let name = CharacterName::new("Aldric", "Thornwood").unwrap();
+        add_character(&db, "s", Region::Eu, &name, &[], false)
+            .await
+            .unwrap();
+        let cache = ArmoryCache::default();
+        // Far quicker than a second each.
+        for level in 1..=20 {
+            let summary = serde_json::json!({ "level": level });
+            let fetched = Fetched::Found(vec![(Endpoint::Summary, summary)]);
+            store(&db, "eu", &name.key(), fetched).await.unwrap();
+            let shown = members(&db, &cache, "s").await.unwrap();
+            assert_eq!(shown[0].armory.profile.level, Some(level));
         }
     }
 
@@ -3548,6 +3800,59 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left.0, 1, "day 1's stay within the week");
+    }
+
+    #[tokio::test]
+    async fn sales_of_a_few_items_are_the_same_as_picked_from_every_items() {
+        use zesquad_core::sales::Sales;
+
+        let (_dir, db) = temp_db().await;
+        // Two days of hourly snapshots in three houses: item n sells about every n hours, and
+        // every seventh snapshot wasn't compared.
+        for (region, house) in [(Region::Eu, 110), (Region::Eu, 113), (Region::Us, 110)] {
+            for hour in 0..48_i64 {
+                let n = u64::try_from(hour).unwrap() + u64::from(house);
+                let items = (1..=12)
+                    .filter(|&item| n.is_multiple_of(u64::from(item)))
+                    .map(|item| sold(item, 1 + n % 7, n * u64::from(item)))
+                    .collect();
+                let sales = Sales {
+                    seconds: 3_600,
+                    items,
+                };
+                let at = hour * 3_600;
+                let turnover = Turnover {
+                    taken: at,
+                    listings: &[],
+                    sales: (hour % 7 != 0).then_some(&sales),
+                };
+                store_auctions_with(&db, region, house, at, &snapshot(n, 10), Some(&turnover))
+                    .await
+                    .unwrap();
+            }
+        }
+        for (region, house, since) in [
+            (Region::Eu, 110, 0),
+            (Region::Eu, 113, 86_400),
+            (Region::Eu, 113, 86_401),
+            (Region::Us, 110, 47 * 3_600),
+            (Region::Us, 110, 48 * 3_600),
+            (Region::Us, 113, 0),
+        ] {
+            let every = sales_since(&db, region, house, None, since).await.unwrap();
+            // None, one, one twice, some never sold, and all of them.
+            let all: Vec<u32> = (1..=12).collect();
+            for items in [&[][..], &[1], &[7, 7], &[3, 99, 12, 5], &all] {
+                let few = sales_since(&db, region, house, Some(items), since)
+                    .await
+                    .unwrap();
+                let mut picked = every.clone();
+                picked.items.retain(|s| items.contains(&s.item));
+                assert_eq!(few, picked, "{region} {house} since {since}: {items:?}");
+            }
+        }
+        let sales = sales_since(&db, Region::Eu, 110, None, 0).await.unwrap();
+        assert_eq!((sales.seconds, sales.items.len()), (41 * 3_600, 12));
     }
 
     #[tokio::test]
@@ -3994,17 +4299,22 @@ pub async fn vendor_prices(db: &SqlitePool) -> anyhow::Result<HashMap<u32, u64>>
     Ok(rows.into_iter().map(|(id, p)| (id, uint(p))).collect())
 }
 
-/// When item details (and so vendor prices) were last stored; `None` before any were.
+/// When vendor prices were last stored and how many were then, as a round of lookups stores its
+/// items one by one under one time; `None` before any were. Items without a price don't count.
 ///
 /// # Errors
 ///
 /// On database errors.
 #[tracing::instrument(skip_all)]
-pub async fn items_changed_at(db: &SqlitePool) -> anyhow::Result<Option<i64>> {
-    let (at,): (Option<i64>,) = sqlx::query_as("SELECT MAX(fetched_at) FROM items")
-        .fetch_one(db)
-        .await?;
-    Ok(at)
+pub async fn vendor_prices_changed(db: &SqlitePool) -> anyhow::Result<Option<(i64, i64)>> {
+    // Read off the index on `fetched_at` from its end, so only the latest items are looked at.
+    Ok(sqlx::query_as(
+        "SELECT fetched_at, COUNT(*) FROM items
+         WHERE sell_price IS NOT NULL AND fetched_at IS NOT NULL
+         GROUP BY fetched_at ORDER BY fetched_at DESC LIMIT 1",
+    )
+    .fetch_optional(db)
+    .await?)
 }
 
 /// The last finished day condensed for a house (days since the epoch, UTC), if any.

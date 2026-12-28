@@ -35,6 +35,10 @@ struct Fake {
     gate: Arc<tokio::sync::RwLock<()>>,
     /// Character lookups answer 503.
     down: Arc<AtomicBool>,
+    /// The known character and guild answer 404.
+    gone: Arc<AtomicBool>,
+    /// Character and guild lookups answer 429 with `Retry-After: 1`.
+    limited: Arc<AtomicBool>,
     /// Auction dumps asked for, as `region/house[/commodities]`, with ` if-modified-since`
     /// for conditional requests.
     auction_requests: Arc<std::sync::Mutex<Vec<String>>>,
@@ -55,6 +59,10 @@ struct Fake {
     discord: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
     /// Posts to Discord wait while a test holds this for writing.
     discord_gate: Arc<tokio::sync::RwLock<()>>,
+    /// Posts to Discord answer 404 with this error code; 0 takes them.
+    discord_error: Arc<AtomicU64>,
+    /// Posts to Discord refused.
+    discord_refused: Arc<AtomicUsize>,
     /// The picture uploaded with each of those messages, if any.
     discord_pictures: Arc<std::sync::Mutex<Vec<Option<Vec<u8>>>>>,
     /// The known character is a hunter, with the fixture's pets.
@@ -78,8 +86,16 @@ struct Fake {
     items_limited: Arc<AtomicBool>,
     /// Item media requests.
     media_requests: Arc<AtomicUsize>,
+    /// Icons asked for by the server, for its link-preview cards.
+    icon_requests: Arc<AtomicUsize>,
+    /// Icons answer 503.
+    icons_down: Arc<AtomicBool>,
     /// House 110 serves its next dumps (see [`next_dump`]).
     next_dumps: Arc<AtomicBool>,
+    /// House 110's next dumps come out right after its items dump was asked for once more.
+    dumps_due: Arc<AtomicBool>,
+    /// House 110's items dump lists no auctions.
+    empty_items: Arc<AtomicBool>,
 }
 
 /// Whether a request to the fake Battle.net carries the app's token.
@@ -92,6 +108,9 @@ fn authorised(headers: &HeaderMap) -> bool {
 
 /// A webhook id the fake Discord says is gone (404), like a deleted webhook.
 const DELETED_WEBHOOK: &str = "404404404404404404";
+/// Discord's error codes for a webhook, and for a channel or thread, that doesn't exist.
+const UNKNOWN_WEBHOOK: u64 = 10015;
+const UNKNOWN_CHANNEL: u64 = 10003;
 
 /// Discord's webhook endpoint: takes JSON messages, or a picture and the JSON as multipart
 /// form data, except on the deleted webhook.
@@ -123,12 +142,14 @@ async fn fake_discord(
         None => (serde_json::from_slice(&raw).unwrap(), None),
     };
     let _open = fake.discord_gate.read().await;
-    if id == DELETED_WEBHOOK {
-        return (
-            StatusCode::NOT_FOUND,
-            r#"{"message":"Unknown Webhook","code":10015}"#,
-        )
-            .into_response();
+    let error = match fake.discord_error.load(Ordering::SeqCst) {
+        0 if id == DELETED_WEBHOOK => UNKNOWN_WEBHOOK,
+        error => error,
+    };
+    if error != 0 {
+        fake.discord_refused.fetch_add(1, Ordering::SeqCst);
+        let body = serde_json::json!({ "message": "Unknown", "code": error });
+        return (StatusCode::NOT_FOUND, axum::Json(body)).into_response();
     }
     let path = format!("/api/webhooks/{id}/{token}?{}", query.unwrap_or_default());
     let mut posts = fake.discord.lock().unwrap();
@@ -200,6 +221,15 @@ fn multipart(body: &[u8], boundary: &str) -> Vec<(String, Vec<u8>)> {
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
+}
+
+/// Blizzard's render host again: some picture for every item icon.
+async fn fake_icon(State(fake): State<Fake>) -> Response {
+    fake.icon_requests.fetch_add(1, Ordering::SeqCst);
+    if fake.icons_down.load(Ordering::SeqCst) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    include_bytes!("../../zesquad-core/fixtures/render.png").into_response()
 }
 
 /// Blizzard's render host: the fixture render for the known character.
@@ -450,6 +480,9 @@ fn fake_character(
     if fake.down.load(Ordering::SeqCst) {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
+    if fake.limited.load(Ordering::SeqCst) {
+        return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "1")]).into_response();
+    }
     // The fake answers for every region; the known character is in EU only.
     let namespace = q.get("namespace").map_or("", String::as_str);
     let in_eu = match namespace {
@@ -473,7 +506,7 @@ fn fake_character(
     else {
         return not_found;
     };
-    if key != KNOWN || !in_eu {
+    if key != KNOWN || !in_eu || fake.gone.load(Ordering::SeqCst) {
         return not_found;
     }
     let path = format!(
@@ -556,6 +589,9 @@ async fn fake_auctions(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let next = house == "110" && fake.next_dumps.load(Ordering::SeqCst);
+    if house == "110" && !commodities && fake.dumps_due.swap(false, Ordering::SeqCst) {
+        fake.next_dumps.store(true, Ordering::SeqCst);
+    }
     // EU house 113's commodities changed later than the rest.
     let modified = if (region, house, commodities) == ("eu", "113", true) || next {
         NEXT_MODIFIED
@@ -565,7 +601,9 @@ async fn fake_auctions(
     if since == Some(DUMPS_MODIFIED) && modified == DUMPS_MODIFIED {
         return StatusCode::NOT_MODIFIED.into_response();
     }
-    let body = if next {
+    let body = if house == "110" && !commodities && fake.empty_items.load(Ordering::SeqCst) {
+        r#"{"auctions":[]}"#.to_owned()
+    } else if next {
         next_dump(commodities)
     } else if house == "110" {
         let name = if commodities {
@@ -700,6 +738,7 @@ async fn start_fake() -> (String, Fake) {
             patch(fake_discord_edit),
         )
         .route("/forever-eu/character/{file}", get(fake_render))
+        .route("/forever-eu/icons/56/{file}", get(fake_icon))
         .with_state(fake.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -766,6 +805,9 @@ async fn fake_guild(
     if !authorised(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
+    if fake.limited.load(Ordering::SeqCst) {
+        return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "1")]).into_response();
+    }
     let in_eu = q.get("namespace").map(String::as_str) == Some("profile-forever-eu");
     let fixture_name = match rest.split_once('/') {
         None if rest == GUILD => "guild",
@@ -779,7 +821,7 @@ async fn fake_guild(
         )
             .into_response();
     }
-    if fixture_name.is_empty() || !in_eu {
+    if fixture_name.is_empty() || !in_eu || fake.gone.load(Ordering::SeqCst) {
         return (
             StatusCode::NOT_FOUND,
             r#"{"code":404,"type":"BLZWEBAPI00000404","detail":"Not Found"}"#,
@@ -1001,6 +1043,19 @@ async fn health_version_and_static_files() {
         .unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(r.headers()[header::CONTENT_TYPE], "text/css");
+    // Every script the page asks for is there, among them the ones that say a change failed,
+    // send a form once and fill the search box on the way back.
+    let scripts: Vec<&str> = page
+        .split("<script src=\"")
+        .skip(1)
+        .filter_map(|s| s.split('"').next())
+        .collect();
+    for name in ["/slow-down.js", "/send-once.js", "/search-back.js"] {
+        assert!(scripts.iter().any(|s| s.ends_with(name)), "{scripts:?}");
+    }
+    for script in scripts {
+        assert_eq!(app.get(script).await.0, StatusCode::OK, "{script}");
+    }
     assert_eq!(app.get("/static/x/nope.js").await.0, StatusCode::NOT_FOUND);
 }
 
@@ -1176,6 +1231,40 @@ async fn a_squad_needs_a_name() {
     let r = app.post("/squads", &[("name", "   ")]).await;
     assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
     assert!(r.text().await.unwrap().contains("give the squad a name"));
+}
+
+#[tokio::test]
+async fn names_and_tags_are_text_people_can_see() {
+    let app = app(false).await;
+    // Zero-width spaces, a lone emoji joiner and a blank letter: nothing to see or click.
+    for unseen in [
+        "\u{200B}",
+        "\u{2060}\u{FEFF}",
+        "\u{200D}",
+        "\u{3164}\u{3164}",
+    ] {
+        let r = app.post("/squads", &[("name", unseen)]).await;
+        assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY, "{unseen:?}");
+        assert!(r.text().await.unwrap().contains("give the squad a name"));
+    }
+
+    // A character that turns the text after it around is left out.
+    let squad = app.squad("Night\u{202E} raiders").await;
+    let (_, page) = app.get(&squad).await;
+    assert!(page.contains(">Night raiders</h1>"), "{page}");
+
+    // The same tag with something invisible in it is the same tag; emoji stay whole.
+    app.add(
+        &squad,
+        "Aldric-Thornwood",
+        "raid, ra\u{200B}id, \u{200B}, 👩‍👩‍👧 family, ❤️",
+    )
+    .await;
+    let (_, page) = app.get(&squad).await;
+    assert_eq!(shown_tags(&page), 3, "{page}");
+    for tag in ["raid", "👩‍👩‍👧 family", "❤️"] {
+        assert!(chip(&page, tag).is_some(), "{tag}: {page}");
+    }
 }
 
 #[tokio::test]
@@ -1720,15 +1809,12 @@ async fn a_squad_needs_a_known_region() {
     assert!(page.contains(r#"value="Raiders""#), "{page}");
 }
 
-#[tokio::test]
-async fn squads_from_before_regions_get_their_characters_region_or_the_default() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("zesquad.db");
-    // A database as it was before migration 0004 gave squads a region.
+/// A new database at `path` as it was before migration `version`.
+async fn database_before(version: i64, path: &std::path::Path) -> sqlx::SqlitePool {
     let old = sqlx::sqlite::SqlitePoolOptions::new()
         .connect_with(
             sqlx::sqlite::SqliteConnectOptions::new()
-                .filename(&path)
+                .filename(path)
                 .create_if_missing(true),
         )
         .await
@@ -1737,11 +1823,20 @@ async fn squads_from_before_regions_get_their_characters_region_or_the_default()
     before.migrations = before
         .migrations
         .iter()
-        .filter(|m| m.version < 4)
+        .filter(|m| m.version < version)
         .cloned()
         .collect::<Vec<_>>()
         .into();
     before.run(&old).await.unwrap();
+    old
+}
+
+#[tokio::test]
+async fn squads_from_before_regions_get_their_characters_region_or_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("zesquad.db");
+    // As it was before migration 0004 gave squads a region.
+    let old = database_before(4, &path).await;
     sqlx::query(
         "INSERT INTO squads (id, name, created_at) VALUES ('empty', 'Empty', 0), ('full', 'Full', 0);
          INSERT INTO characters (squad_id, region, name, surname, char_key, added_at)
@@ -1906,6 +2001,53 @@ async fn a_squad_posts_joins_and_level_ups_to_discord() {
     assert_eq!(app.fake.discord_messages().len(), 3);
 }
 
+#[tokio::test]
+async fn a_level_up_is_posted_after_the_armory_lost_a_character_for_a_while() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let refresh = format!("{squad}/characters/{}/refresh", member_id(&page, 0));
+    app.discord_messages(2).await;
+
+    app.fake.gone.store(true, Ordering::SeqCst);
+    app.post(&refresh, &[]).await;
+    app.wait_for(&squad, "Not on the Armory").await;
+    app.fake.gone.store(false, Ordering::SeqCst);
+    app.fake.level.store(27, Ordering::SeqCst);
+    app.post(&refresh, &[]).await;
+    assert_eq!(
+        app.discord_messages(3).await[2],
+        "Aldric Thornwood reached level 27"
+    );
+}
+
+#[tokio::test]
+async fn a_join_is_posted_as_text_when_battle_net_keeps_asking_to_wait() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.fake.limited.store(true, Ordering::SeqCst);
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    app.lookups(1).await;
+    // A quarter of an hour later it still hasn't been looked up. Opening a guild wakes the sync.
+    sqlx::query("UPDATE characters SET added_at = added_at - 1000")
+        .execute(&app.db().await)
+        .await
+        .unwrap();
+    app.get(&format!("/g/eu/{GUILD}")).await;
+    let messages = app.discord_messages(2).await;
+    assert!(
+        messages[1].starts_with("**Aldric Thornwood** joined"),
+        "{messages:?}"
+    );
+}
+
 impl App {
     /// A squad posting to Discord with the known character, whose join is posted. Gives back
     /// where the character's refresh button posts to.
@@ -2006,6 +2148,17 @@ async fn a_level_up_is_posted_when_the_render_cant_be_kept() {
 }
 
 impl App {
+    /// Waits until the fake Armory was asked for characters `n` times.
+    async fn lookups(&self, n: usize) {
+        for _ in 0..100 {
+            if self.fake.lookups.load(Ordering::SeqCst) >= n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("fewer than {n} character lookups");
+    }
+
     /// Refreshes a character and waits until its lookups are done and anything they'd post
     /// would have been posted.
     async fn refresh_quietly(&self, squad: &str, member: &str) {
@@ -2151,6 +2304,8 @@ async fn a_character_has_a_page() {
     assert_eq!(page_id.len(), 16, "{path}");
     assert_ne!(page_id, member);
 
+    // The render is kept a moment after the level is stored.
+    app.wait_for(&path, "/looks/").await;
     let (status, page) = app.get(&path).await;
     assert_eq!(status, StatusCode::OK);
     for shown in [
@@ -2359,7 +2514,8 @@ async fn looks_are_links_a_script_opens_bigger() {
     app.add(&squad, "Aldric-Thornwood", "").await;
     let page = app.wait_for(&squad, "Level 26").await;
     let path = character_page(&page, 0);
-    let (_, one) = app.get(&path).await;
+    // The render is kept a moment after the level is stored; it mustn't change before that.
+    let one = app.wait_for(&path, "/looks/").await;
     assert!(
         !one.contains("lightbox.js"),
         "one look is the big picture, no strip: {one}"
@@ -2377,7 +2533,7 @@ async fn looks_are_links_a_script_opens_bigger() {
     ));
     app.post(&format!("{squad}/characters/{member}/refresh"), &[])
         .await;
-    // The render is kept a moment after the level is stored: wait for the strip itself.
+    // Again only a moment after the level: wait for the strip itself.
     let two = app.wait_for(&path, ">Looks<").await;
     // Without script, each look is a link to its picture; the script reads the same link.
     let strip = two
@@ -2423,6 +2579,8 @@ async fn a_squad_sees_nothing_from_before_it_added_a_character() {
     app.add(&first, "Aldric-Thornwood", "").await;
     let page = app.wait_for(&first, "Level 26").await;
     let member = member_id(&page, 0);
+    // The render is kept a moment after the level is stored; it mustn't change before that.
+    app.wait_for(&character_page(&page, 0), "/looks/").await;
     app.fake.level.store(27, Ordering::SeqCst);
     app.fake.render_changed.store(true, Ordering::SeqCst);
     app.fake.gear.lock().unwrap().push(equipped(
@@ -2434,7 +2592,6 @@ async fn a_squad_sees_nothing_from_before_it_added_a_character() {
     app.post(&format!("{first}/characters/{member}/refresh"), &[])
         .await;
     let page = app.wait_for(&first, "Level 27").await;
-    // The render is kept a moment after the level is stored.
     let first_page = app.wait_for(&character_page(&page, 0), ">Looks<").await;
     assert!(first_page.contains("Reached level 27"), "{first_page}");
     assert!(first_page.contains(">Looks<"), "{first_page}");
@@ -2481,6 +2638,176 @@ async fn a_squad_sees_nothing_from_before_it_added_a_character() {
         app.get(&format!("{path}/looks/{old_look}")).await.0,
         StatusCode::NOT_FOUND
     );
+}
+
+/// A character some squad had at level 26, last looked up four weeks ago, and dropped. Returns
+/// the page of another squad, with a Discord channel, that can add it again.
+async fn a_character_dropped_weeks_ago(app: &App) -> String {
+    let first = app.squad("First").await;
+    app.add(&first, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&first, "Level 26").await;
+    // The render is kept a moment after the level is stored.
+    app.wait_for(&character_page(&page, 0), "/looks/").await;
+    app.post(
+        &format!("{first}/characters/{}/delete", member_id(&page, 0)),
+        &[],
+    )
+    .await;
+    sqlx::query(
+        "UPDATE armory SET fetched_at = fetched_at - 2419200, answered_at = answered_at - 2419200;
+         UPDATE armory_snapshots SET fetched_at = fetched_at - 2419200;
+         UPDATE armory_renders SET fetched_at = fetched_at - 2419200;",
+    )
+    .execute(&app.db().await)
+    .await
+    .unwrap();
+    let second = app.squad("Second").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{second}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.discord_messages(1).await;
+    second
+}
+
+/// The character reaches `level` and puts on another piece of gear.
+fn progress(app: &App, level: u64, gear: (u64, &str)) {
+    app.fake.level.store(level, Ordering::SeqCst);
+    app.fake
+        .gear
+        .lock()
+        .unwrap()
+        .push(equipped(gear.0, gear.1, "Hands", "rare"));
+}
+
+#[tokio::test]
+async fn a_character_added_again_starts_from_where_it_is_now() {
+    let app = app(true).await;
+    let second = a_character_dropped_weeks_ago(&app).await;
+    progress(&app, 40, (9001, "Gloves of the Quiet Lantern"));
+    app.add(&second, "Aldric-Thornwood", "").await;
+    let roster = app.wait_for(&second, "Level 40").await;
+    let path = character_page(&roster, 0);
+    let (_, page) = app.get(&path).await;
+    assert!(page.contains("Added to Second at level 40"), "{page}");
+    assert!(page.contains(">Nothing new yet</p>"), "{page}");
+    for hidden in ["this week", "Reached level", "Put on", "level 26"] {
+        assert!(!roster.contains(hidden), "{hidden:?} in {roster}");
+        assert!(!page.contains(hidden), "{hidden:?} in {page}");
+    }
+
+    // What happens from then on is told, on the page and on Discord, where the weeks before
+    // weren't.
+    progress(&app, 41, (9002, "Mittens of the Loud Lantern"));
+    let refresh = format!("{second}/characters/{}/refresh", member_id(&roster, 0));
+    app.discord_messages(2).await;
+    app.post(&refresh, &[]).await;
+    app.wait_for(&second, ">+1 level this week</span>").await;
+    let (_, page) = app.get(&path).await;
+    assert!(page.contains("Level 40 → 41 · 1 new item"), "{page}");
+    assert_eq!(
+        app.discord_messages(3).await[1..],
+        [
+            "Aldric Thornwood joined",
+            "Aldric Thornwood reached level 41"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_character_added_again_unchanged_still_has_a_start() {
+    let app = app(true).await;
+    let second = a_character_dropped_weeks_ago(&app).await;
+    // It didn't play in those weeks: the Armory says exactly what it said then.
+    app.add(&second, "Aldric-Thornwood", "").await;
+    let roster = app.wait_for(&second, "Level 26").await;
+    progress(&app, 27, (9001, "Gloves of the Quiet Lantern"));
+    let refresh = format!("{second}/characters/{}/refresh", member_id(&roster, 0));
+    app.post(&refresh, &[]).await;
+    let roster = app.wait_for(&second, ">+1 level this week</span>").await;
+    let (_, page) = app.get(&character_page(&roster, 0)).await;
+    for shown in [
+        "Added to Second at level 26",
+        "Reached level 27",
+        "Level 26 → 27 · 1 new item",
+    ] {
+        assert!(page.contains(shown), "missing {shown:?} in {page}");
+    }
+}
+
+#[tokio::test]
+async fn squads_adding_a_character_again_together_both_start_from_now() {
+    let app = app(true).await;
+    let second = a_character_dropped_weeks_ago(&app).await;
+    let third = app.squad("Third").await;
+    progress(&app, 40, (9001, "Gloves of the Quiet Lantern"));
+    // The third adds it before the second's lookup is back.
+    let held = app.fake.gate.write().await;
+    app.add(&second, "Aldric-Thornwood", "").await;
+    app.add(&third, "Aldric-Thornwood", "").await;
+    drop(held);
+    for (squad, name) in [(&second, "Second"), (&third, "Third")] {
+        let roster = app.wait_for(squad, "Level 40").await;
+        let (_, page) = app.get(&character_page(&roster, 0)).await;
+        assert!(
+            page.contains(&format!("Added to {name} at level 40")),
+            "{page}"
+        );
+        assert!(!page.contains("Reached level"), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn a_name_fixed_to_a_character_known_long_ago_starts_from_where_it_is_now() {
+    let app = app(true).await;
+    let second = a_character_dropped_weeks_ago(&app).await;
+    app.add(&second, "Aldric-Thornwod", "").await;
+    let roster = app.wait_for(&second, "Not on the Armory").await;
+    // Its join is posted as text, so there's no card to come.
+    app.discord_messages(2).await;
+    let character = format!("{second}/characters/{}", member_id(&roster, 0));
+
+    progress(&app, 40, (9001, "Gloves of the Quiet Lantern"));
+    app.post(
+        &format!("{character}/name"),
+        &[("character", "Aldric-Thornwood")],
+    )
+    .await;
+    let roster = app.wait_for(&second, "Level 40").await;
+    assert!(!roster.contains("this week"), "{roster}");
+    let (_, page) = app.get(&character_page(&roster, 0)).await;
+    assert!(page.contains("Added to Second at level 40"), "{page}");
+    assert!(!page.contains("Reached level"), "{page}");
+
+    progress(&app, 41, (9002, "Mittens of the Loud Lantern"));
+    app.post(&format!("{character}/refresh"), &[]).await;
+    assert_eq!(
+        app.discord_messages(3).await[2],
+        "Aldric Thornwood reached level 41"
+    );
+}
+
+#[tokio::test]
+async fn characters_from_before_keep_their_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("zesquad.db");
+    // As it was before migration 0028 kept where a character's history starts.
+    let old = database_before(28, &path).await;
+    sqlx::query(
+        "INSERT INTO squads (id, name, created_at, region) VALUES ('s', 'Raiders', 0, 'eu');
+         INSERT INTO characters (squad_id, region, name, surname, char_key, added_at)
+         VALUES ('s', 'eu', 'Aldric', 'Thornwood', 'aldric-thornwood', 200);
+         INSERT INTO armory_snapshots (region, char_key, endpoint, fetched_at, body) VALUES
+             ('eu', 'aldric-thornwood', 'summary', 100, '{\"level\":26}'),
+             ('eu', 'aldric-thornwood', 'summary', 300, '{\"level\":27}');",
+    )
+    .execute(&old)
+    .await
+    .unwrap();
+    old.close().await;
+    // The level it was last seen at before it was added.
+    let db = zesquad::db::open(&path, Region::Eu).await.unwrap();
+    let levels = zesquad::db::levels_since(&db, "s", 0).await.unwrap();
+    assert_eq!(levels.into_values().collect::<Vec<_>>(), [26]);
 }
 
 #[tokio::test]
@@ -2531,7 +2858,6 @@ async fn cards_get_the_new_look_once_blizzard_draws_it() {
     // Blizzard draws the new one: it's kept, and the card is edited to show it.
     app.fake.render_drawn.store(login + 600, Ordering::SeqCst);
     app.refresh_quietly(&squad, &member).await;
-    assert_eq!(looks().await, 2);
     for _ in 0..100 {
         if !app.fake.discord_edits.lock().unwrap().is_empty() {
             break;
@@ -2540,6 +2866,7 @@ async fn cards_get_the_new_look_once_blizzard_draws_it() {
     }
     let edits = app.fake.discord_edits.lock().unwrap().clone();
     assert_eq!(edits.len(), 1, "{edits:?}");
+    assert_eq!(looks().await, 2);
     let (message, body, picture) = &edits[0];
     assert_eq!(message, "100000000000000003", "the level card");
     assert_eq!(
@@ -2565,12 +2892,99 @@ async fn cards_get_the_new_look_once_blizzard_draws_it() {
 }
 
 #[tokio::test]
+async fn cards_are_forgotten_once_nothing_will_edit_them() {
+    let app = app(true).await;
+    // Without a render, every card waits for one.
+    app.fake.renders_down.store(true, Ordering::SeqCst);
+    let db = app.db().await;
+    let mut squads = Vec::new();
+    for (name, id) in [("Raiders", WEBHOOK_ID), ("Others", "223456789012344321")] {
+        let squad = app.squad(name).await;
+        let url = format!("https://discord.com/api/webhooks/{id}/{WEBHOOK_TOKEN}");
+        app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+            .await;
+        app.add(&squad, "Aldric-Thornwood", "").await;
+        squads.push(squad);
+    }
+    let kept = async |webhooks: &[&str]| {
+        let mut rows: Vec<String> = Vec::new();
+        for _ in 0..100 {
+            rows = sqlx::query_scalar("SELECT webhook FROM stale_cards ORDER BY webhook")
+                .fetch_all(&db)
+                .await
+                .unwrap();
+            if rows == webhooks {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("cards kept for {rows:?}, not {webhooks:?}");
+    };
+    let [first, second] =
+        [WEBHOOK_ID, "223456789012344321"].map(|id| format!("/api/webhooks/{id}/{WEBHOOK_TOKEN}"));
+    kept(&[&first, &second]).await;
+    let aldric = member_id(&app.get(&squads[1]).await.1, 0);
+
+    // A deleted squad's go in the next round of the sync, which adding someone starts.
+    let id = squads[0].strip_prefix("/s/").unwrap();
+    zesquad::db::delete_squad(&db, id).await.unwrap();
+    app.add(&squads[1], "Brena-Ashvale", "").await;
+    kept(&[&second]).await;
+
+    // So do those of a character no squad has any more, when its two days are over.
+    app.post(&format!("{}/characters/{aldric}/delete", squads[1]), &[])
+        .await;
+    sqlx::query("UPDATE render_waits SET until = 0")
+        .execute(&db)
+        .await
+        .unwrap();
+    app.add(&squads[1], "Corin-Ashvale", "").await;
+    kept(&[]).await;
+}
+
+#[tokio::test]
+async fn cards_wait_two_days_at_most_for_a_look_that_never_comes() {
+    let app = app(true).await;
+    app.fake.renders_down.store(true, Ordering::SeqCst);
+    let squad = app.squad("Raiders").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let member = member_id(&page, 0);
+    app.discord_messages(2).await;
+    let db = app.db().await;
+    let waiting = async || -> i64 {
+        sqlx::query_scalar("SELECT count(*) FROM stale_cards")
+            .fetch_one(&db)
+            .await
+            .unwrap()
+    };
+    // Refreshed and a level up each day, with the same gear.
+    for level in [27, 28] {
+        app.fake.level.store(level, Ordering::SeqCst);
+        app.refresh_quietly(&squad, &member).await;
+        sqlx::query("UPDATE render_waits SET until = until - 86401")
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    assert_eq!(waiting().await, 3, "the join and two levels");
+    app.refresh_quietly(&squad, &member).await;
+    assert_eq!(waiting().await, 0);
+}
+
+#[tokio::test]
 async fn every_new_look_is_kept() {
     let app = app(true).await;
     let squad = app.squad("Raiders").await;
     app.add(&squad, "Aldric-Thornwood", "").await;
     let page = app.wait_for(&squad, "Level 26").await;
     let member = member_id(&page, 0);
+    let path = character_page(&page, 0);
+    // The render is kept a moment after the level is stored.
+    app.wait_for(&path, "/looks/").await;
     let db = app.db().await;
     let kept = || async {
         let rows: Vec<(Option<i64>, Vec<u8>)> =
@@ -2598,6 +3012,7 @@ async fn every_new_look_is_kept() {
         "rare",
     ));
     app.refresh_quietly(&squad, &member).await;
+    app.wait_for(&path, ">Looks<").await;
     let looks = kept().await;
     assert_eq!(looks.len(), 2);
     assert_eq!(looks[1].0, Some(27));
@@ -2635,6 +3050,45 @@ async fn joins_are_posted_once_the_armory_answered() {
     // Each join is posted once.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(app.fake.discord_messages().len(), 3);
+}
+
+#[tokio::test]
+async fn a_level_up_found_while_a_join_waits_is_not_posted_too() {
+    let app = app(true).await;
+    let first = app.squad("Raiders").await;
+    app.add(&first, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&first, "Level 26").await;
+    let refresh = format!("{first}/characters/{}/refresh", member_id(&page, 0));
+    let second = app.squad("Thursday raiders").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{second}/discord"), &[("webhook", url.as_str())])
+        .await;
+
+    // The second squad adds it while the refresh that finds level 27 is under way.
+    app.fake.level.store(27, Ordering::SeqCst);
+    let held = app.fake.gate.write().await;
+    app.post(&refresh, &[]).await;
+    app.wait_for(&first, "Updating from the Armory").await;
+    app.add(&second, "Aldric-Thornwood", "").await;
+    drop(held);
+    app.wait_for(&first, "Level 27").await;
+    app.discord_messages(2).await;
+    app.fake.level.store(28, Ordering::SeqCst);
+    app.post(&refresh, &[]).await;
+    assert_eq!(
+        app.discord_messages(3).await[1..],
+        [
+            "Aldric Thornwood joined",
+            "Aldric Thornwood reached level 28"
+        ]
+    );
+    assert!(
+        app.fake.discord_embed(1)["description"]
+            .as_str()
+            .unwrap()
+            .starts_with("Level 27"),
+        "the join says it"
+    );
 }
 
 #[tokio::test]
@@ -2768,6 +3222,126 @@ async fn profession_ranks_are_posted() {
 }
 
 #[tokio::test]
+async fn a_webhook_deleted_in_discord_is_dropped() {
+    let app = app(false).await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    let first = app.squad("Raiders").await;
+    let second = app.squad("Thursday raiders").await;
+    for squad in [&first, &second] {
+        app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+            .await;
+    }
+
+    // Someone deletes it in Discord. While a post to it is on its way, the first squad gets
+    // another webhook.
+    app.fake
+        .discord_error
+        .store(UNKNOWN_WEBHOOK, Ordering::SeqCst);
+    let on_its_way = app.fake.discord_gate.write().await;
+    app.add(&first, "Brena-Ashvale", "").await;
+    let other = zesquad_core::discord::Webhook::parse(
+        "https://discord.com/api/webhooks/223456789012344321/other-Token_abc",
+    )
+    .unwrap();
+    let id = first.strip_prefix("/s/").unwrap();
+    zesquad::db::set_webhook(&app.db().await, id, Some(&other))
+        .await
+        .unwrap();
+    drop(on_its_way);
+
+    // Whoever still posts to the deleted one is told, and can set up a new one; the new one
+    // stays.
+    let gone = "the webhook was deleted";
+    let page = app.wait_for(&format!("{second}/settings"), gone).await;
+    assert!(
+        page.contains("Post to Discord") && !page.contains("Posting to Discord"),
+        "{page}"
+    );
+    let (_, page) = app.get(&second).await;
+    assert!(page.contains(gone), "{page}");
+    let (_, page) = app.get(&format!("{first}/settings")).await;
+    assert!(
+        page.contains("Posting to Discord") && page.contains("…4321"),
+        "{page}"
+    );
+    let (_, page) = app.get(&first).await;
+    assert!(!page.contains(gone), "{page}");
+
+    // It's said until someone sets up another webhook, or doesn't want one.
+    let says_so = async |squad: &str| {
+        let (_, page) = app.get(squad).await;
+        let (_, settings) = app.get(&format!("{squad}/settings")).await;
+        assert_eq!(page.contains(gone), settings.contains(gone));
+        page.contains(gone)
+    };
+    app.fake.discord_error.store(0, Ordering::SeqCst);
+    app.post(&format!("{second}/discord"), &[("webhook", url.as_str())])
+        .await;
+    assert!(!says_so(&second).await);
+    let hook = zesquad_core::discord::Webhook::parse(&url).unwrap();
+    zesquad::db::forget_webhook(&app.db().await, &hook)
+        .await
+        .unwrap();
+    assert!(says_so(&second).await);
+    app.post(&format!("{second}/discord/delete"), &[]).await;
+    assert!(!says_so(&second).await);
+}
+
+#[tokio::test]
+async fn only_who_can_fix_it_hears_that_the_webhook_was_deleted() {
+    let app = app_with_login(None).await;
+    let owner = log_in_as(&app, GOOD_CODE, "/").await;
+    let friend = log_in_as(&app, FRIEND_CODE, "/").await;
+    let squad = app.squad_as(&owner, "Thursday raiders").await;
+    let settings = format!("{squad}/settings");
+    let invite = invite_path(&app.page_as(&owner, &settings).await.1);
+    app.post_as(&friend, &invite, &[]).await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    let form = [("webhook", url.as_str())];
+    app.post_as(&owner, &format!("{squad}/discord"), &form)
+        .await;
+    let hook = zesquad_core::discord::Webhook::parse(&url).unwrap();
+    zesquad::db::forget_webhook(&app.db().await, &hook)
+        .await
+        .unwrap();
+
+    let gone = "the webhook was deleted";
+    for page in [&squad, &settings] {
+        assert!(app.page_as(&owner, page).await.1.contains(gone));
+        assert!(!app.page_as(&friend, page).await.1.contains(gone));
+    }
+    assert!(!app.get(&squad).await.1.contains(gone));
+}
+
+#[tokio::test]
+async fn a_thread_deleted_in_discord_leaves_the_webhook() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+    let url = format!(
+        "https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}?thread_id={WEBHOOK_ID}"
+    );
+    app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.fake
+        .discord_error
+        .store(UNKNOWN_CHANNEL, Ordering::SeqCst);
+    app.add(&squad, "Brena-Ashvale", "").await;
+    for _ in 0..100 {
+        if app.fake.discord_refused.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(app.fake.discord_refused.load(Ordering::SeqCst), 1);
+    // The next post is tried again.
+    app.fake.discord_error.store(0, Ordering::SeqCst);
+    app.add(&squad, "Corin-Ashvale", "").await;
+    assert!(app.discord_messages(2).await[1].contains("Corin Ashvale"));
+    let (_, page) = app.get(&format!("{squad}/settings")).await;
+    assert!(page.contains("Posting to Discord"), "{page}");
+}
+
+#[tokio::test]
 async fn only_working_discord_webhooks_are_kept() {
     let app = app(false).await;
     let squad = app.squad("Raiders").await;
@@ -2789,15 +3363,27 @@ async fn only_working_discord_webhooks_are_kept() {
         let page = r.text().await.unwrap();
         assert!(page.contains(says), "{url}: {page}");
         assert!(page.contains("Post to Discord"), "{page}");
+        // The browser goes to the field, with the error under it; the URL may be a secret.
+        let field = page.split("<input name=\"webhook\"").nth(1).unwrap();
+        let field = field.split('>').next().unwrap();
+        assert!(field.ends_with(" autofocus"), "{field}");
+        assert!(
+            field.contains("aria-describedby=\"discord-error\""),
+            "{field}"
+        );
+        assert!(page.contains("id=\"discord-error\""), "{page}");
+        assert!(!page.contains(url), "{page}");
     }
     assert_eq!(app.fake.discord_messages(), Vec::<String>::new());
+    let (_, page) = app.get(&format!("{squad}/settings")).await;
+    assert!(!page.contains(" autofocus"), "only after an error: {page}");
 }
 
 #[tokio::test]
-async fn polling_waits_while_someone_is_typing() {
+async fn polling_leaves_the_box_for_adding_alone() {
     let app = app(true).await;
     let squad = app.squad("Raiders").await;
-    let _held = app.fake.gate.write().await;
+    let held = app.fake.gate.write().await;
     let (_, roster) = app
         .htmx(
             &format!("{squad}/characters"),
@@ -2805,23 +3391,34 @@ async fn polling_waits_while_someone_is_typing() {
         )
         .await;
     assert!(roster.contains("Looking up on the Armory"), "{roster}");
-    // The poll's filter skips a tick while an input is focused, a text input is not empty, or
-    // a character's Details is open (the swap would close it). Every text input needs a
-    // placeholder for `:placeholder-shown` to tell.
-    assert!(
-        roster.contains(
-            "hx-trigger=\"every 3s [!this.querySelector('input:not([type=hidden]):focus, \
-             input:not([type=hidden]):not(:placeholder-shown):not(details *), details.more[open]')]\""
-        ),
-        "{roster}"
-    );
-    for input in roster.split("<input").skip(1) {
-        let input = input.split('>').next().unwrap();
-        assert!(
-            input.contains("type=\"hidden\"") || input.contains("placeholder=\""),
-            "text input without a placeholder: <input{input}>"
-        );
+    // Only the list asks for itself and is swapped, so the poll can't take what someone is
+    // typing above it. What's in the list doesn't inherit the poll's `hx-select`: the forms'
+    // answers replace the whole roster.
+    let (above, list) = roster.split_once("<div id=\"roster-list\"").unwrap();
+    assert!(above.contains("placeholder=\"Name-Surname\""), "{above}");
+    assert!(!above.contains("hx-get="), "{above}");
+    let (attributes, rows) = list.split_once('>').unwrap();
+    for attribute in [
+        &*format!("hx-get=\"{squad}/roster\""),
+        "hx-select=\"#roster-list\"",
+        "hx-trigger=\"every 3s\"",
+        "hx-disinherit=\"hx-select\"",
+    ] {
+        assert!(attributes.contains(attribute), "{attribute}: {attributes}");
     }
+    assert!(rows.contains("hx-target=\"#roster\""), "{rows}");
+    // The scripts that keep polls and forms out of each other's way, and the keyboard where it
+    // was, are on the page.
+    let (_, page) = app.get(&squad).await;
+    assert!(page.contains("/roster.js\""), "{page}");
+    assert!(page.contains("/keyboard.js\""), "{page}");
+    let (_, polled) = app.get(&format!("{squad}/roster")).await;
+    assert!(polled.contains("<div id=\"roster-list\""), "{polled}");
+
+    // Nothing pending, nothing to ask for.
+    drop(held);
+    let page = app.wait_for(&squad, "Level 26").await;
+    assert!(page.contains("<div id=\"roster-list\">"), "{page}");
 }
 
 #[tokio::test]
@@ -2858,6 +3455,340 @@ async fn armory_details_stay_while_refreshing_and_after_a_failure() {
             "missing {shown:?} in {character}"
         );
     }
+}
+
+#[tokio::test]
+async fn updated_says_when_the_details_came_not_when_they_were_last_asked_for() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let refresh = format!("{squad}/characters/{}/refresh", member_id(&page, 0));
+    let path = character_page(&page, 0);
+    three_days_pass(&app.db().await).await;
+
+    // An outage, then a 404: asked just now, but what's shown is as old as before.
+    for (fails, says) in [
+        (&app.fake.down, "Couldn't reach the Armory (just now)"),
+        (
+            &app.fake.gone,
+            "Not on the Armory right now (checked just now)",
+        ),
+    ] {
+        fails.store(true, Ordering::SeqCst);
+        app.post(&refresh, &[]).await;
+        let page = app.wait_for(&squad, says).await;
+        assert!(page.contains(">updated 3 days ago</span>"), "{page}");
+        let (_, character) = app.get(&path).await;
+        assert!(character.contains("updated 3 days ago"), "{character}");
+        fails.store(false, Ordering::SeqCst);
+    }
+
+    // The next answer is a new one.
+    app.post(&refresh, &[]).await;
+    app.wait_for(&squad, ">updated just now</span>").await;
+}
+
+#[tokio::test]
+async fn the_age_of_details_from_before_is_known_only_where_the_last_try_worked() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("zesquad.db");
+    // As it was before migration 0027 kept when the Armory last answered.
+    let old = database_before(27, &path).await;
+    sqlx::query(
+        "INSERT INTO armory (region, char_key, status, fetched_at) VALUES
+             ('eu', 'aldric-thornwood', 'found', 100), ('eu', 'brena-ashvale', 'failed', 100),
+             ('eu', 'corin-ashvale', 'not_found', 100), ('eu', 'dorin-ashvale', 'pending', NULL)",
+    )
+    .execute(&old)
+    .await
+    .unwrap();
+    old.close().await;
+    let db = zesquad::db::open(&path, Region::Eu).await.unwrap();
+    let known: Vec<(String, Option<i64>)> =
+        sqlx::query_as("SELECT char_key, answered_at FROM armory ORDER BY char_key")
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    let known: Vec<Option<i64>> = known.into_iter().map(|(_, at)| at).collect();
+    assert_eq!(known, [Some(100), None, None, None]);
+}
+
+/// Everything asked of the Armory so far was three days ago.
+async fn three_days_pass(db: &sqlx::SqlitePool) {
+    sqlx::query(
+        "UPDATE armory SET fetched_at = fetched_at - 259200, answered_at = answered_at - 259200",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn armory_details_stay_when_the_armory_no_longer_finds_a_character() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    // One it never knew, for the order: without details, those go last.
+    app.add(&squad, "Abel-Unknown", "").await;
+    app.wait_for(&squad, "check the spelling").await;
+    app.add(&squad, "Aldric-Thornwood", "raid").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let member = member_id(&page, 0);
+    let path = character_page(&page, 0);
+    // The card shows the render, which is kept a moment after the level is stored.
+    let character = app.wait_for(&path, "/looks/").await;
+    let card = og_image(&character);
+    three_days_pass(&app.db().await).await;
+
+    app.fake.gone.store(true, Ordering::SeqCst);
+    app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+        .await;
+    app.wait_for(&squad, "Not on the Armory right now").await;
+    let (_, page) = app.get(&format!("{squad}?sort=name")).await;
+    assert_eq!(member_names(&page), ["Aldric", "Abel"], "{page}");
+    let row = page.split("id=\"member-").nth(1).unwrap();
+    for shown in [
+        "Level 26",
+        "Rogue",
+        "Order of the Lantern",
+        "what it said before",
+        ">updated 3 days ago</span>",
+        // It may have another name now.
+        &format!("action=\"{squad}/characters/{member}/name\""),
+    ] {
+        assert!(row.contains(shown), "missing {shown:?} in {row}");
+    }
+    for hidden in [
+        "check the spelling",
+        // Blizzard's own page has nothing to show either.
+        "/armory/character/",
+    ] {
+        assert!(!row.contains(hidden), "{hidden:?} in {row}");
+    }
+    // Its automatic tags still filter the roster.
+    let (_, rogues) = app.get(&format!("{squad}?tag=rogue")).await;
+    assert_eq!(member_names(&rogues), ["Aldric"], "{rogues}");
+
+    let (_, character) = app.get(&path).await;
+    for shown in [
+        "Not on the Armory right now",
+        "what it said before",
+        "Red Defias Mask",
+        "Added to Raiders at level 26",
+    ] {
+        assert!(
+            character.contains(shown),
+            "missing {shown:?} in {character}"
+        );
+    }
+    assert_eq!(og_image(&character), card, "the same preview card");
+}
+
+#[tokio::test]
+async fn a_429_leaves_characters_for_a_later_round() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.fake.limited.store(true, Ordering::SeqCst);
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    app.lookups(1).await;
+    app.fake.limited.store(false, Ordering::SeqCst);
+
+    // Nothing was refused but the time: it's still being looked up, and once the second asked
+    // for has passed the next round has it. Refreshing another character starts a round.
+    app.add(&squad, "Brena-Ashvale", "").await;
+    let (_, page) = app.get(&squad).await;
+    let other = member_id(&page, 1);
+    for _ in 0..100 {
+        let (_, page) = app.get(&squad).await;
+        assert!(!page.contains("Couldn't reach the Armory"), "{page}");
+        if page.contains("Level 26") {
+            return;
+        }
+        app.post(&format!("{squad}/characters/{other}/refresh"), &[])
+            .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("never looked up again");
+}
+
+/// Everything the Armory said so far was 31 days ago.
+async fn a_month_passes(db: &sqlx::SqlitePool) {
+    sqlx::raw_sql(
+        "UPDATE armory SET fetched_at = fetched_at - 2678400, answered_at = answered_at - 2678400;
+         UPDATE armory_snapshots SET fetched_at = fetched_at - 2678400;
+         UPDATE armory_renders SET fetched_at = fetched_at - 2678400;
+         UPDATE guilds SET fetched_at = fetched_at - 2678400;
+         UPDATE characters SET added_at = added_at - 2678400, history_from = history_from - 2678400;",
+    )
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+/// How many documents, snapshots and looks are stored, of every character.
+async fn armory_rows(db: &sqlx::SqlitePool) -> (i64, i64, i64) {
+    sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM armory_documents), (SELECT COUNT(*) FROM armory_snapshots),
+                (SELECT COUNT(*) FROM armory_renders)",
+    )
+    .fetch_one(db)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn armory_data_is_deleted_a_month_after_the_last_answer() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.add(&squad, "Aldric-Thornwood", "tank").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let refresh = format!("{squad}/characters/{}/refresh", member_id(&page, 0));
+    let path = character_page(&page, 0);
+    app.wait_for(&path, "/looks/").await;
+    app.discord_messages(2).await;
+    let db = app.db().await;
+
+    // The Armory stops finding it: everything stays for now.
+    app.fake.gone.store(true, Ordering::SeqCst);
+    app.post(&refresh, &[]).await;
+    app.wait_for(&squad, "Not on the Armory right now").await;
+    let (documents, snapshots, renders) = armory_rows(&db).await;
+    assert!(documents > 0 && snapshots > 0 && renders > 0);
+
+    // Still nothing a month later. The page was just shown, so what it keeps in memory has to
+    // go too; the name and the tag are the squad's own.
+    a_month_passes(&db).await;
+    app.post(&refresh, &[]).await;
+    let page = app.wait_for(&squad, "check the spelling").await;
+    assert!(page.contains("Aldric") && page.contains("tank"), "{page}");
+    assert!(!page.contains("Level 26"), "{page}");
+    let (_, character) = app.get(&path).await;
+    assert!(!character.contains("/looks/"), "{character}");
+    assert!(!character.contains("Red Defias Mask"), "{character}");
+    assert_eq!(armory_rows(&db).await, (0, 0, 0));
+
+    // Back again, it starts over: what happened meanwhile isn't news.
+    app.fake.gone.store(false, Ordering::SeqCst);
+    app.fake.level.store(40, Ordering::SeqCst);
+    app.post(&refresh, &[]).await;
+    let page = app.wait_for(&squad, "Level 40").await;
+    assert!(!page.contains("this week"), "{page}");
+    app.wait_for(&path, "/looks/").await;
+    app.fake.level.store(41, Ordering::SeqCst);
+    app.post(&refresh, &[]).await;
+    assert_eq!(
+        app.discord_messages(3).await[2],
+        "Aldric Thornwood reached level 41"
+    );
+}
+
+#[tokio::test]
+async fn armory_data_of_a_character_no_squad_has_is_deleted_after_a_month() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    app.wait_for(&character_page(&page, 0), "/looks/").await;
+    app.post(
+        &format!("{squad}/characters/{}/delete", member_id(&page, 0)),
+        &[],
+    )
+    .await;
+    let db = app.db().await;
+    assert!(armory_rows(&db).await.0 > 0, "kept for now");
+    a_month_passes(&db).await;
+    // Adding someone else starts a round.
+    app.add(&squad, "Brena-Ashvale", "").await;
+    for _ in 0..100 {
+        if armory_rows(&db).await == (0, 0, 0) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(armory_rows(&db).await, (0, 0, 0));
+    let left: Vec<String> = sqlx::query_scalar("SELECT char_key FROM armory")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert_eq!(left, ["brena-ashvale"], "not even its name stays");
+}
+
+#[tokio::test]
+async fn a_character_that_still_answers_after_a_month_keeps_its_history() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let page = app.wait_for(&squad, "Level 26").await;
+    let path = character_page(&page, 0);
+    app.wait_for(&path, "/looks/").await;
+    let db = app.db().await;
+    // Guilds come last in a round, so once one is there, the round is past its deleting.
+    let guild = format!("/g/eu/{GUILD}");
+    app.get(&guild).await;
+    app.wait_for(&guild, "Brannoc").await;
+    let before = armory_rows(&db).await;
+    let guild_lookups = app.fake.guild_lookups.load(Ordering::SeqCst);
+    // As if the server had been off for a month: it asks again before it deletes.
+    a_month_passes(&db).await;
+    app.fake.level.store(27, Ordering::SeqCst);
+    app.add(&squad, "Brena-Ashvale", "").await;
+    app.wait_for(&squad, "Level 27").await;
+    let page = app.wait_for(&path, "Reached level 27").await;
+    assert!(page.contains("Added to Raiders at level 26"), "{page}");
+    for _ in 0..100 {
+        if app.fake.guild_lookups.load(Ordering::SeqCst) > guild_lookups {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(app.fake.guild_lookups.load(Ordering::SeqCst) > guild_lookups);
+    let after = armory_rows(&db).await;
+    assert_eq!((after.0, after.2), (before.0, before.2));
+    assert!(after.1 > before.1, "{after:?}");
+}
+
+#[tokio::test]
+async fn armory_data_without_a_last_answer_goes_by_its_newest_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = zesquad::db::open(&dir.path().join("zesquad.db"), Region::Eu)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO armory (region, char_key, status, fetched_at, answered_at) VALUES
+             ('eu', 'old-snapshot', 'failed', 500, NULL),
+             ('eu', 'new-snapshot', 'failed', 500, NULL),
+             ('eu', 'old-answer', 'not_found', 500, 99),
+             ('eu', 'new-answer', 'found', 100, 100),
+             ('eu', 'never-answered', 'not_found', 50, NULL);
+         INSERT INTO armory_snapshots (region, char_key, endpoint, fetched_at, body) VALUES
+             ('eu', 'old-snapshot', 'summary', 50, '{}'), ('eu', 'old-snapshot', 'summary', 99, '{}'),
+             ('eu', 'new-snapshot', 'summary', 50, '{}'), ('eu', 'new-snapshot', 'summary', 100, '{}'),
+             ('eu', 'old-answer', 'summary', 50, '{}'), ('eu', 'new-answer', 'summary', 50, '{}');",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+    assert_eq!(zesquad::db::expire_armory(&db, 100).await.unwrap(), 2);
+    assert_eq!(zesquad::db::expire_armory(&db, 100).await.unwrap(), 0);
+    let kept: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT char_key, (SELECT COUNT(*) FROM armory_snapshots s WHERE s.char_key = a.char_key)
+         FROM armory a ORDER BY char_key",
+    )
+    .fetch_all(&db)
+    .await
+    .unwrap();
+    let kept: Vec<(&str, i64)> = kept.iter().map(|(k, n)| (k.as_str(), *n)).collect();
+    assert_eq!(
+        kept,
+        [
+            ("never-answered", 0),
+            ("new-answer", 1),
+            ("new-snapshot", 2)
+        ]
+    );
 }
 
 #[tokio::test]
@@ -3318,6 +4249,9 @@ async fn picking_and_resetting_tag_colours() {
         colours(&page).contains(">Reset<"),
         "a picked colour can be reset: {page}"
     );
+    // keyboard.js finds the row again by its id once the colours are swapped in.
+    assert!(colours(&page).contains("<li id=\"colour-raid\">"), "{page}");
+    assert!(page.contains("/keyboard.js\""), "{page}");
     assert!(
         !app.get(&other).await.1.contains("#3fc7eb"),
         "colours are per squad"
@@ -3427,6 +4361,124 @@ async fn a_bad_tag_is_explained_on_its_row_and_the_good_ones_kept() {
         .post(&format!("{squad}/characters/{id}/tags"), &[("tags", &long)])
         .await;
     assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+/// `n` made-up tags as someone would type them: `<prefix>1, <prefix>2, …`.
+fn many_tags(prefix: &str, n: usize) -> String {
+    let tags: Vec<String> = (1..=n).map(|i| format!("{prefix}{i}")).collect();
+    tags.join(", ")
+}
+
+/// How many typed tags the first character on a page shows, each with its button to remove it.
+fn shown_tags(page: &str) -> usize {
+    let first = members(page).split("</li>").next().unwrap();
+    first.matches("aria-label=\"Remove tag ").count()
+}
+
+#[tokio::test]
+async fn a_character_gets_at_most_30_tags() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+
+    // Adding someone with too many adds nobody and keeps what was typed.
+    let typed = many_tags("t", 31);
+    let r = app.add(&squad, "Aldric-Thornwood", &typed).await;
+    assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let page = r.text().await.unwrap();
+    for shown in [
+        "Check the tags: a character has at most 30 tags.",
+        "value=\"Aldric-Thornwood\"",
+        &format!("name=\"tags\" value=\"{typed}\""),
+        "No characters yet",
+    ] {
+        assert!(page.contains(shown), "missing {shown:?} in {page}");
+    }
+
+    // Repeats and blanks don't count.
+    let typed = format!("{}, , T1", many_tags("t", 28));
+    let r = app.add(&squad, "Aldric-Thornwood", &typed).await;
+    assert_eq!(r.status(), StatusCode::SEE_OTHER);
+    let (_, page) = app.get(&squad).await;
+    assert_eq!(shown_tags(&page), 28, "{page}");
+
+    // The same on its row, for too many in one go or together with those it has.
+    let id = member_id(&page, 0);
+    let tags = format!("{squad}/characters/{id}/tags");
+    for typed in ["a, b, c", &many_tags("u", 31)] {
+        let (status, roster) = app.htmx(&tags, &[("tags", typed)]).await;
+        assert_eq!(status, StatusCode::OK, "htmx only swaps 2xx responses");
+        let row = roster.split(&format!("id=\"member-{id}\"")).nth(1).unwrap();
+        for shown in [
+            "<details class=\"more\" open>",
+            &format!("value=\"{typed}\" aria-invalid=\"true\""),
+            "Not added: a character has at most 30 tags.<",
+        ] {
+            assert!(row.contains(shown), "missing {shown:?} in {row}");
+        }
+        assert_eq!(shown_tags(&roster), 28, "none of them added: {roster}");
+        // Without htmx, the page comes back with the same.
+        let r = app.post(&tags, &[("tags", typed)]).await;
+        assert_eq!(r.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let page = r.text().await.unwrap();
+        assert!(page.contains(&format!("value=\"{typed}\"")), "{page}");
+    }
+
+    // Up to the limit is fine, and so is a tag it already has.
+    let (_, roster) = app.htmx(&tags, &[("tags", "a, b")]).await;
+    assert_eq!(shown_tags(&roster), 30, "{roster}");
+    let (_, roster) = app.htmx(&tags, &[("tags", "T1, a")]).await;
+    assert!(!roster.contains("role=\"alert\""), "{roster}");
+}
+
+#[tokio::test]
+async fn tags_added_at_the_same_time_stay_within_the_limit() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let id = member_id(&app.get(&squad).await.1, 0);
+    let path = format!("{squad}/characters/{id}/tags");
+    let (one, two) = (many_tags("a", 20), many_tags("b", 20));
+    let (one, two) = ([("tags", one.as_str())], [("tags", two.as_str())]);
+    let (one, two) = tokio::join!(app.post(&path, &one), app.post(&path, &two));
+    let mut statuses = [one.status(), two.status()];
+    statuses.sort();
+    assert_eq!(
+        statuses,
+        [StatusCode::SEE_OTHER, StatusCode::UNPROCESSABLE_ENTITY]
+    );
+    assert_eq!(shown_tags(&app.get(&squad).await.1), 20);
+}
+
+#[tokio::test]
+async fn a_character_with_more_tags_than_the_limit_keeps_them() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    let id = member_id(&app.get(&squad).await.1, 0);
+    // Tagged before there was a limit.
+    let db = app.db().await;
+    for i in 1..=40 {
+        sqlx::query("INSERT INTO character_tags (character_id, tag_key, label) VALUES (?, ?, ?)")
+            .bind(id.parse::<i64>().unwrap())
+            .bind(format!("t{i}"))
+            .bind(format!("T{i}"))
+            .execute(&db)
+            .await
+            .unwrap();
+    }
+    assert_eq!(shown_tags(&app.get(&squad).await.1), 40);
+
+    let path = format!("{squad}/characters/{id}/tags");
+    let (_, roster) = app.htmx(&path, &[("tags", "raid")]).await;
+    assert!(
+        roster.contains("Not added: a character has at most 30 tags."),
+        "{roster}"
+    );
+    assert_eq!(shown_tags(&roster), 40, "none lost: {roster}");
+    let (_, roster) = app.htmx(&path, &[("tags", "t1")]).await;
+    assert!(!roster.contains("role=\"alert\""), "has it: {roster}");
+    let (_, roster) = app.htmx(&format!("{path}/t1/delete"), &[]).await;
+    assert_eq!(shown_tags(&roster), 39, "{roster}");
 }
 
 #[tokio::test]
@@ -3948,6 +5000,57 @@ async fn sessions_last_a_month_and_are_extended_when_used() {
     assert!(!page.contains("Testhero#1234"), "{page}");
 }
 
+/// Puts every session in its second half, so its next use renews it.
+async fn age_sessions(app: &App) {
+    sqlx::query("UPDATE sessions SET expires_at = ?")
+        .bind(zesquad::db::now() + 86_400)
+        .execute(&app.db().await)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_card_anyone_may_keep_never_carries_a_session() {
+    let app = app_with_login(None).await;
+    let me = log_in_bnet(&app, "/").await;
+    let card = app.moved("/card.png").await;
+    age_sessions(&app).await;
+    let r = app.get_with(&card, &me).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let cache = r.headers()[header::CACHE_CONTROL].to_str().unwrap();
+    assert!(cache.starts_with("public"), "{cache}");
+    assert!(!r.headers().contains_key(header::SET_COOKIE));
+    // The next page renews it instead.
+    let r = app.get_with("/", &me).await;
+    assert_eq!(set_cookie(&r, "zesquad_user").unwrap(), me);
+}
+
+#[tokio::test]
+async fn logging_in_as_someone_else_replaces_an_old_session() {
+    let app = app_with_login(None).await;
+    let old = log_in_bnet(&app, "/").await;
+    // The old session gets to its second half while they're away at Battle.net.
+    let (login, state) = start_login(&app, "/").await;
+    age_sessions(&app).await;
+    let r = app
+        .get_with(
+            &format!("/auth/callback?code={FRIEND_CODE}&state={state}"),
+            &format!("{login}; {old}"),
+        )
+        .await;
+    // Of two cookies with one name, a browser keeps the last.
+    let set: Vec<&str> = r
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok()?.split(';').next())
+        .filter(|v| v.starts_with("zesquad_user="))
+        .collect();
+    assert_eq!(set.len(), 1, "{set:?}");
+    let (_, page) = app.page_as(set[0], "/").await;
+    assert!(page.contains("Friendly#5678"), "{page}");
+}
+
 impl App {
     /// POSTs `path` with `cookie` and no form.
     async fn post_with(&self, path: &str, cookie: &str) -> reqwest::Response {
@@ -4006,15 +5109,13 @@ async fn your_account_shows_what_is_kept_and_can_go() {
     assert_eq!(set_cookie(&r, "zesquad_user").unwrap(), "zesquad_user=");
     assert_eq!(count("SELECT COUNT(*) FROM users").await, 0);
     assert_eq!(count("SELECT COUNT(*) FROM sessions").await, 0);
-    // Without a session, the account actions only send you to log in.
-    let r = app.post_with("/account/delete", "").await;
-    assert_eq!(r.status(), StatusCode::SEE_OTHER);
-    assert!(
-        r.headers()[header::LOCATION]
-            .to_str()
-            .unwrap()
-            .starts_with("/auth/login")
-    );
+    // Without a session, the account actions only send you to log in, and back to the page:
+    // the forms' own addresses aren't pages.
+    for form in ["/account/delete", "/account/sessions/delete"] {
+        let r = app.post_with(form, "").await;
+        assert_eq!(r.status(), StatusCode::SEE_OTHER, "{form}");
+        assert_eq!(r.headers()[header::LOCATION], "/auth/login?next=%2Faccount");
+    }
 }
 
 #[tokio::test]
@@ -4024,9 +5125,19 @@ async fn every_page_links_the_privacy_page() {
     assert!(front.contains("href=\"/privacy\""), "{front}");
     let (status, privacy) = app.get("/privacy").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(privacy.contains("account id") && privacy.contains("zesquad_recent"));
+    assert!(privacy.contains("account id"));
+    for cookie in ["user", "login", "recent", "theme", "house", "tz"] {
+        assert!(privacy.contains(&format!("zesquad_{cookie}<")), "{cookie}");
+    }
+    assert!(!privacy.contains("zesquad_session"), "{privacy}");
     // Without logging in there's no account to see.
     assert_eq!(app.get("/account").await.0, StatusCode::NOT_FOUND);
+
+    // Only a site with a shared password has a cookie for it.
+    let app = app_with(false, Some(PASSWORD)).await;
+    let cookie = session(&log_in(&app, PASSWORD, "/").await);
+    let r = app.get_with("/privacy", &cookie).await;
+    assert!(r.text().await.unwrap().contains("zesquad_session"));
 }
 
 #[tokio::test]
@@ -4077,6 +5188,47 @@ async fn a_login_must_come_back_to_where_it_started() {
         set_cookie(&r, "zesquad_user")
     };
     assert!(session_cookie.is_some());
+}
+
+#[tokio::test]
+async fn another_websites_form_changes_nothing() {
+    let app = app_tweaked(true, None, false, true, tight_limits).await;
+    let post = |path: &str, site: Option<&str>| {
+        let mut r = app
+            .http
+            .post(format!("{}{path}", app.base))
+            .form(&[("theme", "dark")]);
+        if let Some(site) = site {
+            r = r.header("sec-fetch-site", site);
+        }
+        async move { r.send().await.unwrap() }
+    };
+    // These need no cookie, which SameSite=Lax would keep back; their answers set some, which
+    // the browser would take.
+    for path in ["/logout", "/recent/x/forget", "/theme"] {
+        for site in ["cross-site", "same-site"] {
+            let r = post(path, Some(site)).await;
+            assert_eq!(r.status(), StatusCode::FORBIDDEN, "{path} {site}");
+            assert!(!r.headers().contains_key(header::SET_COOKIE), "{path}");
+            assert!(r.text().await.unwrap().contains("another website"));
+        }
+    }
+    // The site's own forms work, and so do clients that don't say where they come from. The
+    // refused ones didn't count towards the visitor's changes.
+    for site in [Some("same-origin"), Some("none"), None] {
+        let r = post("/theme", site).await;
+        assert_eq!(r.status(), StatusCode::SEE_OTHER, "{site:?}");
+        assert!(set_cookie(&r, "zesquad_theme").is_some(), "{site:?}");
+    }
+    // Links from anywhere open.
+    let r = app
+        .http
+        .get(format!("{}/squads", app.base))
+        .header("sec-fetch-site", "cross-site")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
 }
 
 #[tokio::test]
@@ -4280,6 +5432,22 @@ async fn items_seen_at_auction_get_their_details() {
             "static-forever-eu/4306",
         ]
     );
+}
+
+#[tokio::test]
+async fn searches_at_the_same_time_wait_their_turn() {
+    let app = app_with_auctions(true, None, true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let paths = [
+        "/auctions?q=made-up",
+        "/auctions/items/2589?region=eu&house=110&q=made-up",
+    ];
+    let searches = (0..20).map(|i| app.get(paths[i % 2]));
+    for (status, page) in futures_util::future::join_all(searches).await {
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains("Made-up Item 11208"), "{page}");
+    }
 }
 
 #[tokio::test]
@@ -4816,6 +5984,35 @@ impl App {
 }
 
 #[tokio::test]
+async fn a_card_without_its_icon_is_not_kept_for_good() {
+    let app = app_tweaked(true, None, true, false, |s| s.card_icons = true).await;
+    app.wait_for("/auctions", "1 in neither, 5 with icons.")
+        .await;
+    let (_, page) = app.get("/auctions/items/2589?region=eu&house=113").await;
+    let card = og_image(&page);
+
+    app.fake.icons_down.store(true, Ordering::SeqCst);
+    let get = || app.http.get(format!("{}{card}", app.base)).send();
+    let r = get().await.unwrap();
+    assert_eq!(r.status(), StatusCode::OK);
+    assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=60");
+    let without = r.bytes().await.unwrap();
+    assert!(without.starts_with(b"\x89PNG"));
+
+    // Asked again right away, the server doesn't bother Blizzard again.
+    app.fake.icons_down.store(false, Ordering::SeqCst);
+    let r = get().await.unwrap();
+    assert_eq!(r.headers()[header::CACHE_CONTROL], "public, max-age=60");
+    assert_eq!(r.bytes().await.unwrap(), without);
+    assert_eq!(app.fake.icon_requests.load(Ordering::SeqCst), 1);
+
+    // A card with its icon is kept.
+    let (_, page) = app.get("/auctions/items/2592?region=eu&house=113").await;
+    app.card(&og_image(&page)).await;
+    assert_eq!(app.fake.icon_requests.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
 async fn pages_have_link_preview_cards() {
     let app = app_with_auctions(true, None, true).await;
     app.wait_for("/auctions", "1 in neither, 5 with icons.")
@@ -4895,7 +6092,8 @@ async fn pages_have_link_preview_cards() {
     // A character's: what it is beside its render, said in the preview too.
     let (_, page) = app.get(&squad).await;
     let path = character_page(&page, 0);
-    let (_, page) = app.get(&path).await;
+    // The render is kept a moment after the level is stored, and makes it another card.
+    let page = app.wait_for(&path, "/looks/").await;
     let card = og_image(&page);
     assert!(card.starts_with(&format!("{path}/card.png?v=")), "{card}");
     assert!(
@@ -4911,6 +6109,20 @@ async fn pages_have_link_preview_cards() {
         .await
         .unwrap();
     assert_eq!(app.get(&card).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn a_squad_with_an_odd_character_in_its_name_has_a_card() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+    // XML, and so the card's SVG, doesn't allow these two; older squads can have them.
+    sqlx::query("UPDATE squads SET name = ?")
+        .bind("Raid\u{FFFE}\u{FFFF}ers")
+        .execute(&app.db().await)
+        .await
+        .unwrap();
+    let (_, page) = app.get(&squad).await;
+    app.card(&og_image(&page)).await;
 }
 
 #[tokio::test]
@@ -5033,6 +6245,37 @@ async fn an_item_has_a_page_with_its_price_as_candles() {
     // An item never seen isn't there.
     let (status, _) = app.get("/auctions/items/999999").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn an_items_chart_counts_the_sale_that_sold_it_out() {
+    use zesquad_core::auctions::DAY;
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // Two days ago: on sale at 10:00, all 10 of it bought by 11:00.
+    let day = (zesquad::db::now().div_euclid(DAY) - 2) * DAY;
+    seed_house_at(&db, 113, day + 36_000, &[(424_250, 100), (1, 100)]).await;
+    seed_house_at(&db, 113, day + 39_600, &[(1, 100)]).await;
+    sold(&db, 113, day + 39_600, 424_250, 10).await;
+
+    for res in ["day", "week"] {
+        let path = format!("/auctions/items/424250?region=eu&house=113&res={res}");
+        let (_, page) = app.get(&path).await;
+        let bars = titles(&page, r#"<g class="bar "#);
+        assert_eq!(bars.len(), 1, "{bars:?}");
+        assert!(bars[0].ends_with("· 10 sold"), "{res}: {bars:?}");
+    }
+
+    // It reads the same once the day is condensed and its snapshots are gone.
+    zesquad::db::condense_auctions(&db, Region::Eu, 113, day + 20 * DAY, 14)
+        .await
+        .unwrap();
+    let (_, page) = app
+        .get("/auctions/items/424250?region=eu&house=113&res=day")
+        .await;
+    let bars = titles(&page, r#"<g class="bar "#);
+    assert_eq!(bars.len(), 1, "{bars:?}");
+    assert!(bars[0].ends_with("· 10 sold"), "{bars:?}");
 }
 
 #[tokio::test]
@@ -5530,7 +6773,8 @@ async fn seed_house_at(db: &sqlx::SqlitePool, house: u32, at: i64, prices: &[(u3
                 auctions: 3,
             })
             .collect(),
-        fingerprint: u64::from(house),
+        // Another time's is another snapshot, not a repeat of the last.
+        fingerprint: u64::try_from(at).unwrap() + u64::from(house),
     };
     db::store_auctions(db, Region::Eu, house, at, &snapshot)
         .await
@@ -5985,6 +7229,77 @@ async fn a_craft_costs_the_same_on_its_item_page_and_the_cooldowns_page() {
     );
 }
 
+/// The text of the craft table's row for `craft`, words squashed.
+fn craft_row(page: &str, craft: &str) -> String {
+    let at = page.find(&format!("{craft}</a>")).expect(craft);
+    let row = &page[at..at + page[at..].find("</tr>").unwrap()];
+    text_of(row)
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[tokio::test]
+async fn a_craft_sells_for_the_price_its_profit_comes_from() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // Mooncloth typically costs 5g and a day ago 4g, but one is up at 3g now; two Felcloth
+    // cost 2g. A Major Mana Potion is typically 2g, one is up at 1g 50s.
+    let now = zesquad::db::now();
+    seed_house_at(&db, 113, now - 86_400, &[(14342, 40_000)]).await;
+    seed_house(
+        &db,
+        113,
+        &[(14256, 10_000), (14342, 50_000), (13444, 20_000)],
+    )
+    .await;
+    seed_listings(&db, 113, now, &[(14342, 30_000, 1), (13444, 15_000, 1)]).await;
+
+    // 3g less the 5% cut is 2g 85s: 85s more than the Felcloth. The range stays the typical
+    // price's, and the tooltip says so.
+    let (_, page) = app
+        .get("/auctions/cooldowns?region=eu&faction=horde&ruleset=pvp")
+        .await;
+    let row = craft_row(&page, "Mooncloth");
+    assert!(row.contains("2 g 3 g 4 g – 5 g 95 s"), "{row}");
+    assert!(row.contains("85 s"), "{row}");
+    assert!(
+        page.contains(r#"title="Typical price over 7 days: average 4g 50s, lowest 4g"#),
+        "{page}"
+    );
+    let (_, page) = app
+        .get("/auctions/potions?region=eu&faction=horde&ruleset=pvp")
+        .await;
+    let row = craft_row(&page, "Major Mana Potion");
+    assert!(row.contains("not on sale 1 g 50 s — —"), "{row}");
+}
+
+#[tokio::test]
+async fn a_craft_that_sold_out_is_not_on_sale() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // Mooncloth and a Major Mana Potion were last on sale five days ago; Felcloth is now.
+    let now = zesquad::db::now();
+    let before = [(14256, 10_000), (14342, 40_000), (13444, 20_000)];
+    seed_house_at(&db, 113, now - 5 * 86_400, &before).await;
+    sqlx::query("DELETE FROM auction_listings")
+        .execute(&db)
+        .await
+        .unwrap();
+    seed_house_at(&db, 113, now, &[(14256, 10_000), (785, 100), (2447, 50)]).await;
+
+    let (_, page) = app
+        .get("/auctions/cooldowns?region=eu&faction=horde&ruleset=pvp")
+        .await;
+    let row = craft_row(&page, "Mooncloth");
+    assert!(row.contains("2 g not on sale — —"), "{row}");
+    // Neither its herbs nor the potion: counted with the others, not listed.
+    let (_, page) = app
+        .get("/auctions/potions?region=eu&faction=horde&ruleset=pvp")
+        .await;
+    assert!(!page.contains("Major Mana Potion</a>"), "{page}");
+}
+
 #[tokio::test]
 async fn the_processing_page_says_whether_processing_pays() {
     let app = app_with_auctions(false, None, false).await;
@@ -6254,6 +7569,120 @@ async fn the_auction_overview_is_ranked_once_until_its_data_changes() {
             .unwrap();
         assert!(ranking::refresh(&db, Region::Eu, now).await.unwrap());
     }
+}
+
+/// Stores what Battle.net said about an item at `at`: its vendor price, if it has one.
+async fn learn_item(db: &sqlx::SqlitePool, id: u32, at: i64, sell_price: Option<u64>) {
+    use zesquad::db::{ItemFetch, store_item};
+    let json = serde_json::json!({
+        "id": id, "name": format!("Made-up Item {id}"), "sell_price": sell_price.unwrap_or(0)
+    })
+    .to_string();
+    let found = ItemFetch::Found {
+        item: &zesquad_core::items::parse(&json).unwrap(),
+        source: zesquad_core::items::Source::Forever,
+        json: &json,
+    };
+    store_item(db, id, at, found).await.unwrap();
+}
+
+#[tokio::test]
+async fn new_vendor_prices_and_nothing_else_about_items_rank_the_overview_again() {
+    use zesquad::{db, ranking};
+
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    let now = db::now();
+    seed_house(&db, 113, &[(700_001, 10), (700_002, 10)]).await;
+    let bargains = async || {
+        let (_, page) = app.get("/auctions").await;
+        text_of(&overview_lists(&page)[3].1).trim().to_owned()
+    };
+    let refresh = async || ranking::refresh(&db, Region::Eu, now).await.unwrap();
+
+    // Someone opens the overview in the middle of a round of lookups, all stored at one time.
+    learn_item(&db, 700_001, now, Some(500)).await;
+    let rows = bargains().await;
+    assert!(
+        rows.contains("Item 700001") && !rows.contains("700002"),
+        "{rows}"
+    );
+    learn_item(&db, 700_002, now, Some(500)).await;
+    assert!(refresh().await, "the rest of the round is ranked too");
+    assert!(bargains().await.contains("Item 700002"));
+
+    // A lookup that brings no vendor price changes nothing the overview is ranked by.
+    learn_item(&db, 700_003, now + 60, None).await;
+    db::store_item(&db, 700_004, now + 120, db::ItemFetch::Missing)
+        .await
+        .unwrap();
+    db::store_item(&db, 700_005, now + 180, db::ItemFetch::Failed("503"))
+        .await
+        .unwrap();
+    assert!(!refresh().await);
+}
+
+#[tokio::test]
+async fn the_auction_sync_leaves_the_overview_ranked_after_its_lookups() {
+    use zesquad::{db, ranking};
+
+    let app = app_with_auctions(true, None, true).await;
+    let db = app.db().await;
+    // Icons come after the items in a round.
+    for _ in 0..200 {
+        if db::item_counts(&db).await.unwrap().icons == 5 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(db::item_counts(&db).await.unwrap().icons, 5);
+    let ranked = ranking::refresh(&db, Region::Eu, db::now()).await.unwrap();
+    assert!(!ranked, "nothing left for the next visitor to rank");
+}
+
+#[tokio::test]
+async fn the_auction_overview_leaves_out_a_house_days_behind() {
+    use zesquad::db;
+
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    let now = db::now();
+    learn_item(&db, 700_001, now, Some(500)).await;
+    // Horde PvE was last collected a day ago, with an item under the vendor's price and
+    // Mooncloth (14342) to make from Felcloth (14256); Horde PvP just now, without either.
+    let items = [(700_001, 10), (14256, 10_000), (14342, 30_000)];
+    seed_house_at(&db, 114, now - 86_400, &items).await;
+    seed_house(&db, 113, &[(700_001, 900)]).await;
+    let offers = async || {
+        let page = app.get_with("/auctions", "zesquad_house=eu-114").await;
+        let lists = overview_lists(&page.text().await.unwrap());
+        let rows = |i: usize| text_of(&lists[i].1).trim().to_owned();
+        (rows(3), rows(6))
+    };
+    let (bargains, crafts) = offers().await;
+    assert!(bargains.contains("Item 700001"), "{bargains}");
+    assert!(crafts.contains("Item 14342"), "{crafts}");
+
+    // Three days ago, it isn't what's on sale now.
+    for (table, column) in [
+        ("auction_snapshots", "at"),
+        ("auction_snapshot_times", "at"),
+        ("auction_listings", "taken"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET {column} = {column} - 2 * 86400 WHERE house = 114"
+        )))
+        .execute(&db)
+        .await
+        .unwrap();
+    }
+    assert_eq!(offers().await, (String::new(), String::new()));
+    let left_out = "Horde PvE is left out: its latest snapshot is from 3 days ago.";
+    let (_, page) = app.get("/auctions").await;
+    assert!(page.contains(left_out), "{page}");
+    // Nothing to leave out among the houses filtered by.
+    let (_, page) = app.get("/auctions?ruleset=pvp").await;
+    assert!(!page.contains("left out"), "{page}");
 }
 
 /// Six days of hourly snapshots in EU Horde `PvP` up to `today`, on the hour: 2589's lowest
@@ -6688,6 +8117,59 @@ async fn battle_net_is_left_alone_for_as_long_as_a_429_asks() {
 }
 
 #[tokio::test]
+async fn a_token_battle_net_no_longer_takes_is_replaced() {
+    // Hands out the tokens 1, 2, 3, … and takes only those from `good` on.
+    let (issued, good) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(1)));
+    let (counter, oldest) = (issued.clone(), good.clone());
+    let token = move || async move {
+        let token = counter.fetch_add(1, Ordering::SeqCst) + 1;
+        axum::Json(serde_json::json!({
+            "access_token": token.to_string(), "token_type": "bearer", "expires_in": 86399
+        }))
+    };
+    let api = move |headers: HeaderMap| async move {
+        let sent = headers[header::AUTHORIZATION].to_str().unwrap();
+        let token: u64 = sent.strip_prefix("Bearer ").unwrap().parse().unwrap();
+        if token >= oldest.load(Ordering::SeqCst) {
+            StatusCode::OK
+        } else {
+            StatusCode::UNAUTHORIZED
+        }
+    };
+    let battle_net = Router::new()
+        .route("/token", post(token))
+        .route("/data/{*path}", get(api));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, battle_net).await });
+    let config = zesquad::armory::Config::new(
+        CLIENT_ID.into(),
+        CLIENT_SECRET.into(),
+        Some(&url),
+        &format!("{url}/token"),
+    )
+    .unwrap();
+    let client = zesquad::armory::Client::new(config).unwrap();
+    let ask = || client.raw(Region::Eu, "/data/wow/region/index", "dynamic-forever-eu");
+
+    // One token does for many requests.
+    assert_eq!(ask().await.unwrap().0, StatusCode::OK);
+    assert_eq!(ask().await.unwrap().0, StatusCode::OK);
+    assert_eq!(issued.load(Ordering::SeqCst), 1);
+
+    // Revoked long before it expires: the same request goes through with a new one.
+    good.store(2, Ordering::SeqCst);
+    assert_eq!(ask().await.unwrap().0, StatusCode::OK);
+    assert_eq!(issued.load(Ordering::SeqCst), 2);
+
+    // When a fresh one isn't taken either, it gives up after that one.
+    good.store(u64::MAX, Ordering::SeqCst);
+    let error = ask().await.unwrap_err().to_string();
+    assert!(error.contains("rejected a fresh token"), "{error}");
+    assert_eq!(issued.load(Ordering::SeqCst), 3);
+}
+
+#[tokio::test]
 async fn followed_auction_dumps_are_archived() {
     let app = app_with_auctions(true, None, true).await;
     // Every dump fetched is uploaded after the round; US 111 is down.
@@ -6871,6 +8353,105 @@ async fn unchanged_auction_dumps_are_not_downloaded_again() {
             .checked_at,
         Some(2_000)
     );
+}
+
+/// An auction sync against the fake with a database of its own, keeping raw dumps in the folder's
+/// `archive`.
+async fn auction_sync(
+    fake_url: &str,
+    dir: &std::path::Path,
+) -> (sqlx::SqlitePool, zesquad::auctions::AuctionSync) {
+    let db = zesquad::db::open(&dir.join("zesquad.db"), Region::Eu)
+        .await
+        .unwrap();
+    let config = zesquad::armory::Config::new(
+        CLIENT_ID.into(),
+        CLIENT_SECRET.into(),
+        Some(fake_url),
+        &format!("{fake_url}/token"),
+    )
+    .unwrap();
+    let archive = zesquad::archive::Archive::new(archive_config(fake_url, &dir.join("archive")));
+    let sync = zesquad::auctions::AuctionSync {
+        db: db.clone(),
+        client: Arc::new(zesquad::armory::Client::new(config).unwrap()),
+        archive: Some(Arc::new(archive.unwrap())),
+    };
+    (db, sync)
+}
+
+#[tokio::test]
+async fn an_auction_dump_published_between_two_requests_is_archived_and_compared() {
+    use zesquad::db;
+    use zesquad_core::auctions::followed;
+
+    let (fake_url, fake) = start_fake().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (db, sync) = auction_sync(&fake_url, dir.path()).await;
+    let eu110 = followed()
+        .find(|h| h.region == Region::Eu && h.id == 110)
+        .unwrap();
+    sync.update(eu110, 1_000).await.unwrap();
+    fake.auction_requests.lock().unwrap().clear();
+
+    // The items dump hasn't changed yet, the commodities have: asked again, so has the other.
+    fake.dumps_due.store(true, Ordering::SeqCst);
+    sync.update(eu110, 4_600).await.unwrap();
+    assert_eq!(
+        *fake.auction_requests.lock().unwrap(),
+        [
+            "eu/110 if-modified-since",
+            "eu/110/commodities if-modified-since",
+            "eu/110"
+        ]
+    );
+    for (kind, commodities) in [("items", false), ("commodities", true)] {
+        let kept = dir.path().join(format!(
+            "archive/eu/110/2026-11-20/20261120T212348Z-{kind}.json.zst"
+        ));
+        assert!(kept.exists(), "the new {kind} dump is kept");
+        assert_eq!(
+            unzstd(&std::fs::read(kept).unwrap()),
+            next_dump(commodities)
+        );
+    }
+    let sales = db::sales_since(&db, Region::Eu, 110, None, 0)
+        .await
+        .unwrap();
+    assert_eq!((sales.seconds, sales.items.len()), (3_600, 2));
+}
+
+#[tokio::test]
+async fn a_dump_without_auctions_is_not_a_house_selling_out() {
+    use zesquad::db;
+    use zesquad_core::auctions::followed;
+
+    let (fake_url, fake) = start_fake().await;
+    let dir = tempfile::tempdir().unwrap();
+    let (db, sync) = auction_sync(&fake_url, dir.path()).await;
+    let eu110 = followed()
+        .find(|h| h.region == Region::Eu && h.id == 110)
+        .unwrap();
+    sync.update(eu110, 1_000).await.unwrap();
+    let sales = || db::sales_since(&db, Region::Eu, 110, None, 0);
+    let status = || db::house_status(&db, Region::Eu, 110);
+
+    // An hour later the items dump is there but empty: nothing is stored, and the house says so.
+    fake.next_dumps.store(true, Ordering::SeqCst);
+    fake.empty_items.store(true, Ordering::SeqCst);
+    sync.update(eu110, 4_600).await.unwrap();
+    assert_eq!(sales().await.unwrap().items, []);
+    let failed = status().await.unwrap();
+    assert_eq!(failed.snapshots, 1);
+    assert!(failed.error.unwrap().contains("without auctions"));
+
+    // Once it's whole again, it's compared with the last whole one.
+    fake.empty_items.store(false, Ordering::SeqCst);
+    sync.update(eu110, 5_500).await.unwrap();
+    let sales = sales().await.unwrap();
+    assert_eq!((sales.seconds, sales.items.len()), (3_600, 2));
+    let status = status().await.unwrap();
+    assert_eq!((status.snapshots, status.error), (2, None));
 }
 
 /// `html`'s text, each tag a space.
@@ -7178,6 +8759,39 @@ async fn nothing_is_suggested_when_everything_on_sale_is_dearer_than_buyers_pay(
     assert!(panel.contains("3 g 1 0 first in line"), "{panel}");
 }
 
+#[tokio::test]
+async fn the_ladder_of_an_item_nobody_bought_gives_no_waits() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // Ten at 1g and five at 1g 20s, and none sold in the six hours compared.
+    let now = zesquad::db::now();
+    seed_house(&db, 113, &[(14256, 10_000)]).await;
+    seed_listings(&db, 113, now, &[(14256, 12_000, 5)]).await;
+    compared(&db, 113, 6).await;
+
+    let (_, page) = app.get("/auctions/items/14256?region=eu&house=113").await;
+    let panel = selling_panel(&page);
+    assert!(
+        panel.contains("1 g 10 0 first in line ← Fast ← Fast 1 g 20 s 5 10 no telling: none sold"),
+        "{panel}"
+    );
+}
+
+/// Records the last `hours` hourly snapshots of EU `house` as compared, with nothing sold.
+async fn compared(db: &sqlx::SqlitePool, house: u32, hours: i64) {
+    for hour in 1..=hours {
+        sqlx::query(
+            "INSERT INTO auction_snapshot_times (region, house, at, items, compared, sold)
+             VALUES ('eu', ?, ?, 1, 3600, 0)",
+        )
+        .bind(house)
+        .bind(zesquad::db::now() - hour * 3_600)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+}
+
 /// Gold is grouped in thousands wherever an amount is shown, so a dear listing reads at a
 /// glance: the fixture's 15,000g auction on the item page, and a listing dearer still.
 #[tokio::test]
@@ -7272,6 +8886,100 @@ async fn an_items_tiles_say_what_they_are_and_why_one_is_missing() {
     assert!(
         stats.contains("24 hours −50% 7 days – no price from 7 days before"),
         "{stats}"
+    );
+}
+
+/// The 24 hours and 7 days tiles of item 424 250 in EU house 113, on the hourly, daily and
+/// weekly charts: the same on each.
+async fn change_tiles(app: &App) -> String {
+    let mut seen = Vec::new();
+    for res in ["hour", "day", "week"] {
+        let (_, page) = app
+            .get(&format!(
+                "/auctions/items/424250?region=eu&house=113&res={res}"
+            ))
+            .await;
+        let changes = &page[page.find("<dt>24 hours</dt>").unwrap()..];
+        let changes = &changes[..changes.find("<dt>Sold a day</dt>").unwrap()];
+        let text = text_of(changes);
+        seen.push(text.split_whitespace().collect::<Vec<_>>().join(" "));
+    }
+    assert!(seen.iter().all(|s| *s == seen[0]), "{seen:?}");
+    seen.remove(0)
+}
+
+#[tokio::test]
+async fn a_change_never_starts_from_a_price_long_before() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // On sale at 1s 40 days ago (a condensed day by now), then not until six days ago.
+    let now = zesquad::db::now();
+    let day = now.div_euclid(86_400) - 40;
+    sqlx::query(
+        "INSERT INTO auction_daily (region, house, day, item, min_price, median_price, max_price, quantity, snapshots)
+         VALUES ('eu', 113, ?, 424250, 100, 100, 100, 50, 24)",
+    )
+    .bind(day)
+    .execute(&db)
+    .await
+    .unwrap();
+    seed_house_at(&db, 113, now - 6 * 86_400, &[(424_250, 200)]).await;
+    sqlx::query("UPDATE auction_houses SET condensed_through = ? WHERE house = 113")
+        .bind(day)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    // Back now at 5s: neither of those is the price a day or a week before.
+    seed_house_at(&db, 113, now - 600, &[(424_250, 500)]).await;
+    assert_eq!(
+        change_tiles(&app).await,
+        "24 hours – no price from 24 hours before 7 days – no price from 7 days before"
+    );
+
+    // Gone again: nothing to compare.
+    seed_house_at(&db, 113, now, &[(1, 500)]).await;
+    assert_eq!(change_tiles(&app).await, "24 hours – 7 days –");
+}
+
+#[tokio::test]
+async fn a_change_is_there_when_collecting_is_behind() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // The last snapshot is three hours old. One was missed a day before it.
+    let last = zesquad::db::now() - 3 * 3_600;
+    for (before, price) in [(7 * 86_400, 100), (86_400 + 3_600, 120), (0, 150)] {
+        seed_house_at(&db, 113, last - before, &[(424_250, price)]).await;
+    }
+    assert_eq!(
+        change_tiles(&app).await,
+        "24 hours +25% thin market 7 days +50% thin market"
+    );
+}
+
+#[tokio::test]
+async fn less_than_one_sold_a_day_is_not_about_less_than_one() {
+    let app = app_with_auctions(false, None, false).await;
+    let db = app.db().await;
+    // One sold in two days of hourly comparisons.
+    seed_house(&db, 113, &[(424_250, 100)]).await;
+    compared(&db, 113, 48).await;
+    let hour_ago = zesquad::db::now() - 3_600;
+    sold(&db, 113, hour_ago, 424_250, 1).await;
+
+    let (_, page) = app.get("/auctions/items/424250?region=eu&house=113").await;
+    assert!(
+        page.contains("<dt>Sold a day</dt><dd>&#60;1</dd>"),
+        "{page}"
+    );
+    // In a link's preview too.
+    let description = &page[page
+        .find(r#"<meta property="og:description" content=""#)
+        .unwrap()..];
+    let description = &description[..description.find("\">").unwrap()];
+    assert!(
+        description.ends_with(", &#60;1 sold a day."),
+        "{description}"
     );
 }
 
@@ -7772,6 +9480,165 @@ async fn a_private_squad_is_not_there_for_anyone_else() {
 }
 
 #[tokio::test]
+async fn a_private_squad_answers_exactly_like_one_that_does_not_exist() {
+    let app = app_with_login(None).await;
+    let owner = log_in_as(&app, GOOD_CODE, "/").await;
+    let stranger = log_in_as(&app, STRANGER_CODE, "/").await;
+    let private = app.squad_as(&owner, "Secret raiders").await;
+    sqlx::query("UPDATE squads SET visibility = 'private'")
+        .execute(&app.db().await)
+        .await
+        .unwrap();
+    // As long as a real one, so the pages can be compared letter by letter.
+    let none = format!("/s/{}", "0".repeat(private.len() - "/s/".len()));
+    // Everything in an answer but when it was sent, with the squad's address taken out.
+    let answer = |squad: String, below: &'static str, who: String, post: bool, htmx: bool| {
+        let url = format!("{}{squad}{below}", app.base);
+        let mut r = if post {
+            app.http.post(&url).form(&[("name", "Renamed")])
+        } else {
+            app.http.get(&url)
+        };
+        r = r
+            .header(header::COOKIE, format!("{who}; zesquad_theme=dark"))
+            .header(header::REFERER, format!("{}{squad}/settings", app.base));
+        if htmx {
+            r = r
+                .header("HX-Request", "true")
+                .header("HX-Current-URL", format!("{}{squad}", app.base));
+        }
+        async move {
+            let r = r.send().await.unwrap();
+            let status = r.status();
+            let mut headers = r.headers().clone();
+            headers.remove(header::DATE);
+            let id = squad.strip_prefix("/s/").unwrap();
+            let page = r.text().await.unwrap().replace(id, "ID");
+            (status, format!("{headers:?}").replace(id, "ID"), page)
+        }
+    };
+    for who in ["", stranger.as_str()] {
+        for (below, post) in [
+            ("", false),
+            ("/settings", false),
+            ("/card.png", false),
+            ("/name", true),
+            ("/characters", true),
+        ] {
+            for htmx in [false, true] {
+                let ask = |squad: &str| answer(squad.to_owned(), below, who.to_owned(), post, htmx);
+                let there = ask(&private).await;
+                assert_eq!(there, ask(&none).await, "{who:?} {below} htmx: {htmx}");
+                assert_eq!(there.0, StatusCode::NOT_FOUND);
+                // Whoever isn't logged in gets the same way to log in for both.
+                let hint = there.2.contains("</a> to see a private squad");
+                assert_eq!(hint, who.is_empty(), "{}", there.2);
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn error_pages_know_the_login_the_page_and_the_theme() {
+    let app = app_with_login(None).await;
+    let owner = log_in_as(&app, GOOD_CODE, "/").await;
+    let squad = app.squad_as(&owner, "Thursday raiders").await;
+    let settings = format!("{squad}/settings");
+    let login_link = |next: &str| format!("href=\"/auth/login?next={}\"", urlencode(next));
+
+    // Logged out: a way to log in and come back, in the theme picked.
+    let r = app.get_with("/s/nope?tag=raid", "zesquad_theme=dark").await;
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
+    // One person's page, which nothing on the way may keep.
+    assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
+    let page = r.text().await.unwrap();
+    assert!(page.contains(r#"data-theme="dark""#), "{page}");
+    // In the header and in the text.
+    let link = login_link("/s/nope?tag=raid");
+    assert_eq!(page.matches(&link).count(), 2, "{page}");
+
+    // Logged in: who you are, and nothing about logging in.
+    let (_, page) = app.page_as(&owner, "/s/nope").await;
+    assert!(page.contains("Testhero#1234"), "{page}");
+    assert!(!page.contains("/auth/login"), "{page}");
+
+    // A form after the session ended: back to the page it was on, as its own address isn't one.
+    let rename = |on: Option<&str>| {
+        let mut r = app
+            .http
+            .post(format!("{}{squad}/name", app.base))
+            .form(&[("name", "Renamed")]);
+        if let Some(on) = on {
+            r = r.header(header::REFERER, format!("{}{on}", app.base));
+        }
+        async move {
+            let r = r.send().await.unwrap();
+            assert_eq!(r.status(), StatusCode::FORBIDDEN);
+            r.text().await.unwrap()
+        }
+    };
+    let page = rename(Some(&settings)).await;
+    assert!(page.contains("in it already."), "{page}");
+    assert_eq!(page.matches(&login_link(&settings)).count(), 2, "{page}");
+    let page = rename(None).await;
+    assert!(page.contains(&login_link("/")), "{page}");
+
+    // A login that went wrong: another try leads where the first one was going.
+    let (login, _) = start_login(&app, &settings).await;
+    let r = app
+        .get_with("/auth/callback?error=access_denied", &login)
+        .await;
+    assert_eq!(set_cookie(&r, "zesquad_login").unwrap(), "zesquad_login=");
+    let page = r.text().await.unwrap();
+    assert!(page.contains(&login_link(&settings)), "{page}");
+    let (_, page) = app.get("/auth/callback?code=x&state=y").await;
+    assert!(page.contains(&login_link("/")), "{page}");
+}
+
+#[tokio::test]
+async fn error_pages_offer_no_login_that_would_not_work() {
+    // Accounts off.
+    let app = app(false).await;
+    let (status, page) = app.get("/s/nope").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!page.contains("Log in"), "{page}");
+
+    // A shared password not given yet: only the theme, and back to the password page.
+    let app = app_tweaked(false, Some(PASSWORD), false, true, tight_limits).await;
+    let guess = || {
+        app.http
+            .post(format!("{}/login", app.base))
+            .header(
+                header::REFERER,
+                format!("{}/login?next=%2Fsquads", app.base),
+            )
+            .header(header::COOKIE, "zesquad_theme=dark")
+            .form(&[("password", PASSWORD)])
+            .send()
+    };
+    let password = session(&guess().await.unwrap());
+    guess().await.unwrap();
+    let r = guess().await.unwrap();
+    assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+    let page = r.text().await.unwrap();
+    assert!(page.contains(r#"data-theme="dark""#), "{page}");
+    assert!(
+        page.contains(r#"name="next" value="/login?next=%2Fsquads""#),
+        "{page}"
+    );
+    assert!(
+        !page.contains("Battle.net") && !page.contains("Log out"),
+        "{page}"
+    );
+    // Past it, there is.
+    let (_, page) = app.page_as(&password, "/s/nope").await;
+    assert!(
+        page.contains("/auth/login?next=%2Fs%2Fnope") && page.contains("Log out"),
+        "{page}"
+    );
+}
+
+#[tokio::test]
 async fn open_squads_stay_editable_by_anyone_with_the_link() {
     let app = app_with_login(None).await;
     let db = app.db().await;
@@ -7981,6 +9848,29 @@ async fn the_owner_can_reset_the_invite_link() {
         )
         .await;
     assert_eq!(r.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn an_invite_reset_while_someone_joins_keeps_them_out() {
+    let app = app_with_login(None).await;
+    let owner = log_in_as(&app, GOOD_CODE, "/").await;
+    let friend = log_in_as(&app, FRIEND_CODE, "/").await;
+    let squad = app.squad_as(&owner, "Thursday raiders").await;
+    let invite = invite_path(&app.page_as(&owner, &format!("{squad}/settings")).await.1);
+    // The reset has the database while the friend, whose link still works, is let in.
+    let db = app.db().await;
+    let mut reset = db.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    sqlx::query("UPDATE squads SET invite_token = 'new'")
+        .execute(&mut *reset)
+        .await
+        .unwrap();
+    tokio::join!(app.post_as(&friend, &invite, &[]), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        reset.commit().await.unwrap();
+    });
+    // They can look, like anyone with the squad's link, and no more.
+    let (_, page) = app.page_as(&friend, &squad).await;
+    assert!(page.contains("Ask a member for the invite link"), "{page}");
 }
 
 #[tokio::test]
@@ -8519,6 +10409,7 @@ fn tight_limits(settings: &mut Settings) {
     let rule = |max| zesquad_core::limit::Rule { max, window: 3600 };
     settings.limits = zesquad::limits::Limits {
         login: zesquad_core::limit::Rule { max: 2, window: 60 },
+        callback: zesquad_core::limit::Rule { max: 2, window: 60 },
         new_squad: rule(1),
         change: rule(3),
         new_guild: rule(2),
@@ -8578,6 +10469,23 @@ async fn repeated_logins_and_changes_are_slowed_down() {
     // The page tells htmx users why nothing happened.
     let (_, page) = app.get("/").await;
     assert!(page.contains("/slow-down.js"), "{page}");
+}
+
+#[tokio::test]
+async fn made_up_logins_are_not_all_passed_on_to_battle_net() {
+    let app = app_tweaked(true, None, false, true, tight_limits).await;
+    let (login, state) = start_login(&app, "/").await;
+    let back = |code: &str| format!("/auth/callback?code={code}&state={state}");
+    // Battle.net is asked about the first two and refuses their codes.
+    for _ in 0..2 {
+        let r = app.get_with(&back("made-up"), &login).await;
+        assert_eq!(r.status(), StatusCode::BAD_GATEWAY);
+    }
+    let r = app.get_with(&back("made-up"), &login).await;
+    assert_eq!(r.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(r.headers().contains_key(header::RETRY_AFTER));
+    // It counts apart from starting a login, which had one left.
+    start_login(&app, "/").await;
 }
 
 #[tokio::test]
@@ -9136,6 +11044,63 @@ async fn unknown_guilds_are_404() {
     for bad in ["/g/xx/spark", "/g/eu/a--b", "/g/eu/a.b", "/g/eu/-x"] {
         assert_eq!(app.get(bad).await.0, StatusCode::NOT_FOUND, "{bad}");
     }
+}
+
+#[tokio::test]
+async fn a_guild_the_armory_no_longer_finds_keeps_its_roster() {
+    let app = app(true).await;
+    let path = format!("/g/eu/{GUILD}");
+    let page = app.wait_for(&path, "Brannoc").await;
+    let card = og_image(&page);
+
+    // Two hours on, the Armory answers 404. Opening another guild wakes the sync.
+    app.fake.gone.store(true, Ordering::SeqCst);
+    sqlx::query("UPDATE guilds SET fetched_at = fetched_at - 7200")
+        .execute(&app.db().await)
+        .await
+        .unwrap();
+    app.get("/g/eu/no-such-guild").await;
+    let page = app.wait_for(&path, "Not on the Armory right now").await;
+    assert_eq!(app.get(&path).await.0, StatusCode::OK);
+    assert_eq!(roster_rows(&page), 61);
+    assert!(page.contains("what it said before"), "{page}");
+    assert!(
+        !page.contains("Look for it in"),
+        "it was here, not in another region: {page}"
+    );
+    assert_eq!(og_image(&page), card, "the same preview card");
+    app.card(&card).await;
+}
+
+#[tokio::test]
+async fn a_429_leaves_guilds_for_a_later_round() {
+    let app = app(true).await;
+    let path = format!("/g/eu/{GUILD}");
+    app.fake.limited.store(true, Ordering::SeqCst);
+    app.get(&path).await;
+    for _ in 0..100 {
+        if app.fake.guild_lookups.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    app.fake.limited.store(false, Ordering::SeqCst);
+
+    // Still being looked up until the second asked for has passed; a refresh starts a round.
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Brena-Ashvale", "").await;
+    let member = member_id(&app.get(&squad).await.1, 0);
+    for _ in 0..100 {
+        let (_, page) = app.get(&path).await;
+        assert!(!page.contains("Couldn't reach the Armory"), "{page}");
+        if page.contains("Brannoc") {
+            return;
+        }
+        app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+            .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("never looked up again");
 }
 
 #[tokio::test]

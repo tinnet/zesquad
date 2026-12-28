@@ -1,10 +1,5 @@
 {%- let base = roster.base() -%}
-<section id="roster"{% if roster.total > 0 %} class="has-members"{% endif %}
-  {#- The poll swaps the whole section, so it waits while someone is typing into it or has a
-      character's Details open, which the swap would close. Inputs inside Details count only
-      through that: the name fix comes filled in. #}
-  {%- if roster.polling() %} hx-get="{{ base }}/roster{{ roster.query() }}" hx-swap="outerHTML"
-    hx-trigger="every 3s [!this.querySelector('input:not([type=hidden]):focus, input:not([type=hidden]):not(:placeholder-shown):not(details *), details.more[open]')]"{% endif %}>
+<section id="roster"{% if roster.total > 0 %} class="has-members"{% endif %}>
   {#- Adding: on a phone it goes below the characters, once there are some. #}
   <div class="adding">
   {%- if roster.editable %}
@@ -31,6 +26,10 @@
   {% if !roster.armory_enabled %}<p class="hint">Armory lookups are off on this server, so only names and tags are shown.</p>{% endif %}
   </div>
 
+  {#- The poll swaps in the list alone, so nobody typing above is disturbed; static/roster.js
+      says when it has to wait. #}
+  <div id="roster-list"{% if roster.polling() %} hx-get="{{ base }}/roster{{ roster.query() }}" hx-select="#roster-list"
+    hx-swap="outerHTML" hx-trigger="every 3s" hx-disinherit="hx-select"{% endif %}>
   {% if !roster.tags.is_empty() %}
   <div class="filters">
     <div class="filter-row">
@@ -88,4 +87,5 @@
     {% endfor %}
   </ul>
   {% endif %}
+  </div>
 </section>

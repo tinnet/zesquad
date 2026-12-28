@@ -35,8 +35,10 @@ erDiagram
   regions took their characters' region, or `ZESQUAD_BNET_REGION` when empty.
 - A character belongs to one squad; the same character in two squads is two rows.
 - `armory` holds one row per `(region, char_key)`, shared by every squad with that character, so
-  each character is fetched once. Rows for characters no squad has any more are kept but not
-  refreshed.
+  each character is fetched once. Rows for characters no squad has any more aren't refreshed,
+  and go after 30 days (see Expiry). When a squad adds one of those again, its row starts over
+  (`db::follow`): the last data may be weeks old, so it isn't shown, and the first fetch isn't
+  compared with it.
 - `tag_colours` holds the colours picked for a squad's tags, by tag key, separate from the
   tags themselves: a colour stays when a tag goes away and comes back.
 - `guilds` holds one row per `(region, slug)` someone opened a page for, apart from squads, and
@@ -47,7 +49,7 @@ erDiagram
   estimated from them (see Sales).
 - `armory_documents` keeps each endpoint's raw JSON from the last good fetch; the pages parse it
   the first time a character is shown after a fetch and keep the result in memory. Showing a new
-  field needs no refetch, and a failed fetch keeps the old data.
+  field needs no refetch, and a failed fetch or a 404 keeps the old data.
 - `armory_snapshots` keeps every version of those documents, and `armory_renders` every look
   (see Armory snapshots).
 
@@ -77,20 +79,25 @@ One task loops: fetch every due character, then sleep until woken (a character a
 refresh asked for) or a minute passes. Due means never fetched or asked for (`pending`),
 or older than the interval (found / not found), or a tenth of it after a failure.
 
-Per character it fetches the summary first; a 404 there marks the character not found. Then
-media, equipment, specializations, professions and, for hunters, hunter pets. A 404 on one of
-those is skipped; any other error marks the whole fetch failed. The app token is cached until
-five minutes before it expires (halfway, for one that lives shorter), and a 401 gets one retry
-with a new token; a second 401 fails the fetch.
+Per character it fetches the summary first; a 404 there marks the character not found. That
+doesn't mean it's gone (see `docs/battlenet-api.md`), so one the Armory answered for before keeps
+its last data: the pages show it, saying it's from before and how old it is
+(`armory.answered_at`; `fetched_at` is the last try, whatever came of it), and the next good
+fetch is compared with it, so a level gained in between is still news. Then media, equipment,
+specializations, professions and, for hunters, hunter pets. A 404 on one of those is skipped; any
+other error marks the whole fetch failed. The app token is cached until five minutes before it
+expires (halfway, for one that lives shorter), and a 401 gets one retry with a new token; a
+second 401 fails the fetch.
 
 ### Armory snapshots
 
 Every good fetch also writes each document to `armory_snapshots` when its JSON differs from that
 endpoint's last snapshot, so a character's gear, talents and levels over time are there to look
-at later. Unchanged refreshes add nothing, but the summary changes on every login
-(`last_login_timestamp`), so it's most of the rows. Snapshots have no foreign key to `armory`
-and stay when a character leaves every squad. The migration seeded them with the documents
-stored at the time. Nothing reads them yet except the Discord gear posts, which ask for every
+at later. The first good fetch after a character is new, or starts over, writes every document,
+changed or not: a squad's history of it starts there. Unchanged refreshes add nothing, but the
+summary changes on every login (`last_login_timestamp`), so it's most of the rows. Snapshots
+have no foreign key to `armory` and stay when a character leaves every squad. The migration
+seeded them with the documents stored at the time. Nothing reads them yet except the Discord gear posts, which ask for every
 item id a character was seen wearing (`db::worn_items`).
 
 Renders are kept the same way, in `armory_renders`: the full-body render cropped to the
@@ -101,14 +108,29 @@ Blizzard's own Armory page too) is still the old look. The sync fetches the rend
 changed or none is kept yet. If it was drawn (`Last-Modified`) before the login of the session
 that changed things, it's the old look: it isn't kept (unless there's nothing else to show), and
 the character waits in `render_waits`. Every refresh then asks again with `If-Modified-Since`,
-which costs a 304 while nothing changed, until a new render is drawn or two days pass. A new
+which costs a 304 while nothing changed, until a new render is drawn or two days pass (new gear
+starts them over; a character without any render then waits another two). A new
 look is kept when it differs from the last one. Discord cards show the newest kept render; one
 posted while the character waits is remembered in `stale_cards` and edited to show the new look
-when it comes (the webhook may edit its own messages, `PATCH .../messages/{id}`).
+when it comes (the webhook may edit its own messages, `PATCH .../messages/{id}`). A card holds
+its webhook's path, token included, so each round of the sync first drops those whose webhook no
+squad uses any more, and those whose two days are over (`db::forget_stale_cards`).
 
-**TODO:** nothing is ever deleted. Once the tables get big, expire old snapshots (keep, say, the
-last one per level and per week) or move them and the renders to object storage like the auction
-archive.
+**TODO:** a character the Armory keeps answering for keeps every snapshot. Once the tables get
+big, thin them out (keep, say, the last one per level and per week) or move them and the renders
+to object storage like the auction archive.
+
+### Expiry
+
+Blizzard wants player data refreshed or deleted within 30 days (see Keeping player data in
+`docs/battlenet-api.md`). So after each round of refreshes the sync deletes everything the Armory
+said about a character it last gave details for more than 30 days ago (`db::expire_armory`):
+documents, snapshots, renders, and Discord cards waiting for a render. That's a character the
+Armory answers 404 for, one no squad has any more, or all of them after a month's outage. In a
+squad, the character stays with its name and tags, and its next good fetch is its first again.
+When the last answer was is `armory.answered_at`, or the newest snapshot where that's empty.
+Guilds don't expire: Blizzard counts them as public data. Backups aren't touched, so they keep
+expired data for as long as they're kept.
 
 ## Guilds
 
@@ -126,13 +148,14 @@ whole roster at once, even 800 members (about 650 KB).
 
 The first time anyone opens a guild it's added to `guilds` as pending and the Armory sync is
 woken; the page polls itself (htmx, `hx-select`) until it's there. Opening guilds nobody opened
-before counts towards a limit of its own (10 an hour per client), so links can't make the
-server fetch any number of guilds. After that the sync refreshes a guild like a character
-(same interval and `refresh::is_due`), but only while someone opened its page in the last 7
-days (`viewed_at`, written at most hourly). A 404 on the guild shows "not on the Armory" with a
-404 status, and links to the same slug in the other regions. Until the Armory has named the
-guild, the page is titled with a guess from the slug (`Slug::name_guess`: `order-of-the-lantern`
-is "Order of the Lantern"), marked as from the link.
+before counts towards a limit of its own (10 an hour per client), so links can't make the server
+fetch any number of guilds. After that the sync refreshes a guild like a character (same interval
+and `refresh::is_due`), but only while someone opened its page in the last 7 days (`viewed_at`,
+written at most hourly). A 404 on the guild shows "not on the Armory" with a 404 status, and
+links to the same slug in the other regions; a guild the Armory answered for before keeps its
+last roster, with a line saying so. Until the Armory has named the guild, the page is titled with
+a guess from the slug (`Slug::name_guess`: `order-of-the-lantern` is "Order of the Lantern"),
+marked as from the link.
 
 The roster is parsed once per fetch, off the async threads, and kept in memory
 (`db::GuildCache`, the same kind of cache as the characters'). Searching, the filters (class,
@@ -160,7 +183,9 @@ through the houses:
   is asked for with `If-Modified-Since` set to the `Last-Modified` of the one stored last
   (`auction_houses.items_modified` / `commodities_modified`); when both answer 304 nothing is
   downloaded or stored. When only one changed, the other is fetched again to make a whole
-  snapshot. As a backstop, a snapshot whose fingerprint (from the auction ids) matches the last
+  snapshot. A dump that suddenly lists nothing, in a house that had auctions of its kind (items or
+  commodities), counts as a failed fetch: nothing of it is stored, so it can't look like the
+  whole house selling out. As a backstop, a snapshot whose fingerprint (from the auction ids) matches the last
   one isn't stored again.
 - Finished UTC days are condensed into `auction_daily`: lowest price, the median, lowest and
   highest of the snapshots' medians, average units and auctions, number of snapshots. (The
@@ -179,9 +204,9 @@ same 2.2 MB a day, about 800 MB a year.
 Fetching and reading a house's two dumps takes about a second.
 
 `auction_snapshot_times` has a row per stored snapshot. Pages count snapshots there, and find a
-few items' prices by looking each one up in each snapshot by key (about 170 snapshots a week),
-instead of scanning millions of rows. It also keeps the house's units sold since the snapshot
-before (`sold`), so an item's hours of the day don't sum every item's sales.
+few items' prices and sales by looking each one up in each snapshot by key (about 170 snapshots a
+week), instead of scanning millions of rows. It also keeps the house's units sold since the
+snapshot before (`sold`), so an item's hours of the day don't sum every item's sales.
 
 `/auctions`, linked in the header, has a search box (a plain GET form, `?q=`, that htmx swaps
 in as you type, like the guild roster's). A search shows up to 20 items whose name contains what
@@ -195,7 +220,9 @@ lightness as well as colour (gold a full coin, silver a ring, copper a smaller d
 their letters are there for screen readers and copying. A search made from a filtered overview
 puts the filtered houses first in each table, underlined, and the overview's region first; one
 made from an item's page leads with the house it was on. `/` jumps to the search box and Escape
-empties it (`static/search-key.js`); without script it's a plain form.
+empties it (`static/search-key.js`); without script it's a plain form. A search reads thousands
+of prices, so only two do at once and the rest wait their turn (`web::SEARCHES`), which leaves
+database connections for the other pages.
 
 Each list and chart on the auction pages has a hint that says in a sentence how to read it;
 how it's worked out (thresholds, estimates, caveats) is folded under it in a native
@@ -211,7 +238,9 @@ falling compare. While htmx fetches a filter, search or list, what it will repla
 rows of filters above it, Region, Faction (`?faction=alliance|horde`) and Ruleset
 (`?ruleset=pvp|pve`), narrow it to some of the region's houses (`zesquad_core::auctions::Scope`).
 They're plain links that keep the other filters, swapped in by htmx like a search; a filter left
-at Both or All is left out of the link, and an unknown value counts as all.
+at Both or All is left out of the link, and an unknown value counts as all. A house whose latest
+snapshot is more than two days behind the region's (its fetches failing, say) is left out: what it
+had then isn't what's on sale now (`ranking::MAX_BEHIND`). The line under the heading names it.
 
 - **Rising** and **Falling**: the last finished day's typical price (the median of its hourly
   medians, from `auction_daily`) against the day before, per house, an item's biggest move once.
@@ -257,14 +286,15 @@ at Both or All is left out of the link, and an unknown value counts as all.
 
 Ranking a region reads its latest snapshots and two days of `auction_daily`, about 90k rows and
 half a second on the server, so it's stored in `auction_rankings` (`crate::ranking`) with what it
-was ranked from: each house's latest snapshot and last condensed day, and when item details last
-changed. It ranks all nine scopes from one read of the data (a few milliseconds more) and
-stores them together. The auction task ranks a region again after a round that changed any of those, and the
-page reads the stored ranking, a few kilobytes. The page checks the same few values first and
-ranks on the spot when they differ, so it's never stale, only slow when the task hasn't got to
-it (or isn't running). Change how it ranks or what it stores and bump `ranking::VERSION`, so
-older rankings are ranked again instead of read. At the bottom, folded away by default as it's internals, is how collecting is going for each house and
-how far item details have got; its summary says when a house is failing.
+was ranked from: each house's latest snapshot and last condensed day, and the last vendor prices
+stored (when, and how many). It ranks all nine scopes from one read of the data (a few milliseconds
+more) and stores them together. The auction task ranks a region again once a round's houses or its
+item lookups changed any of those, and the page reads the stored ranking, a few kilobytes. The page
+checks the same few values first and ranks on the spot when they differ, so it's never stale, only
+slow when the task hasn't got to it (or isn't running). Change how it ranks or what it stores and
+bump `ranking::VERSION`, so older rankings are ranked again instead of read. At the bottom, folded
+away by default as it's internals, is how collecting is going for each house and how far item
+details have got; its summary says when a house is failing.
 
 The same task fills in `items`, the details of every item seen (a row is added for each new item
 when a snapshot is stored). Each round it asks Battle.net about 120 of them, Forever's item data
@@ -277,9 +307,11 @@ Blizzard's render host for the image, at 36 pixels shown at 18, and the game's q
 items without one. The roughly 7,600 items seen take about an hour. `/auctions` says how far it has got.
 
 When Battle.net answers 429, the client sends nothing more, for any page or task, until the
-`Retry-After` has passed (10 seconds when it doesn't say, at most an hour; `zesquad_core::retry`):
-the quota is per client. A round of item lookups that hits it just stops, without marking the item
-as failed.
+`Retry-After` has passed (10 seconds when it doesn't say, at most an hour;
+`zesquad_core::retry`): the quota is per client. A round of item lookups that hits it just stops,
+without marking the item as failed. So does a round of characters or guilds: the one it was at
+and those after it are left as they were, still due, and later rounds (at least one a minute) try
+again until Battle.net answers.
 
 A failed fetch is logged and stored in `auction_houses.error`, and tried again on the next
 check; the house's snapshots stay.
@@ -300,9 +332,9 @@ the house hasn't been collected lately), and work out
 what they show on the spot: no ranking is stored. Each has the overview's search box.
 
 - `/auctions/cooldowns`: each cooldown craft, priced as in `docs/crafting.md` from the house's
-  listings: the reagents and the result, the result's line over the last week, the profit using your
-  own reagents and buying them, each with what it comes to a day over the cooldown, best a day
-  first.
+  listings: the reagents and the result, its typical price's line and range over the last week,
+  the profit using your own reagents and buying them, each with what it comes to a day over the
+  cooldown, best a day first.
 - `/auctions/processing`: each processing recipe (smelting, bolts, leather and hides,
   essences, enchanting and alchemy reagents): what it sells for, what its materials cost, what
   processing gains over selling the materials as they are, and the profit buying them. Best
@@ -343,8 +375,10 @@ their notes beside them.
 - Figures: the typical price (the median on sale now, "half on sale cost less"; the chart and
   the search call it the same), the lowest listing, units and auctions on sale, the median
   against 24 hours and 7 days before, and sold a day over the last week (like a search's). The
-  changes read prices from a week before the last snapshot (`TILE_REACH`), a little before the
-  hourly chart's first candle; a change with no price that long before says so. In a thin
+  changes read prices from a week before the last snapshot (`TILE_REACH`), before the hourly
+  chart's first candle, so they're the same on every chart. A change starts from the newest
+  price at least that long before, up to six hours older for snapshots missed
+  (`CHANGE_SLACK`); with none, as when the item wasn't on sale then, it says so. In a thin
   market (`market::thin`: under 5 auctions now or 10 sold a day) the two changes are muted and
   marked "thin market", left out of the link preview, and the time of day isn't drawn.
 - Candles (`zesquad_core::candles`) of the median: hourly over the last 7 days, daily over 90,
@@ -357,7 +391,9 @@ their notes beside them.
   median, so it doesn't stand in.
 - Under the candles, two panes, each on its own scale from zero: units on sale at each
   candle's last reading (a condensed day's average), as a line, and estimated units sold per
-  candle (see Sales) as bars; a candle with nothing compared reads 0.
+  candle (see Sales) as bars; a candle with nothing compared reads 0. The sale that sold an
+  item out comes with the first snapshot without it, so it counts in that day's and week's
+  candle; the hourly chart, with no price in that hour, has no candle to show it on.
 - The chart is SVG drawn on the server like the sparklines, the candles evenly spaced (gaps in
   collecting are left out, like a trading chart), the price levels round numbers just outside
   the range, a dashed line at the last close. Each candle's figures are its `<title>`, so
@@ -423,8 +459,8 @@ The next snapshot is compared with them:
   (commodities or items) in the packed format's version 2; version 1 is still read, as items.
 
 The time between dumps is their `Last-Modified`, not our fetch times. Dumps are only compared
-when both were new (neither fetched again just to complete the snapshot) and at most two hours
-apart; past that, `LONG` auctions could have expired too. Sales go in `auction_sales` by item,
+when both are new (neither is the last one, fetched again just to complete the snapshot) and at
+most two hours apart; past that, `LONG` auctions could have expired too. Sales go in `auction_sales` by item,
 with the snapshot, and the time compared in `auction_snapshot_times.compared`, so sales read as
 a rate per day over however much was compared. Finished days are condensed into
 `auction_daily_sales` and `auction_days` and the rows pruned with the snapshots.
@@ -434,9 +470,10 @@ six hours compared (`zesquad_core::market::MIN_COMPARED`); the overview has Most
 
 ### Raw dumps
 
-With `ZESQUAD_ARCHIVE_DIR`, every dump Battle.net says is new is also kept as it was sent, for
-uses nobody has thought of yet (the snapshots drop single auctions, bids and item variants). A
-dump only fetched again to complete a snapshot isn't kept twice. Each is written, before it's
+With `ZESQUAD_ARCHIVE_DIR`, every new dump is also kept as it was sent, for uses nobody has
+thought of yet (the snapshots drop single auctions, bids and item variants). A dump only fetched
+again to complete a snapshot isn't kept twice, unless its `Last-Modified` says Battle.net
+published it in between: then it's new too. Each is written, before it's
 read (so a dump we can't read is kept too), as zstd-compressed JSON at
 `{region}/{house}/{YYYY-MM-DD}/{Last-Modified as 20261120T202348Z}-{items|commodities}.json.zst`
 (`zesquad_core::archive`); the fetch time stands in when Battle.net sends no `Last-Modified`.
@@ -465,16 +502,27 @@ character loses the automatic tag. Since tags aren't all in the database, the ro
 by tag after loading the squad.
 
 A typed tag's key the squad already has keeps the spelling it was first given there: adding
-`TANK` where there's a `tank` adds `tank` (`db::insert_tag`). Other squads keep their own. Tags added to a
-character that are too long are reported in its row, open, with what was typed kept to
-shorten; the others are added (`split_tags`). A character the Armory hasn't answered for can
-have its name fixed in its row (`/s/{squad}/characters/{id}/name`): same row, tags and page,
-counted as added then.
+`TANK` where there's a `tank` adds `tank` (`db::insert_tag`). Other squads keep their own. Tags
+added to a character that are too long are reported in its row, open, with what was typed kept to
+shorten; the others are added (`split_tags`). A character the Armory hasn't answered for, or no
+longer finds, can have its name fixed in its row (`/s/{squad}/characters/{id}/name`): same row,
+tags and page, counted as added then. With only its capitals changed it's still the same
+character and keeps its data.
 
 On the roster, a character's row shows only its typed tags; the automatic ones are the words
 of its line (race, class, faction), which link to the roster filtered by them. The filter shows
 the typed tags first and folds the automatic ones away below them, grouped by what they say
 (class, spec, race, faction, profession: `tags::TagGroup`), open while filtering by one.
+
+A character has at most 30 typed tags (`text::MAX_TAGS`). A form that would give it more adds
+none of them and is explained where it was filled in, with what was typed kept. Reading the form
+stops at the limit, and `db::insert_tags` counts inside the transaction. A character with more
+from before the limit keeps them and gets new ones once it's below.
+
+Squad names and tags are tidied before they're stored (`text::tidy`): runs of spaces become
+one, and invisible characters (zero-width spaces, text direction overrides) go, so there's
+always something to see and `raid` with one of those in it is still `raid`. What emoji and some
+scripts need, joiners and variation selectors, stays. Ones stored before that are as they were.
 
 The roster can be sorted (`?sort=` level, name or last played; `zesquad_core::roster`) after
 filtering: numbers highest first, characters without one last, ties by name. Characters the
@@ -484,7 +532,8 @@ by the form, through htmx.
 
 Each row says how many levels the character gained in the last week (`web::CHANGES_DAYS`),
 counted from the last summary snapshot before then, or the first after the squad added it if
-that's later (`db::levels_since`). Gear and profession ranks are on the character's page:
+that's later (`db::levels_since`); snapshots from before `characters.history_from` don't count
+(see the character's page). Gear and profession ranks are on the character's page:
 working them out reads every equipment snapshot, too much for a roster polled every 3
 seconds. Level is the
 default. Item levels aren't sorted by or shown at all: the Armory stopped giving them, and
@@ -502,11 +551,22 @@ them, `#tag-colours`; htmx follows that and swaps just that part in.
 ## Web
 
 Every action is a plain HTML form POST that redirects back (so it works without JavaScript).
+With script, clicking twice sends a plain form once (`static/send-once.js`).
 With htmx, the same forms post with `HX-Request` and get the re-rendered roster section back,
 which replaces the old one; validation errors come back the same way, with what was typed kept.
-While any character is still pending, the roster polls itself every 3 seconds, skipping a tick
-while someone is typing into it or has a character's Details open, since the swap would undo
-either.
+A change that fails (no connection, a squad deleted meanwhile, a server error) says so in an
+alert (`static/slow-down.js`), as htmx doesn't swap error responses; a failed poll stays quiet.
+While any character shown is still pending, the list of characters (`#roster-list`: the filters,
+the summary and the rows, not the box for adding) polls itself every 3 seconds. `static/roster.js`
+decides what may replace what: a poll waits, and one already asked for is dropped, while a form is
+under way or a character's Details is open; a form's answer always comes in, and a second form is
+sent once the first is answered. Armory filters opened by hand and a name being typed survive
+both, and so do open Details when only tags changed. `static/keyboard.js` puts the keyboard back
+where it was after either, or beside what's gone; each row's id (`member-<id>`, and
+`colour-<tag>` on the settings page) tells it which row that was.
+
+On every page with a search box, Back to an earlier search brings back what was typed
+(`static/search-back.js`).
 
 Static files are served under `/static/<version>/` with a one-year cache in release builds, so a
 new version is never stuck behind old CSS.
@@ -524,7 +584,12 @@ seen by whoever can see the squad and 404s for a character the squad doesn't hav
 is 16 random hex digits per squad and character (`characters.page_id`), so pages can't be
 counted or guessed, and the same character has a different one in every squad. The page shows
 only what happened since the squad added the character: snapshots and renders are kept per
-character, and anything from before was seen because some other squad had it. It lays the
+character, and anything from before was seen because some other squad had it. The last snapshot
+from before is what the first one after is compared with, but only if another squad still had
+the character then. If none did, that snapshot can be months old, so the squad's history starts
+at the first fetch after the adding: `characters.history_from` is set to when it was added, and
+older snapshots only tell what gear it has worn. It's empty when another squad did, and for
+characters added before the column was there. The page lays the
 gear out like the in-game character sheet around the newest kept render (the avatar until
 there is one; `armory::doll`), shows professions as bars to 300 with the rank's cap shaded,
 and talents per tree. Its history (`zesquad_core::history`) is told from the snapshots: each
@@ -540,7 +605,7 @@ link to it.
 The page leads with that story, since it's what the Armory can't show: the header sums it up
 (the level then and now, how many items were new, the newest step in each profession:
 `history::summarise`), next to what the squad row says (levels this week, its tags) and how
-fresh the data is (when the Armory last answered, and the row's status lines). The history
+fresh the data is (when the Armory last sent it, and the row's status lines). The history
 sits beside the sheet, or above it on narrow screens. Gear first worn in the last week is
 marked new. Talent bars run to 51, the points a level 60 has, so trees compare across
 characters. Hovering or focusing a worn item (tapping it on a phone) shows its tooltip as the
@@ -589,7 +654,9 @@ character's kept render); the SVG can't name files.
 A card's URL names the data it shows, so a URL's picture never changes: an item's has its
 snapshot (`?region=&house=&at=`), a squad's and a guild's a digest of the drawn card (`?v=`), a character's
 a digest of the card and which render it shows, the site's the version. Served with a year's `immutable` cache, Cloudflare and the apps keep each one, and the
-server keeps the latest 64 drawn. Asked for with other data (an older snapshot, a changed
+server keeps the latest 64 drawn. An item's card whose icon couldn't be fetched is drawn without
+and cached for a minute only; the icon is tried again after a minute (`cards::ICON_RETRY`).
+Asked for with other data (an older snapshot, a changed
 squad), it redirects to the current card, cached for five minutes. A chat app fetches the page
 when the link is posted, so it shows the card as of then; an old message keeps showing the
 price it was shared at, with its time on the card.
@@ -621,17 +688,21 @@ webhook URLs are taken, so a squad can't make the server send requests elsewhere
 webhook's path is kept in `squads.discord_webhook`, and pages only ever show the end of its id,
 since the token is a secret. Setting one up posts a hello and waits for it, so a wrong or
 deleted webhook is refused on the spot; later posts go in the background and a failure is only
-logged. Messages turn mentions off (`allowed_mentions`) and escape Markdown, so names can't
+logged, without the token. When Discord answers that the webhook no longer exists (404 with its
+code 10015; a deleted thread or message has another), it's dropped from the squads posting there
+and `squads.discord_webhook_deleted_at` keeps when. The squad's page and settings say so to whoever
+may change it, until they set up a new one or say they don't want to post any more. Messages turn mentions off (`allowed_mentions`) and escape Markdown, so names can't
 ping anyone or add links, and they link the squad when `ZESQUAD_PUBLIC_URL` is set. Group DMs
 can't have webhooks, so it's a server channel or one of its threads (`?thread_id=`).
 
 A hello is a line of text. A join waits for the character's first Armory fetch
 (`characters.announce_join`, posted by the sync after each round, or straight away when another
 squad already had the character fetched), so it can be an embed: "Name joined", "Level 26 Night
-Elf Rogue", the guild, the character in the corner, and a welcome in the footer. A character
-the Armory doesn't know, or whose fetch still fails after 15 minutes, gets the line of text
+Elf Rogue", the guild, the character in the corner, and a welcome in the footer. A character the
+Armory doesn't know, or that still couldn't be fetched after 15 minutes, gets the line of text
 instead, with the welcome in Discord's small print (`-# `); so does every join when Armory
-lookups are off.
+lookups are off. Until its join is posted, a squad gets no other post about a character: the
+join says how it is by then.
 
 A level-up is an embed: the squad on top, "Name reached level N", the class colour down the
 side, the character in the corner, and side by side the gear (uncommon or better) the
@@ -674,8 +745,9 @@ return to in a short-lived cookie (`zesquad_login`, path `/auth`) and redirects 
 throws the token away. A session is a random token in `zesquad_user` (HttpOnly,
 `SameSite=Lax`, `Secure` when the public URL is HTTPS); `sessions` keeps its SHA-256, so the
 database alone can't log anyone in. Sessions last 30 days and are extended when used in their
-second half (`login::load`, a middleware that also puts the user in the request). **Log out**
-ends both this session and the shared-password one. `/account` shows your BattleTag and lets you log out
+second half (`login::load`, a middleware that also puts the user in the request). The renewed
+cookie waits for the next page when the answer is one shared caches may keep (a card) or logs
+someone in or out. **Log out** ends both this session and the shared-password one. `/account` shows your BattleTag and lets you log out
 everywhere (every session of yours deleted) or delete your account (the `users` row, and
 through foreign keys everything hanging off it; squads you own are handed on, see below). `/privacy`, linked from every page, lists
 everything zesquad keeps.
@@ -695,7 +767,8 @@ private one stays a 404, an unlisted one read-only. Turning logins off never exp
 Every squad route takes one of the extractors in `web.rs` (`CanView`, `CanEdit`,
 `CanConfigure`, …), which loads the squad and your role and applies the rule; `db::Squad` itself
 isn't an extractor, so a new route can't skip the check. A squad you can't see is a 404, the
-same as one that doesn't exist. One you can see but not change is a 403; for htmx it's a 200
+same as one that doesn't exist; logged out, both offer the login, since it might be a private
+squad of yours. One you can see but not change is a 403; for htmx it's a 200
 with `HX-Refresh` instead, since htmx doesn't swap a 403, and the reload shows the page as you
 may see it. Members change the roster; renaming and the Discord channel are the owner's. Anyone
 else gets the roster read-only (`editable: false`), polling included.
@@ -711,7 +784,8 @@ it on; the squad page keeps only the view link (left out for a private squad, wh
 a 404 to anyone else). Opening it logged
 out sends you to log in and back; logged in, it asks "Join *squad*?" with one button. Only the
 POST joins, so a chat app previewing the link can't join anyone. The owner can **Reset** the
-token; the old link stops working, and members who joined with it stay.
+token; the old link stops working at once, even for someone joining in that moment (`db::join`
+takes the token, not the squad), and members who joined with it stay.
 
 The owner picks who can see the squad on its settings page: **Only members** (`private`), **Anyone
 with the link** (`unlisted`) or **Everyone** (`public`); `open` isn't offered. A private squad's
@@ -729,9 +803,22 @@ longest, and deletes squads with nobody else in them (`db::delete_user`, one tra
 `/squads` (**Squads** in the header, with accounts on) lists the public squads by name, with
 their character count and region.
 
-Each client may start 10 logins a minute (Battle.net or the shared password), 10 squads an hour
-and 60 other changes (any other form post) a minute; pages, polling and logging out aren't
-limited (`limits.rs`, counting in `zesquad_core::limit`). Over a limit is a 429 with
+Error pages have the header, theme and login link of any other page. A request can be refused
+where none of that is known, so an `AppError` only puts its text in the answer's extensions and
+`draw_errors`, the outermost middleware in `web.rs`, makes the page. Its login link comes back to
+the page a refused form was on (`auth::return_to`), as the form's own address isn't a page. Since
+the page names who's logged in, it's `no-store`.
+
+A form only counts when it was sent from zesquad's own pages: a `POST` whose `Sec-Fetch-Site`
+names another site, or a neighbouring subdomain, is a 403 (`own_forms_only` in `web.rs`).
+`SameSite=Lax` keeps the cookies out of another site's form, but logging out and forgetting a
+squad work without one, and their answers clear cookies. Browsers send the header over HTTPS and
+on localhost; requests without it pass.
+
+Each client may start 10 logins a minute (Battle.net or the shared password), come back from
+Battle.net 10 times a minute (each makes zesquad ask Battle.net who that is), start 10 squads an
+hour and make 60 other changes (any other form post) a minute; pages, polling and logging out
+aren't limited (`limits.rs`, counting in `zesquad_core::limit`). Over a limit is a 429 with
 `Retry-After` and a page saying how long to wait; htmx doesn't swap that, so `slow-down.js`
 says so in an alert. A client is an IPv4 address or an IPv6 /64. Behind a reverse proxy every
 request comes from the proxy, so `ZESQUAD_TRUST_PROXY` names where the proxy puts the client's
