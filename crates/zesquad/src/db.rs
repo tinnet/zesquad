@@ -619,8 +619,7 @@ pub async fn wait_for_render(
     Ok(())
 }
 
-/// Ends a character's wait for its render, handing back the cards to edit (all of them when
-/// the render came, to be dropped when it gave up).
+/// Ends a character's wait for its render, which came, handing back the cards to edit.
 ///
 /// # Errors
 ///
@@ -691,6 +690,36 @@ pub async fn remember_stale_card(
     .bind(body.to_string())
     .execute(db)
     .await?;
+    Ok(())
+}
+
+/// Ends the waits for a render whose time is up, and drops the cards nothing will edit any more:
+/// those whose character isn't waiting, and those posted to a webhook no squad uses now (the
+/// squad was deleted or stopped posting), so its token isn't kept.
+///
+/// A card is only remembered for a character that was already waiting when it was posted, so
+/// none is dropped for being early.
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all)]
+pub async fn forget_stale_cards(db: &SqlitePool) -> anyhow::Result<()> {
+    let mut tx = begin_write(db).await?;
+    sqlx::query("DELETE FROM render_waits WHERE until < ?")
+        .bind(now())
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "DELETE FROM stale_cards
+         WHERE NOT EXISTS (SELECT 1 FROM squads s WHERE s.discord_webhook = stale_cards.webhook)
+            OR NOT EXISTS (SELECT 1 FROM render_waits w
+                           WHERE w.region = stale_cards.region
+                             AND w.char_key = stale_cards.char_key)",
+    )
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 
