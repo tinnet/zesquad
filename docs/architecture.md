@@ -178,9 +178,9 @@ same 2.2 MB a day, about 800 MB a year.
 Fetching and reading a house's two dumps takes about a second.
 
 `auction_snapshot_times` has a row per stored snapshot. Pages count snapshots there, and find a
-few items' prices by looking each one up in each snapshot by key (about 170 snapshots a week),
-instead of scanning millions of rows. It also keeps the house's units sold since the snapshot
-before (`sold`), so an item's hours of the day don't sum every item's sales.
+few items' prices and sales by looking each one up in each snapshot by key (about 170 snapshots a
+week), instead of scanning millions of rows. It also keeps the house's units sold since the
+snapshot before (`sold`), so an item's hours of the day don't sum every item's sales.
 
 `/auctions`, linked in the header, has a search box (a plain GET form, `?q=`, that htmx swaps
 in as you type, like the guild roster's). A search shows up to 20 items whose name contains what
@@ -194,7 +194,9 @@ lightness as well as colour (gold a full coin, silver a ring, copper a smaller d
 their letters are there for screen readers and copying. A search made from a filtered overview
 puts the filtered houses first in each table, underlined, and the overview's region first; one
 made from an item's page leads with the house it was on. `/` jumps to the search box and Escape
-empties it (`static/search-key.js`); without script it's a plain form.
+empties it (`static/search-key.js`); without script it's a plain form. A search reads thousands
+of prices, so only two do at once and the rest wait their turn (`web::SEARCHES`), which leaves
+database connections for the other pages.
 
 Each list and chart on the auction pages has a hint that says in a sentence how to read it;
 how it's worked out (thresholds, estimates, caveats) is folded under it in a native
