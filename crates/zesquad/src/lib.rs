@@ -22,6 +22,7 @@ mod web;
 
 use std::future::Future;
 use std::net::SocketAddr;
+use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,6 +31,8 @@ use anyhow::Context as _;
 use axum::body::Body;
 use axum::extract::MatchedPath;
 use axum::http::{Request, Response, StatusCode};
+use futures_util::FutureExt as _;
+use sqlx::SqlitePool;
 use tokio::sync::Notify;
 use tower_http::compression::CompressionLayer;
 use tower_http::timeout::TimeoutLayer;
@@ -37,6 +40,18 @@ use tower_http::trace::TraceLayer;
 
 /// Responses slower than this are logged as warnings.
 const SLOW_RESPONSE: Duration = Duration::from_millis(250);
+
+// Docker kills a container ten seconds after asking it to stop. All of a stop fits well within
+// that: these two, then a second each for the last traces (`telemetry`) and for work left on
+// other threads (`main`).
+/// How long open requests get to finish once the server is told to stop.
+const LAST_REQUESTS: Duration = Duration::from_secs(4);
+/// How long closing the database may take after that.
+const CLOSE_DATABASE: Duration = Duration::from_secs(2);
+
+/// Pause before a background task that panicked is started again, so one that panics every time
+/// doesn't spin.
+const AFTER_PANIC: Duration = Duration::from_mins(1);
 
 /// Each request's span, which slow statements and other events inside it are logged in. It
 /// names the route, not the URI: paths hold squad ids and invite tokens, which don't belong in
@@ -103,8 +118,8 @@ pub struct Running {
 }
 
 /// Opens the database, binds the listener and spawns the server, the Armory sync and, when
-/// asked for, the auction sync. The server stops (finishing open requests) when `shutdown`
-/// completes; the syncs stop with it.
+/// asked for, the auction sync. When `shutdown` completes the server stops: open requests get
+/// [`LAST_REQUESTS`] to finish, the syncs are aborted, and the database is closed.
 ///
 /// # Errors
 ///
@@ -114,6 +129,9 @@ pub async fn start(
     settings: Settings,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<Running> {
+    let icon_host = settings
+        .card_icons
+        .then(|| settings.discord.render_url.clone());
     let db = db::open(&settings.database, settings.default_region).await?;
     let wake = Arc::new(Notify::new());
     let discord = Arc::new(discord::Discord::new(settings.discord, db.clone())?);
@@ -123,16 +141,16 @@ pub async fn start(
     let archiving = settings.archive.is_some();
     if let Some(config) = settings.armory {
         let client = Arc::new(armory::Client::new(config)?);
-        syncs.push(tokio::spawn(
-            sync::Syncer {
-                db: db.clone(),
-                client: client.clone(),
-                interval: settings.refresh,
-                wake: wake.clone(),
-                discord: discord.clone(),
-            }
-            .run(),
-        ));
+        let syncer = Arc::new(sync::Syncer {
+            db: db.clone(),
+            client: client.clone(),
+            interval: settings.refresh,
+            wake: wake.clone(),
+            discord: discord.clone(),
+        });
+        syncs.push(tokio::spawn(keep_running("armory sync", move || {
+            syncer.clone().run()
+        })));
         if settings.auctions {
             auctions_enabled = true;
             let archive = settings
@@ -140,14 +158,14 @@ pub async fn start(
                 .map(archive::Archive::new)
                 .transpose()?
                 .map(Arc::new);
-            syncs.push(tokio::spawn(
-                auctions::AuctionSync {
-                    db: db.clone(),
-                    client,
-                    archive,
-                }
-                .run(),
-            ));
+            let auctions = Arc::new(auctions::AuctionSync {
+                db: db.clone(),
+                client,
+                archive,
+            });
+            syncs.push(tokio::spawn(keep_running("auction sync", move || {
+                auctions.clone().run()
+            })));
         }
     } else {
         tracing::warn!("no Battle.net credentials: Armory lookups are off");
@@ -172,7 +190,7 @@ pub async fn start(
     };
     let state = web::AppState {
         login,
-        db,
+        db: db.clone(),
         wake,
         default_region: settings.default_region,
         armory_enabled,
@@ -182,7 +200,7 @@ pub async fn start(
         auth,
         discord,
         limiter: Arc::new(limits::Limiter::new(settings.limits, settings.trust_proxy)),
-        cards: Arc::new(cards::Cards::new(settings.card_icons)?),
+        cards: Arc::new(cards::Cards::new(icon_host)?),
     };
     let app = web::router(state).layer((
         TraceLayer::new_for_http()
@@ -196,19 +214,75 @@ pub async fn start(
         .await
         .with_context(|| format!("listening on {}", settings.listen))?;
     let addr = listener.local_addr()?;
-    let server = tokio::spawn(async move {
-        let served = axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(shutdown)
-        .await;
-        for sync in syncs {
-            sync.abort();
-        }
-        served.context("serving HTTP")
-    });
+    let server = tokio::spawn(serve(listener, app, shutdown, db, syncs));
     Ok(Running { addr, server })
+}
+
+/// Runs a background task, and again [`AFTER_PANIC`] later whenever it panics: a bug met with one
+/// character shouldn't end lookups until someone restarts the server.
+async fn keep_running<F: Future<Output = ()>>(task: &str, run: impl Fn() -> F) {
+    while let Err(panic) = AssertUnwindSafe(run()).catch_unwind().await {
+        let message = panic
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| panic.downcast_ref::<&str>().copied())
+            .unwrap_or("no message");
+        tracing::error!(
+            task,
+            "a background task panicked, starting it again in {AFTER_PANIC:?}: {message}"
+        );
+        tokio::time::sleep(AFTER_PANIC).await;
+    }
+}
+
+/// Serves until `shutdown` completes, then stops within [`LAST_REQUESTS`] and
+/// [`CLOSE_DATABASE`].
+async fn serve(
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    db: SqlitePool,
+    syncs: Vec<tokio::task::JoinHandle<()>>,
+) -> anyhow::Result<()> {
+    let stopping = Arc::new(Notify::new());
+    let told = stopping.clone();
+    let serve = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        shutdown.await;
+        told.notify_one();
+    });
+    let out_of_time = async {
+        stopping.notified().await;
+        tokio::time::sleep(LAST_REQUESTS).await;
+    };
+    let served = tokio::select! {
+        served = serve => served,
+        () = out_of_time => {
+            tracing::warn!("stopping with requests still open");
+            Ok(())
+        }
+    };
+    let closed = tokio::time::timeout(CLOSE_DATABASE, close(&db, syncs)).await;
+    if let Err(e) = closed.map_err(Into::into).flatten() {
+        tracing::warn!(
+            "closing the database failed, its last changes stay in the -wal file: {e:#}"
+        );
+    }
+    served.context("serving HTTP")
+}
+
+/// Stops the syncs and closes the database (see [`db::close`]).
+async fn close(db: &SqlitePool, syncs: Vec<tokio::task::JoinHandle<()>>) -> anyhow::Result<()> {
+    for sync in &syncs {
+        sync.abort();
+    }
+    for sync in syncs {
+        let _ = sync.await;
+    }
+    db::close(db).await
 }
 
 /// Resolves on SIGINT or SIGTERM.
@@ -238,4 +312,32 @@ pub async fn shutdown_signal() {
         () = terminate => {}
     }
     tracing::info!("shutting down");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use tokio::time::Instant;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_task_that_panics_is_started_again_after_a_pause() {
+        let start = Instant::now();
+        let runs = Mutex::new(Vec::new());
+        keep_running("test", || async {
+            let run = {
+                let mut runs = runs.lock().unwrap();
+                runs.push(start.elapsed());
+                runs.len()
+            };
+            assert!(run >= 3, "run {run} fails");
+        })
+        .await;
+        assert_eq!(
+            *runs.lock().unwrap(),
+            [Duration::ZERO, AFTER_PANIC, 2 * AFTER_PANIC]
+        );
+    }
 }

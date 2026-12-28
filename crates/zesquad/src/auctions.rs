@@ -42,7 +42,7 @@ pub struct AuctionSync {
 
 impl AuctionSync {
     /// Runs until the task is dropped.
-    pub async fn run(self) {
+    pub async fn run(self: Arc<Self>) {
         loop {
             for house in auctions::followed() {
                 if let Err(e) = self.check(house).await {
@@ -53,6 +53,8 @@ impl AuctionSync {
             if let Err(e) = self.learn_items().await {
                 tracing::warn!("storing item details failed: {e:#}");
             }
+            // Again if that brought vendor prices, so the next visitor needn't wait for it.
+            self.rank().await;
             if let Err(e) = self.learn_icons().await {
                 tracing::warn!("storing item icons failed: {e:#}");
             }
@@ -227,8 +229,8 @@ impl AuctionSync {
     }
 
     /// Fetches a house now and stores a snapshot if its dumps changed, with what sold since the
-    /// last one. Fails only on database errors; Battle.net errors are stored for the house
-    /// instead.
+    /// last one. Fails only on database errors; Battle.net errors, a dump without auctions among
+    /// them, are stored for the house instead.
     ///
     /// # Errors
     ///
@@ -248,10 +250,15 @@ impl AuctionSync {
                 let listings = fetched.listings;
                 let comparable = fetched.both_new;
                 let span = tracing::info_span!("compare listings");
-                let (packed, sales) = tokio::task::spawn_blocking(move || {
+                let compared = tokio::task::spawn_blocking(move || {
                     span.in_scope(|| compare(before, &listings, taken, comparable))
                 })
                 .await??;
+                let Some((packed, sales)) = compared else {
+                    let error = "Battle.net sent a dump without auctions";
+                    tracing::warn!(region = %house.region, house = house.id, "auction house fetch failed: {error}");
+                    return db::auctions_failed(&self.db, house.region, house.id, now, error).await;
+                };
                 let turnover = db::Turnover {
                     taken,
                     listings: &packed,
@@ -303,8 +310,8 @@ impl AuctionSync {
             .client
             .auctions(region, id, true, modified.commodities.as_deref())
             .await?;
-        // Only dumps Battle.net says are new get archived, not one fetched again below.
-        let new = (
+        // Only new dumps get archived, not one fetched again below.
+        let mut new = (
             matches!(items, Dump::Changed { .. }),
             matches!(commodities, Dump::Changed { .. }),
         );
@@ -333,6 +340,10 @@ impl AuctionSync {
         else {
             anyhow::bail!("Battle.net answered 304 to a request without If-Modified-Since");
         };
+        // Unless Battle.net published it between the two requests.
+        new.0 |= made_at(items_modified.as_deref()) > made_at(modified.items.as_deref());
+        new.1 |=
+            made_at(commodities_modified.as_deref()) > made_at(modified.commodities.as_deref());
         let (items, commodities): (Arc<str>, Arc<str>) = (items.into(), commodities.into());
         // Before reading them, so a dump in a shape we don't understand is kept too.
         if let Some(archive) = &self.archive {
@@ -365,7 +376,7 @@ impl AuctionSync {
                 .context("Battle.net sent auctions in an unexpected shape")?;
         let taken = [&items_modified, &commodities_modified]
             .into_iter()
-            .filter_map(|m| httpdate::parse_http_date(m.as_deref()?).ok())
+            .filter_map(|m| made_at(m.as_deref()))
             .max()
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .and_then(|d| i64::try_from(d.as_secs()).ok());
@@ -382,6 +393,11 @@ impl AuctionSync {
     }
 }
 
+/// When Battle.net made a dump, from its `Last-Modified`.
+fn made_at(modified: Option<&str>) -> Option<std::time::SystemTime> {
+    httpdate::parse_http_date(modified?).ok()
+}
+
 /// A house's dumps, read.
 struct Fetched {
     snapshot: auctions::Snapshot,
@@ -389,7 +405,7 @@ struct Fetched {
     listings: Vec<Listing>,
     /// When Battle.net made the dumps, from their `Last-Modified`.
     taken: Option<i64>,
-    /// Battle.net said both dumps were new: neither was fetched again only to make a whole
+    /// Both dumps are new: neither is the last one again, fetched only to make a whole
     /// snapshot, so both follow on from the last ones stored.
     both_new: bool,
     modified: db::DumpsModified,
@@ -401,24 +417,34 @@ const LISTINGS_LEVEL: i32 = 3;
 /// Compares `listings`, made at `taken`, with the ones kept from the last snapshot (`before`,
 /// see [`db::last_listings`]) when `comparable`, and packs them to keep in turn. Kept listings
 /// that can't be read (from an older format, say) are only logged: the next snapshot compares.
+/// `None` when a dump suddenly lists nothing (see [`sales::emptied`]): not one to keep.
 fn compare(
     before: Option<(i64, Vec<u8>)>,
     listings: &[Listing],
     taken: i64,
     comparable: bool,
-) -> anyhow::Result<(Vec<u8>, Option<sales::Sales>)> {
-    let sales = before.filter(|_| comparable).and_then(|(then, packed)| {
+) -> anyhow::Result<Option<(Vec<u8>, Option<sales::Sales>)>> {
+    let before = before.and_then(|(then, packed)| {
         let unpacked = zstd::stream::decode_all(packed.as_slice())
             .map_err(anyhow::Error::from)
             .and_then(|bytes| Ok(sales::decode(&bytes)?));
         match unpacked {
-            Ok(before) => sales::compare(&before, listings, taken - then),
+            Ok(before) => Some((then, before)),
             Err(e) => {
                 tracing::warn!("kept auction listings unreadable: {e:#}");
                 None
             }
         }
     });
+    if before
+        .as_ref()
+        .is_some_and(|(_, before)| sales::emptied(before, listings))
+    {
+        return Ok(None);
+    }
+    let sales = before
+        .filter(|_| comparable)
+        .and_then(|(then, before)| sales::compare(&before, listings, taken - then));
     let packed = zstd::bulk::compress(&sales::encode(listings), LISTINGS_LEVEL)?;
-    Ok((packed, sales))
+    Ok(Some((packed, sales)))
 }

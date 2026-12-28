@@ -193,7 +193,7 @@
   <p class="hint">Over {{ span }}, times in UTC: hollow green candles closed higher, solid red ones lower. Hover a candle for its figures, or show them as a table under the chart.</p>
   <details class="method">
     <summary>How it's worked out</summary>
-    <p class="hint">Each candle opens where the one before closed and closes at the last snapshot's median; the wicks reach the highest and lowest median in between. Under it, units on sale at each candle's end (a day's average, for days older than a week), then units sold, estimated from auctions gone between hourly dumps.</p>
+    <p class="hint">Each candle opens where the one before closed and closes at the last snapshot's median; the wicks reach the highest and lowest median in between. Under it, units on sale at each candle's end (a day's average, for days older than two weeks), then units sold, estimated from auctions gone between hourly dumps.</p>
     <p class="hint doc">In full: <a href="{{ docs::ITEM_PAGE }}">how an item's page is made</a> and <a href="{{ docs::SALES }}">how sales are estimated</a>, on GitHub.</p>
   </details>
   </div>

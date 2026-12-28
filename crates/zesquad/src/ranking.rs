@@ -1,6 +1,6 @@
 //! The auction overview's rankings, kept in the database. Ranking a region reads its houses'
 //! latest snapshots and two days of daily prices, about 90k rows and half a second on a small
-//! server, but they only change when a snapshot is stored, a day condensed or item details
+//! server, but they only change when a snapshot is stored, a day condensed or vendor prices
 //! learned. So the auction sync ranks a region after its data changes ([`refresh`]) and the
 //! page reads the result ([`load`]), ranking it itself only if the sync hasn't yet.
 //!
@@ -20,11 +20,14 @@ use crate::db;
 
 /// The stored format and ranking rules. Bump it when either changes, so rankings stored by an
 /// older version are ranked again instead of read.
-pub const VERSION: i64 = 9;
+pub const VERSION: i64 = 10;
 /// Rows each overview list keeps: the page shows the first few until more are asked for.
 pub const ROWS: usize = 25;
 /// The pools whose factions' prices are compared; a gap's `pool` indexes this.
 pub const POOLS: [auctions::Pool; 2] = [auctions::Pool::Pvp, auctions::Pool::Pve];
+/// How far a house's latest snapshot may be behind the region's: past that, what it had isn't
+/// what's on sale now.
+pub const MAX_BEHIND: i64 = 2 * auctions::DAY;
 
 /// The rankings behind the overview of one region. A move's or bargain's `house` indexes
 /// `houses`.
@@ -95,14 +98,14 @@ async fn source(db: &SqlitePool, region: Region) -> anyhow::Result<String> {
         let condensed = db::condensed_through(db, region, house.id).await?;
         houses_from.push((house.id, latest, condensed));
     }
-    let items = db::items_changed_at(db).await?;
+    let items = db::vendor_prices_changed(db).await?;
     Ok(serde_json::to_string(&(houses_from, items))?)
 }
 
 /// What a region's rankings are made from, read once for every scope. Indexes follow `houses`.
 struct Data {
     houses: Vec<House>,
-    /// Each house's latest prices.
+    /// Each house's latest prices; empty for a house too far behind (see [`MAX_BEHIND`]).
     latest: Vec<Vec<ItemPrices>>,
     /// Each house's moves on the region's last finished day; empty for a house behind.
     moves: Vec<Vec<market::Move>>,
@@ -127,10 +130,17 @@ async fn read(db: &SqlitePool, region: Region) -> anyhow::Result<Data> {
     let mut days = Vec::new();
     let mut latest_at = None;
     for house in &houses {
-        let prices = db::latest_auctions(db, region, house.id).await?;
-        latest_at = latest_at.max(prices.as_ref().map(|&(at, _)| at));
-        latest.push(prices.map_or_else(Vec::new, |(_, p)| p));
+        latest_at = latest_at.max(db::latest_snapshot_at(db, region, house.id).await?);
         days.push(db::condensed_through(db, region, house.id).await?);
+    }
+    let since = latest_at.map_or(i64::MIN, |at| at - MAX_BEHIND);
+    for house in &houses {
+        let prices = db::latest_auctions(db, region, house.id).await?;
+        latest.push(
+            prices
+                .filter(|&(at, _)| at >= since)
+                .map_or_else(Vec::new, |(_, p)| p),
+        );
     }
     let mut sold = Vec::new();
     for house in &houses {
@@ -179,7 +189,7 @@ async fn read(db: &SqlitePool, region: Region) -> anyhow::Result<Data> {
     let crafted = crafting::items(crafting::cooldowns().map(|(r, _)| r));
     let mut margins = Vec::new();
     for (i, house) in houses.iter().enumerate() {
-        let on_sale = db::on_sale(db, region, house.id, &crafted, i64::MIN).await?;
+        let on_sale = db::on_sale(db, region, house.id, &crafted, since).await?;
         margins.push(on_sale.map_or_else(Vec::new, |(_, s)| market::margins(i, &s)));
     }
     Ok(Data {

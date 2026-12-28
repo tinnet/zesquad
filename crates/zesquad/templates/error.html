@@ -4,6 +4,11 @@
 <section class="intro">
   <h1>{{ title }}</h1>
   <p>{{ message }}</p>
+  {%- if let Some(hint) = login_hint %}
+  {%- if nav.login && nav.user.is_none() %}
+  <p><a href="{{ nav.login_link() }}">Log in with Battle.net</a> {{ hint }}</p>
+  {%- endif %}
+  {%- endif %}
   <p><a href="/">Start a squad</a></p>
 </section>
 {% endblock %}

@@ -7,12 +7,13 @@ use std::sync::Arc;
 
 use askama::Template;
 use askama_web::WebTemplate;
-use axum::extract::{Form, FromRequestParts, Path, Query, RawPathParams, State};
+use axum::extract::{Form, FromRequestParts, Path, Query, RawPathParams, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::{Json, Router};
+use axum::{Extension, Json, Router};
 use futures_util::{StreamExt as _, TryStreamExt as _};
 use serde::Deserialize;
 use sqlx::SqlitePool;
@@ -37,7 +38,9 @@ use zesquad_core::sparkline::{Sparkline, sparkline};
 use zesquad_core::tags::{self, CharacterTag, Colour, TagGroup};
 use zesquad_core::theme::{self, Theme};
 use zesquad_core::time_of_day::{self, Zone};
-use zesquad_core::{CharacterName, MAX_TAG, Region, SquadName, Tag, parse_tags, split_tags};
+use zesquad_core::{
+    CharacterName, MAX_TAG, Region, SquadName, Tag, TextError, parse_tags, split_tags,
+};
 
 use crate::db;
 use crate::ranking::{self, Ranked};
@@ -147,7 +150,31 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             crate::limits::limit,
         ))
+        // Outside the limits, so what another site sends doesn't use up its visitor's changes.
+        .layer(axum::middleware::from_fn(own_forms_only))
+        // Outside everything that can refuse a request.
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            draw_errors,
+        ))
         .with_state(state)
+}
+
+/// Middleware: refuses changes another website's page asked for. `SameSite=Lax` cookies already
+/// stay out of such a form, but not of one from a neighbouring subdomain, and logging out,
+/// forgetting a squad or picking a theme need no cookie for their answer to set one. Browsers
+/// say where a request comes from in `Sec-Fetch-Site` (`none` is the person themselves); what
+/// doesn't, like curl, an old browser or plain HTTP, passes.
+async fn own_forms_only(request: Request, next: Next) -> Response {
+    let ours = request
+        .headers()
+        .get("sec-fetch-site")
+        .is_none_or(|site| site == "same-origin" || site == "none");
+    if ours || request.method().is_safe() {
+        next.run(request).await
+    } else {
+        AppError::OtherSite.into_response()
+    }
 }
 
 /// A squad from the `{squad}` part of the path, and what the person asking may do with it.
@@ -331,6 +358,29 @@ impl Nav {
         }
     }
 
+    /// For an error page, whichever layer refused the request: maybe one outside the session's
+    /// or the shared password's.
+    async fn of_refused(state: &AppState, mut asked: Parts) -> Self {
+        let headers = &asked.headers;
+        // The login's own addresses aren't pages to come back to; the one it was for is.
+        let here = if asked.uri.path().starts_with("/auth/") {
+            crate::auth::cookie(headers, crate::login::LOGIN_COOKIE)
+                .and_then(zesquad_core::account::read_login_cookie)
+                .map_or_else(|| "/".to_owned(), |(_, next)| next)
+        } else {
+            crate::auth::return_to(&asked.method, &asked.uri, headers)
+        };
+        if state.auth.as_ref().is_some_and(|a| !a.has_session(headers)) {
+            return Self::bare(headers, here);
+        }
+        let user = crate::login::user(state, headers).await;
+        asked.extensions.insert(crate::login::CurrentUser(user));
+        Self {
+            here,
+            ..Self::of(state, &asked)
+        }
+    }
+
     /// The full link to `path`; just the path without an origin.
     fn link(&self, path: &str) -> String {
         format!("{}{path}", self.origin.as_deref().unwrap_or_default())
@@ -363,8 +413,13 @@ impl Nav {
     /// Log in, then come back here.
     #[must_use]
     pub fn login_link(&self) -> String {
-        format!("/auth/login?next={}", urlencode(&self.here))
+        login_link(&self.here)
     }
+}
+
+/// Log in with Battle.net, then go to `next`.
+fn login_link(next: &str) -> String {
+    format!("/auth/login?next={}", urlencode(next))
 }
 
 impl FromRequestParts<AppState> for Nav {
@@ -422,6 +477,8 @@ pub enum AppError {
     Forbidden {
         htmx: bool,
     },
+    /// A form on another website, sent here.
+    OtherSite,
     /// Over a rate limit; try again in this many seconds.
     TooManyRequests {
         retry_after: u64,
@@ -435,48 +492,89 @@ impl<E: Into<anyhow::Error>> From<E> for AppError {
     }
 }
 
-#[derive(Template, WebTemplate)]
+/// Travels in the answer's extensions until [`draw_errors`] fills in `nav`.
+#[derive(Clone, Template, WebTemplate)]
 #[template(path = "error.html")]
 struct ErrorPage {
     nav: Nav,
     title: &'static str,
     message: String,
+    /// Why someone who isn't logged in might want to; follows "Log in with Battle.net". Says
+    /// the same whether or not there's something to see.
+    login_hint: Option<&'static str>,
+}
+
+impl ErrorPage {
+    /// A page for [`draw_errors`] to draw.
+    fn new(title: &'static str, message: &str) -> Self {
+        Self {
+            nav: Nav::default(),
+            title,
+            message: message.to_owned(),
+            login_hint: None,
+        }
+    }
+}
+
+/// Middleware: draws the page of a refused request, with the header, theme and login link the
+/// person would get on any other page. An error is made where none of that is known.
+async fn draw_errors(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let (parts, body) = request.into_parts();
+    let asked = parts.clone();
+    let mut response = next.run(Request::from_parts(parts, body)).await;
+    let Some(mut page) = response.extensions_mut().remove::<ErrorPage>() else {
+        return response;
+    };
+    page.nav = Nav::of_refused(&state, asked).await;
+    let (mut head, _) = response.into_parts();
+    // Some errors sit at addresses that caches keep by their ending, like a card's.
+    let no_store = header::HeaderValue::from_static("no-store");
+    head.headers.insert(header::CACHE_CONTROL, no_store);
+    (head, page).into_response()
 }
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        let mut login_hint = None;
         let (status, title, message) = match self {
             Self::Forbidden { htmx: true } => {
                 // htmx doesn't swap a 403, but it does follow HX-Refresh on a 200: the reload
                 // shows the page as this person may see it.
                 return (StatusCode::OK, [("hx-refresh", "true")]).into_response();
             }
-            Self::Forbidden { htmx: false } => (
+            Self::Forbidden { htmx: false } => {
+                login_hint = Some("if you're in it already.");
+                (
+                    StatusCode::FORBIDDEN,
+                    "Only members can change this squad",
+                    "Ask a member of the squad for its invite link, then log in and join.",
+                )
+            }
+            Self::OtherSite => (
                 StatusCode::FORBIDDEN,
-                "Only members can change this squad",
-                "Ask a member of the squad for its invite link, then log in and join.",
+                "Nothing changed",
+                "A page on another website tried to change something here, so zesquad ignored it.",
             ),
             Self::TooManyRequests { retry_after } => {
-                let page = ErrorPage {
-                    nav: Nav::default(),
-                    title: "Slow down",
-                    message: format!(
-                        "That was a lot in a short time. Wait {}, then try again.",
-                        zesquad_core::limit::wait_text(retry_after)
-                    ),
-                };
+                let message = format!(
+                    "That was a lot in a short time. Wait {}, then try again.",
+                    zesquad_core::limit::wait_text(retry_after)
+                );
                 return (
                     StatusCode::TOO_MANY_REQUESTS,
                     [(header::RETRY_AFTER, retry_after.to_string())],
-                    page,
+                    Extension(ErrorPage::new("Slow down", &message)),
                 )
                     .into_response();
             }
-            Self::NotFound => (
-                StatusCode::NOT_FOUND,
-                "Not found",
-                "There's nothing here. If someone sent you a squad link, check it's complete.",
-            ),
+            Self::NotFound => {
+                login_hint = Some("to see a private squad you're in.");
+                (
+                    StatusCode::NOT_FOUND,
+                    "Not found",
+                    "There's nothing here. If someone sent you a squad link, check it's complete.",
+                )
+            }
             Self::Internal(e) => {
                 tracing::error!("request failed: {e:#}");
                 (
@@ -487,11 +585,10 @@ impl IntoResponse for AppError {
             }
         };
         let page = ErrorPage {
-            nav: Nav::default(),
-            title,
-            message: message.to_owned(),
+            login_hint,
+            ..ErrorPage::new(title, message)
         };
-        (status, page).into_response()
+        (status, Extension(page)).into_response()
     }
 }
 
@@ -509,14 +606,18 @@ pub struct MemberView {
     pub tags: Vec<Chip>,
     pub status: Status,
     pub profile: Arc<Profile>,
-    /// The Armory answered at some point; still shown while a refresh is pending or failed.
+    /// The Armory answered at some point; still shown while a refresh is pending or failed, or
+    /// when the Armory no longer finds the character.
     pub has_profile: bool,
     pub class_key: String,
     pub last_login: Option<String>,
+    /// When the Armory was last asked, whatever came of it.
     pub checked: Option<String>,
+    /// How old the details shown are: when the Armory sent them.
+    pub updated: Option<String>,
     /// The page of the character's guild, when it has one and lookups are on.
     pub guild_link: Option<String>,
-    /// The character's page on Blizzard's Armory, once the Armory has answered for it.
+    /// The character's page on Blizzard's Armory, while the Armory knows it.
     pub armory_link: Option<String>,
     /// Its automatic tags' keys, with what each says about it.
     pub groups: Vec<(String, TagGroup)>,
@@ -548,7 +649,7 @@ impl MemberView {
         let surname = profile.surname.clone().unwrap_or(m.surname);
         // Blizzard's page is an error for characters it doesn't know, so only once it answered.
         let armory_link = region
-            .filter(|_| m.armory.answered)
+            .filter(|_| m.armory.answered && m.status != Status::NotFound)
             .map(|region| armory_url(region, &name, &surname));
         Self {
             guild_link,
@@ -559,6 +660,7 @@ impl MemberView {
             class_key: profile.class_key(),
             last_login: profile.last_login_ms.map(|ms| ago(now - ms / 1000)),
             checked: m.fetched_at.map(|t| ago(now - t)),
+            updated: m.answered_at.map(|t| ago(now - t)),
             name,
             surname,
             profile,
@@ -599,6 +701,13 @@ impl MemberView {
     #[must_use]
     pub fn unresolved(&self) -> bool {
         !self.has_profile && self.status != Status::Found
+    }
+
+    /// Whether to offer another name for it: nothing was found under this one, or nothing is
+    /// any more.
+    #[must_use]
+    pub fn renamable(&self) -> bool {
+        self.unresolved() || self.status == Status::NotFound
     }
 
     /// What the roster sorts this character by; `added` is its place in the squad.
@@ -1199,25 +1308,25 @@ async fn privacy_page(nav: Nav) -> PrivacyPage {
 /// Your account, or the login when you aren't logged in.
 async fn account_page(State(state): State<AppState>, nav: Nav) -> Result<Response> {
     let Some(user) = &nav.user else {
-        return Ok(login_first(&state, &nav));
+        return Ok(login_first(&state, &nav.here));
     };
     let joined = ago(db::now() - db::user_created(&state.db, user.id).await?);
     let owned = db::inheritances(&state.db, user.id).await?;
     Ok(AccountPage { nav, joined, owned }.into_response())
 }
 
-/// Sends someone who isn't logged in to log in, and back here after; a 404 when logging in is
-/// off, since then nobody has an account.
-fn login_first(state: &AppState, nav: &Nav) -> Response {
+/// Sends someone who isn't logged in to log in, and to the page `next` after; a 404 when logging
+/// in is off, since then nobody has an account.
+fn login_first(state: &AppState, next: &str) -> Response {
     if state.login.is_none() {
         return AppError::NotFound.into_response();
     }
-    Redirect::to(&nav.login_link()).into_response()
+    Redirect::to(&login_link(next)).into_response()
 }
 
 async fn log_out_everywhere(State(state): State<AppState>, nav: Nav) -> Result<Response> {
     let Some(user) = &nav.user else {
-        return Ok(login_first(&state, &nav));
+        return Ok(login_first(&state, "/account"));
     };
     db::delete_sessions(&state.db, user.id).await?;
     Ok((
@@ -1229,7 +1338,7 @@ async fn log_out_everywhere(State(state): State<AppState>, nav: Nav) -> Result<R
 
 async fn delete_account(State(state): State<AppState>, nav: Nav) -> Result<Response> {
     let Some(user) = &nav.user else {
-        return Ok(login_first(&state, &nav));
+        return Ok(login_first(&state, "/account"));
     };
     db::delete_user(&state.db, user.id).await?;
     tracing::info!(user = user.id, "account deleted");
@@ -1286,12 +1395,8 @@ async fn finish_login(
     let remembered = crate::auth::cookie(&headers, crate::login::LOGIN_COOKIE)
         .and_then(zesquad_core::account::read_login_cookie);
     let refusal = |status, title, message: &str| {
-        let page = ErrorPage {
-            nav: Nav::default(),
-            title,
-            message: message.to_owned(),
-        };
-        Ok(([(header::SET_COOKIE, clear.clone())], (status, page)).into_response())
+        let page = Extension(ErrorPage::new(title, message));
+        Ok((status, [(header::SET_COOKIE, clear.clone())], page).into_response())
     };
     let Some((expected, next)) = remembered else {
         return refusal(
@@ -1431,6 +1536,7 @@ fn example_roster() -> Roster {
                 .collect(),
             status: Status::Found,
             fetched_at: Some(now),
+            answered_at: Some(now),
             armory: db::Armory {
                 profile: Arc::new(profile),
                 answered: true,
@@ -1950,7 +2056,7 @@ async fn join_page(
 ) -> Result<Response> {
     let squad = invited(&state, &token).await?;
     let Some(user) = &nav.user else {
-        return Ok(login_first(&state, &nav));
+        return Ok(login_first(&state, &nav.here));
     };
     if db::role(&state.db, &squad.id, user.id).await?.is_some() {
         return Ok(Redirect::to(&squad_path(&squad.id)).into_response());
@@ -1965,7 +2071,7 @@ async fn join(
 ) -> Result<Response> {
     let squad = invited(&state, &token).await?;
     let Some(user) = &nav.user else {
-        return Ok(login_first(&state, &nav));
+        return Ok(login_first(&state, &nav.here));
     };
     if db::join(&state.db, &token, user.id).await? {
         tracing::info!(user = user.id, "joined a squad");
@@ -2217,28 +2323,37 @@ async fn add_tags(
     Form(form): Form<TagsForm>,
 ) -> Result<Response> {
     let squad = &access.squad;
-    // The tags that are fine are added; the rest stay in the row's input to shorten.
-    let (tags, rejected) = split_tags(&form.tags);
-    db::add_tags(&state.db, &squad.id, path.id, &tags).await?;
-    let outcome = if rejected.is_empty() {
-        Outcome::default()
-    } else {
-        Outcome {
-            row_error: Some(RowError {
-                id: path.id,
-                field: "tags",
-                message: format!(
-                    "Not added: tags are at most {MAX_TAG} characters.{}",
-                    if tags.is_empty() {
-                        ""
-                    } else {
-                        " The others were."
-                    }
-                ),
-                input: rejected.join(", "),
-            }),
-            ..Outcome::default()
-        }
+    // The tags that are fine are added; the rest stay in the row's input to shorten. With more
+    // than the character can have, none are added and all of them stay.
+    let added = match split_tags(&form.tags) {
+        Ok((tags, rejected)) => db::add_tags(&state.db, &squad.id, path.id, &tags)
+            .await?
+            .then_some((tags, rejected)),
+        Err(_) => None,
+    };
+    let error = match added {
+        Some((_, rejected)) if rejected.is_empty() => None,
+        Some((tags, rejected)) => Some((
+            format!(
+                "Not added: tags are at most {MAX_TAG} characters.{}",
+                if tags.is_empty() {
+                    ""
+                } else {
+                    " The others were."
+                }
+            ),
+            rejected.join(", "),
+        )),
+        None => Some((format!("Not added: {}.", TextError::ManyTags), form.tags)),
+    };
+    let outcome = Outcome {
+        row_error: error.map(|(message, input)| RowError {
+            id: path.id,
+            field: "tags",
+            message,
+            input,
+        }),
+        ..Outcome::default()
     };
     respond(&state, htmx, &nav, access, &form.view, outcome).await
 }
@@ -2423,14 +2538,9 @@ impl CharacterPage {
     }
 
     /// "played 1 day ago · updated 3 minutes ago": when the character last played and when the
-    /// Armory last answered for it; empty with neither.
+    /// Armory last sent its details; empty with neither.
     fn freshness(&self) -> String {
-        let updated = self
-            .m
-            .checked
-            .as_ref()
-            .filter(|_| self.m.has_profile)
-            .map(|checked| format!("updated {checked}"));
+        let updated = self.m.updated.as_ref().map(|t| format!("updated {t}"));
         self.m
             .last_login
             .as_ref()
@@ -2615,12 +2725,19 @@ async fn character_page(
         .map(|(now, then)| now.saturating_sub(then))
         .filter(|gain| *gain > 0);
     let (mut doll, professions, talents) = sheet(&m.profile);
-    let kept = db::character_snapshots(&state.db, character.region, &character.key).await?;
+    let kept = db::character_snapshots(
+        &state.db,
+        character.region,
+        &character.key,
+        character.history_from,
+    )
+    .await?;
     let (history, history_earlier) = history_view(&kept, (character.added_at, &squad.name), now);
     let entries = zesquad_core::history::history(
         &kept.levels,
         &kept.equipment,
         &kept.professions,
+        kept.from,
         character.added_at,
     );
     let new = zesquad_core::history::new_since(&entries, week_ago);
@@ -2628,7 +2745,7 @@ async fn character_page(
     let summary = zesquad_core::history::summarise(&entries);
     let since = SinceView {
         added: day(character.added_at, now),
-        levels: level_at(&kept.levels, character.added_at)
+        levels: zesquad_core::history::level_at(&kept.levels, kept.from, character.added_at)
             .zip(m.profile.level)
             .filter(|(from, to)| to > from),
         new_items: summary.new_items,
@@ -2749,19 +2866,6 @@ async fn character_of(
     Ok((character, m))
 }
 
-/// The character's level at `at`: the last one seen before then, or else the first seen from
-/// then on (a character is added before its first fetch).
-fn level_at(levels: &[(i64, u64)], at: i64) -> Option<u64> {
-    // Seconds are coarse: a refresh in the second it was added comes after, as in
-    // `db::levels_since`.
-    levels
-        .iter()
-        .rev()
-        .find(|(seen, _)| *seen < at)
-        .or_else(|| levels.iter().find(|(seen, _)| *seen >= at))
-        .map(|(_, level)| *level)
-}
-
 /// The character sheet, profession bars and talent bars of a profile.
 fn sheet(profile: &Profile) -> ([Vec<SlotView>; 3], Vec<ProfessionView>, Vec<TalentView>) {
     use zesquad_core::armory::{ARTISAN_MAX, doll, rank};
@@ -2814,44 +2918,47 @@ fn history_view(
     now: i64,
 ) -> (Vec<EntryView>, usize) {
     use zesquad_core::armory::CraftStep;
-    use zesquad_core::history::{Event, history};
+    use zesquad_core::history::{Event, history, level_at};
 
-    let mut entries: Vec<(i64, EntryView)> =
-        history(&kept.levels, &kept.equipment, &kept.professions, added.0)
-            .into_iter()
-            .map(|entry| {
-                let (kind, text, gear) = match entry.event {
-                    Event::Levelled { level } => {
-                        ("level", format!("Reached level {level}"), Vec::new())
-                    }
-                    Event::Geared { gear } => ("gear", "Put on".to_owned(), gear),
-                    Event::Crafted { craft } => (
-                        "craft",
-                        match craft.step {
-                            CraftStep::Mastered => format!("Mastered {}", craft.profession),
-                            CraftStep::Rank(rank) => format!("{rank} in {}", craft.profession),
-                        },
-                        Vec::new(),
-                    ),
-                };
-                let when = day(entry.at, now);
-                (
-                    entry.at,
-                    EntryView {
-                        when,
-                        kind,
-                        text,
-                        gear,
-                    },
-                )
-            })
-            .collect();
+    let mut entries: Vec<(i64, EntryView)> = history(
+        &kept.levels,
+        &kept.equipment,
+        &kept.professions,
+        kept.from,
+        added.0,
+    )
+    .into_iter()
+    .map(|entry| {
+        let (kind, text, gear) = match entry.event {
+            Event::Levelled { level } => ("level", format!("Reached level {level}"), Vec::new()),
+            Event::Geared { gear } => ("gear", "Put on".to_owned(), gear),
+            Event::Crafted { craft } => (
+                "craft",
+                match craft.step {
+                    CraftStep::Mastered => format!("Mastered {}", craft.profession),
+                    CraftStep::Rank(rank) => format!("{rank} in {}", craft.profession),
+                },
+                Vec::new(),
+            ),
+        };
+        let when = day(entry.at, now);
+        (
+            entry.at,
+            EntryView {
+                when,
+                kind,
+                text,
+                gear,
+            },
+        )
+    })
+    .collect();
     entries.push((
         added.0,
         EntryView {
             when: day(added.0, now),
             kind: "join",
-            text: match level_at(&kept.levels, added.0) {
+            text: match level_at(&kept.levels, kept.from, added.0) {
                 Some(level) => format!("Added to {} at level {level}", added.1),
                 None => format!("Added to {}", added.1),
             },
@@ -3090,7 +3197,7 @@ const SEARCH_RESULTS: u32 = 20;
 const ICON_SIZE: u32 = 36;
 
 struct PriceCell {
-    /// The latest snapshot's median.
+    /// The latest snapshot's median; what a craft sells for, its cheapest listing.
     now: Money,
     /// The lowest and highest median, when they differ.
     range: Option<(Money, Money)>,
@@ -3138,15 +3245,8 @@ async fn auctions_page(
         )
     };
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
-    // Houses' queries side by side, each on its own connection: one after another they added
-    // up to most of the page's time. A few houses at a time, in order, so one page load leaves
-    // connections for the sync's writes and other pages.
     let (prices, item_counts) = tokio::try_join!(
-        futures_util::stream::iter(
-            auctions::followed().map(|house| house_prices(&state.db, house, &ids, since)),
-        )
-        .buffered(HOUSES_AT_ONCE)
-        .try_collect::<Vec<_>>(),
+        all_prices(&state.db, &ids, since),
         db::item_counts(&state.db),
     )?;
     let houses: Vec<HouseView> = prices
@@ -3213,10 +3313,7 @@ async fn price_search(
     let since = now - PRICE_DAYS * auctions::DAY;
     let (found, more) = db::search_items(db, &query, SEARCH_RESULTS).await?;
     let ids: Vec<u32> = found.iter().map(|f| f.id).collect();
-    let prices = futures_util::future::try_join_all(
-        auctions::followed().map(|house| house_prices(db, house, &ids, since)),
-    )
-    .await?;
+    let prices = all_prices(db, &ids, since).await?;
     PriceSearch {
         query,
         more,
@@ -3286,9 +3383,14 @@ fn region_link(item: u32, region: Region) -> String {
     format!("/auctions/items/{item}?region={}", region.as_str())
 }
 
-/// How many houses the auctions page queries at once, each with three queries side by side:
+/// How many houses [`all_prices`] queries at once, each with three queries side by side:
 /// twelve connections at most, of the pool's ten by default, so some wait rather than all.
 const HOUSES_AT_ONCE: usize = 4;
+
+/// How many searches read prices at once, of everyone's; the rest wait their turn. Each reads
+/// thousands of prices, so more at once don't finish sooner, they only leave no connection for
+/// the other pages.
+static SEARCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 /// What the auctions page shows of one house: how collecting is going, and the prices and
 /// sales of the items searched for since `since`.
@@ -3297,6 +3399,27 @@ struct HousePrices {
     status: db::HouseStatus,
     series: Vec<db::PricePoint>,
     sold: sales::Sales,
+}
+
+/// [`HousePrices`] for every house followed, in order. Houses' queries go side by side, each on
+/// its own connection: one after another they added up to most of a page's time. A few houses
+/// at a time, so one page load leaves connections for the sync's writes and other pages, and
+/// with `items` only a few searches at a time (see [`SEARCHES`]).
+async fn all_prices(
+    db: &SqlitePool,
+    items: &[u32],
+    since: i64,
+) -> anyhow::Result<Vec<HousePrices>> {
+    let _turn = match items {
+        [] => None,
+        _ => Some(SEARCHES.acquire().await?),
+    };
+    futures_util::stream::iter(
+        auctions::followed().map(|house| house_prices(db, house, items, since)),
+    )
+    .buffered(HOUSES_AT_ONCE)
+    .try_collect()
+    .await
 }
 
 /// [`HousePrices`] for `house`, its queries all at once.
@@ -3380,14 +3503,35 @@ fn price_cell(
         line: (points.len() > 1)
             .then(|| sparkline(&points, since, now, SPARK_WIDTH, SPARK_HEIGHT, SPARK_PAD))
             .flatten(),
-        // `<1` is already a bound; an estimate of a number gets `≈`.
-        sold: per_day.map(|n| {
-            if n.starts_with('<') {
-                n
-            } else {
-                format!("≈{n}")
-            }
-        }),
+        sold: per_day.map(estimated),
+    })
+}
+
+/// A [`sales::rate`] as the estimate it is: `≈3`, but `<1`, which is already a bound.
+fn estimated(rate: String) -> String {
+    if rate.starts_with('<') {
+        rate
+    } else {
+        format!("≈{rate}")
+    }
+}
+
+/// [`price_cell`] for what a craft sells for: led by `sells_for`, the price its profit is
+/// worked out from, over the typical price's line, range and sales. `None` when it isn't on
+/// sale now, however recently it was.
+fn sells_cell(
+    sells_for: Option<u64>,
+    item: u32,
+    series: &[db::PricePoint],
+    sold: &sales::Sales,
+    span: (i64, i64),
+) -> Option<PriceCell> {
+    let now = Money::from_copper(sells_for?);
+    let cell = price_cell(item, series, sold, span)?;
+    Some(PriceCell {
+        now,
+        summary: format!("Typical price over {}", cell.summary),
+        ..cell
     })
 }
 
@@ -3761,9 +3905,12 @@ const HOURS_SIZE: time_of_day::Size = time_of_day::Size {
 const HEAT_ROW_H: f64 = 20.0;
 const HEAT_LABELS_W: f64 = 76.0;
 
-/// How far back an item page reads prices for its tiles: the longest change (7 days), and
-/// two hours more so the snapshot before it is there whatever the minute.
-const TILE_REACH: i64 = 7 * auctions::DAY + 2 * 3_600;
+/// How much longer ago than a change says its first price may be: enough for the snapshot
+/// before, or a few missed ones. Older than that and there's no change to show.
+const CHANGE_SLACK: i64 = 6 * 3_600;
+/// How far before the last snapshot an item page reads prices for its tiles: the longest
+/// change (7 days).
+const TILE_REACH: i64 = 7 * auctions::DAY + CHANGE_SLACK;
 
 /// The cookie the page's script keeps the browser's time zone in (`static/time-zone.js`).
 const TZ_COOKIE: &str = "zesquad_tz";
@@ -3865,7 +4012,7 @@ async fn item_page(
     let clock = Clock::new(query.tz.as_deref(), &headers, house.region);
     let card_at = taken.unwrap_or(0);
     // When the snapshot the figures are from was taken, on the page's clock.
-    let taken = taken.map(|at| vec![format!("{},", clock.zone.time(at)), ago(now - at)]);
+    let taken_note = taken.map(|at| vec![format!("{},", clock.zone.time(at)), ago(now - at)]);
     let picked = clock.picked.as_ref();
     let search = query.q.as_deref().and_then(items::search);
     let head = ItemHead {
@@ -3882,7 +4029,7 @@ async fn item_page(
         return Ok(ItemSearchPage { nav, head, found }.into_response());
     }
 
-    let (history, candles) = item_history(&state.db, house, id, res, now).await?;
+    let (history, candles) = item_history(&state.db, house, id, res, (taken, now)).await?;
     let sold = db::sales_since(
         &state.db,
         house.region,
@@ -3905,7 +4052,7 @@ async fn item_page(
     // shown muted or not at all.
     let thin = market::thin(current.map(|p| p.auctions), sold_a_day(&sold, id));
     let hours = hours.filter(|_| !thin);
-    let tiles = item_stats(current, taken, &history.readings, &sold, (id, thin));
+    let tiles = item_stats(current, taken_note, &history.readings, &sold, (id, thin));
     let price = current.map(|p| p.median_price);
     let preview = item_preview(&nav, (&head.name, id), (house, card_at, price), &tiles);
     Ok(ItemPage {
@@ -3950,20 +4097,20 @@ async fn item_search(
     .await
 }
 
-/// Item `id`'s readings in `house`, from a week before its last for the tiles, and its
-/// candles at `res` over the chart's span.
+/// Item `id`'s readings in `house`, from a week before the snapshot at `taken` (its last, if
+/// it's on sale) for the tiles, and its candles at `res` over the chart's span.
 async fn item_history(
     db: &SqlitePool,
     house: auctions::House,
     id: u32,
     res: candles::Resolution,
-    now: i64,
+    (taken, now): (Option<i64>, i64),
 ) -> Result<(db::ItemHistory, Vec<candles::Candle>)> {
     let since = res.start(now - res.span());
-    // The 7 days tile needs a price from a week before the last snapshot, a little before
-    // the hourly chart's first candle: read from then, but chart from `since`.
-    let history =
-        db::item_history(db, house.region, house.id, id, since.min(now - TILE_REACH)).await?;
+    // The 7 days tile needs a price from a week before the last snapshot, which is before the
+    // hourly chart's first candle: read from then, but chart from `since`.
+    let from = taken.map_or(since, |at| since.min(at - TILE_REACH));
+    let history = db::item_history(db, house.region, house.id, id, from).await?;
     let charted = |at: i64| at >= since;
     let readings: Vec<_> = history
         .readings
@@ -4235,6 +4382,22 @@ fn sold_a_day(sold: &sales::Sales, item: u32) -> Option<f64> {
     sales::per_day(units, sold.seconds)
 }
 
+/// The price a change over `ago` seconds up to `last` starts from: the newest of `prices`
+/// (time and price, oldest first) at least that long before. `None` when that's over
+/// [`CHANGE_SLACK`] older still, as when the item wasn't on sale in between.
+fn price_before(
+    prices: impl DoubleEndedIterator<Item = (i64, u64)>,
+    last: i64,
+    ago: i64,
+) -> Option<u64> {
+    let then = last - ago;
+    prices
+        .rev()
+        .find(|&(at, _)| at <= then)
+        .filter(|&(at, _)| at >= then - CHANGE_SLACK)
+        .map(|(_, price)| price)
+}
+
 /// The figures above the chart: the item in the house now, how it moved, how it sells. In a
 /// `thin` market the moves are muted and say so.
 fn item_stats(
@@ -4256,15 +4419,17 @@ fn item_stats(
         about: "",
         note: Vec::new(),
     };
-    let last = readings.last();
+    // Not on sale now, it has no price to have changed.
+    let last = readings.last().filter(|_| now.is_some());
     let change = |label: &'static str, ago: i64| {
-        let before = last.and_then(|l| readings.iter().rev().find(|r| r.at <= l.at - ago));
+        let prices = || readings.iter().map(|r| (r.at, r.median));
+        let before = last.and_then(|l| price_before(prices(), l.at, ago));
         match (before, last) {
-            (Some(b), Some(l)) => Stat {
+            (Some(before), Some(l)) => Stat {
                 label,
                 money: None,
-                text: market::change(b.median, l.median),
-                class: match l.median.cmp(&b.median) {
+                text: market::change(before, l.median),
+                class: match l.median.cmp(&before) {
                     _ if thin => "thin",
                     std::cmp::Ordering::Greater => "up",
                     std::cmp::Ordering::Less => "down",
@@ -4277,7 +4442,7 @@ fn item_stats(
                     Vec::new()
                 },
             },
-            // Prices are only kept while it's on sale: none that long before the last.
+            // Prices are only kept while it's on sale: none from about that long before the last.
             _ => Stat {
                 label,
                 money: None,
@@ -4326,7 +4491,7 @@ fn item_stats(
         Stat {
             label: "Sold a day",
             money: None,
-            text: per_day.map_or_else(|| "–".to_owned(), |n| format!("≈{n}")),
+            text: per_day.map_or_else(|| "–".to_owned(), estimated),
             class: "",
             about: "",
             note: Vec::new(),
@@ -4476,6 +4641,8 @@ fn selling(
                     wait: per_hour.map_or_else(String::new, |r| {
                         if s.below == 0 {
                             "first in line".to_owned()
+                        } else if r <= 0.0 {
+                            "no telling: none sold".to_owned()
                         } else {
                             pricing::wait(s.below as f64 / r)
                         }
@@ -5066,9 +5233,23 @@ async fn overview(
         .into_iter()
         .map(|f| (f.id, f))
         .collect();
-    let mut latest = None;
-    for house in auctions::followed().filter(|h| h.region == region && scope.contains(*h)) {
-        latest = latest.max(db::latest_snapshot_at(db, region, house.id).await?);
+    let mut latest_at = Vec::new();
+    for house in auctions::followed().filter(|h| h.region == region) {
+        latest_at.push((house, db::latest_snapshot_at(db, region, house.id).await?));
+    }
+    let newest = latest_at.iter().filter_map(|&(_, at)| at).max();
+    latest_at.retain(|&(house, _)| scope.contains(house));
+    let latest = latest_at.iter().filter_map(|&(_, at)| at).max();
+    let mut fresh = freshness(latest, ranked.last_day, now);
+    for (house, at) in latest_at {
+        if let Some(at) = at.filter(|&at| newest.is_some_and(|n| at < n - ranking::MAX_BEHIND)) {
+            let _ = write!(
+                fresh,
+                " {} is left out: its latest snapshot is from {}.",
+                house.label(),
+                ago(now - at)
+            );
+        }
     }
     let mut lists_for = remembered.filter(|h| h.region == region && scope.contains(*h));
     let picked = lists_for.is_some();
@@ -5082,7 +5263,7 @@ async fn overview(
     Ok(Overview {
         sections: auction_pages::sections(auction_pages::Section::Overview, region, scope),
         filters: scope_filters("/auctions", region, scope),
-        fresh: freshness(latest, ranked.last_day, now),
+        fresh,
         moves,
         lists,
     })
@@ -5579,6 +5760,7 @@ async fn item_card(
         .cards
         .icon(&items::icon_url(found.as_ref().and_then(|f| f.icon), 56))
         .await;
+    let missing = icon.is_none() && state.cards.has_icons();
     let card = item_card_of(
         id,
         house,
@@ -5587,6 +5769,16 @@ async fn item_card(
         (&series, &sold),
         icon.is_some(),
     );
+    if missing {
+        // Drawn without the icon it should have: not this URL's card for good.
+        let mut response =
+            draw_card(&state, format!("{key}/no-icon"), || card::item(&card), None).await?;
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("public, max-age=60"),
+        );
+        return Ok(response);
+    }
     draw_card(&state, key, || card::item(&card), icon).await
 }
 
@@ -5601,11 +5793,10 @@ fn item_card_of(
     icon: bool,
 ) -> card::ItemCard {
     let points: Vec<(i64, u64)> = series.iter().map(|p| (p.at, p.median)).collect();
-    let change = points.last().and_then(|&(last_at, last)| {
-        let &(_, before) = points
-            .iter()
-            .rev()
-            .find(|&&(at, _)| at <= last_at - auctions::DAY)?;
+    // Not on sale now, it has no price to have changed.
+    let last = points.last().filter(|_| latest.is_some());
+    let change = last.and_then(|&(last_at, last)| {
+        let before = price_before(points.iter().copied(), last_at, auctions::DAY)?;
         Some((market::change(before, last), last >= before))
     });
     let mut facts = Vec::new();
@@ -5616,10 +5807,7 @@ fn item_card_of(
             .find(|s| s.item == id)
             .map_or(0, |s| s.sold);
         if let Some(n) = sales::per_day(units, sold.seconds).map(sales::rate) {
-            facts.push(format!(
-                "{}{n} sold a day",
-                if n.starts_with('<') { "" } else { "≈" }
-            ));
+            facts.push(format!("{} sold a day", estimated(n)));
         }
     }
     if let Some((_, p)) = latest {
@@ -5910,7 +6098,7 @@ impl GuildPage {
         self.guild.name.is_none()
     }
 
-    /// The same guild's page in the other regions, for a guild that isn't in this one.
+    /// The same guild's page in the other regions, for a guild that was never in this one.
     #[must_use]
     pub fn elsewhere(&self) -> Vec<(&'static str, String)> {
         Region::ALL
@@ -6242,7 +6430,7 @@ async fn guild_page(
             }
         })
         .collect();
-    let status = if stored.status == Status::NotFound {
+    let status = if stored.status == Status::NotFound && !data.answered {
         StatusCode::NOT_FOUND
     } else {
         StatusCode::OK
@@ -6317,7 +6505,7 @@ fn guild_card_path(region: Region, slug: &Slug, v: &str) -> String {
 /// 380 levelling" and its classes, most first.
 fn guild_card_of(region: Region, stored: &db::GuildPage) -> Option<card::GuildCard> {
     let data = &stored.data;
-    if stored.status == Status::NotFound || data.members.is_empty() {
+    if data.members.is_empty() {
         return None;
     }
     let everyone = guild::Query::default();
@@ -6360,10 +6548,10 @@ fn guild_card_of(region: Region, stored: &db::GuildPage) -> Option<card::GuildCa
 }
 
 async fn healthz(State(state): State<AppState>) -> Response {
-    match sqlx::query("SELECT 1").execute(&state.db).await {
-        Ok(_) => (StatusCode::OK, "ok").into_response(),
+    match db::check(&state.db).await {
+        Ok(()) => (StatusCode::OK, "ok").into_response(),
         Err(e) => {
-            tracing::error!("health check failed: {e}");
+            tracing::error!("health check failed: {e:#}");
             (StatusCode::SERVICE_UNAVAILABLE, "database unavailable").into_response()
         }
     }
@@ -6380,6 +6568,7 @@ mod tests {
             .map(|i| (i64::try_from(i).unwrap() * 43_200 + 100, i + 1))
             .collect();
         let kept = db::CharacterSnapshots {
+            from: 0,
             levels,
             equipment: Vec::new(),
             professions: Vec::new(),
@@ -6400,6 +6589,40 @@ mod tests {
         let unique: std::collections::HashSet<&&str> = said.iter().collect();
         assert_eq!(said.len(), unique.len(), "no day twice: {said:?}");
         assert!(said.len() < shown.len() / 2 + 2, "{said:?}");
+    }
+
+    #[test]
+    fn an_items_card_shows_a_change_only_from_about_a_day_before() {
+        let last = 100 * auctions::DAY;
+        let house = auctions::followed().next().unwrap();
+        let change = |before: i64, on_sale: bool| {
+            let series = [(before, 100), (last, 500)].map(|(at, median)| db::PricePoint {
+                item: 1,
+                at,
+                median,
+            });
+            let latest = on_sale.then_some((
+                last,
+                auctions::ItemPrices {
+                    item: 1,
+                    min_price: 500,
+                    median_price: 500,
+                    quantity: 5,
+                    auctions: 5,
+                },
+            ));
+            let sold = sales::Sales::default();
+            item_card_of(1, house, None, latest, (&series, &sold), false).change
+        };
+        let day_before = last - auctions::DAY;
+        let up = Some(("+400%".to_owned(), true));
+        assert_eq!(change(day_before, true), up);
+        // A few snapshots missed.
+        assert_eq!(change(day_before - CHANGE_SLACK, true), up);
+        assert_eq!(change(day_before - CHANGE_SLACK - 1, true), None);
+        assert_eq!(change(day_before + 1, true), None);
+        // Sold out since.
+        assert_eq!(change(day_before, false), None);
     }
 
     #[test]

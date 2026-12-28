@@ -22,6 +22,9 @@ use crate::web::{AppError, AppState};
 pub struct Limits {
     /// Starting a login, with Battle.net or the shared password.
     pub login: Rule,
+    /// Coming back from Battle.net's login, which makes us ask it who that is. Counted apart
+    /// from `login`, or each login would count twice.
+    pub callback: Rule,
     /// Starting a squad.
     pub new_squad: Rule,
     /// Every other form: characters, tags, joining, settings.
@@ -34,6 +37,10 @@ impl Default for Limits {
     fn default() -> Self {
         Self {
             login: Rule {
+                max: 10,
+                window: 60,
+            },
+            callback: Rule {
                 max: 10,
                 window: 60,
             },
@@ -69,6 +76,7 @@ pub enum TrustProxy {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Login,
+    Callback,
     NewSquad,
     Change,
     /// Counted by the guild page itself, only for guilds not followed yet.
@@ -80,6 +88,8 @@ impl Kind {
     fn of(method: &Method, path: &str) -> Option<Self> {
         match (method, path) {
             (&Method::GET, "/auth/login") | (&Method::POST, "/login") => Some(Self::Login),
+            // Any method: a HEAD is answered like a GET.
+            (_, "/auth/callback") => Some(Self::Callback),
             (&Method::POST, "/squads") => Some(Self::NewSquad),
             (&Method::POST, "/logout") => None,
             (&Method::POST, _) => Some(Self::Change),
@@ -93,6 +103,7 @@ pub struct Limiter {
     /// Warned that proxy headers arrive but aren't trusted.
     warned: AtomicBool,
     login: Mutex<Counter<IpAddr>>,
+    callback: Mutex<Counter<IpAddr>>,
     new_squad: Mutex<Counter<IpAddr>>,
     change: Mutex<Counter<IpAddr>>,
     new_guild: Mutex<Counter<IpAddr>>,
@@ -105,6 +116,7 @@ impl Limiter {
             trust_proxy,
             warned: AtomicBool::new(false),
             login: Mutex::new(Counter::new(limits.login)),
+            callback: Mutex::new(Counter::new(limits.callback)),
             new_squad: Mutex::new(Counter::new(limits.new_squad)),
             change: Mutex::new(Counter::new(limits.change)),
             new_guild: Mutex::new(Counter::new(limits.new_guild)),
@@ -150,6 +162,7 @@ impl Limiter {
     fn hit(&self, kind: Kind, client: IpAddr) -> Result<(), u64> {
         let counter = match kind {
             Kind::Login => &self.login,
+            Kind::Callback => &self.callback,
             Kind::NewSquad => &self.new_squad,
             Kind::Change => &self.change,
             Kind::NewGuild => &self.new_guild,
@@ -213,7 +226,9 @@ mod tests {
         assert_eq!(Kind::of(&Method::POST, "/join/x"), Some(Kind::Change));
         assert_eq!(Kind::of(&Method::POST, "/logout"), None);
         assert_eq!(Kind::of(&Method::GET, "/s/x"), None);
-        assert_eq!(Kind::of(&Method::GET, "/auth/callback"), None);
+        for method in [Method::GET, Method::HEAD] {
+            assert_eq!(Kind::of(&method, "/auth/callback"), Some(Kind::Callback));
+        }
     }
 
     #[test]
