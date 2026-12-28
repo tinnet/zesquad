@@ -114,6 +114,9 @@ pub async fn start(
     settings: Settings,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> anyhow::Result<Running> {
+    let icon_host = settings
+        .card_icons
+        .then(|| settings.discord.render_url.clone());
     let db = db::open(&settings.database, settings.default_region).await?;
     let wake = Arc::new(Notify::new());
     let discord = Arc::new(discord::Discord::new(settings.discord)?);
@@ -182,7 +185,7 @@ pub async fn start(
         auth,
         discord,
         limiter: Arc::new(limits::Limiter::new(settings.limits, settings.trust_proxy)),
-        cards: Arc::new(cards::Cards::new(settings.card_icons)?),
+        cards: Arc::new(cards::Cards::new(icon_host)?),
     };
     let app = web::router(state).layer((
         TraceLayer::new_for_http()

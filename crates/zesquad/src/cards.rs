@@ -6,15 +6,19 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use reqwest::Url;
 use resvg::{tiny_skia, usvg};
-use zesquad_core::card;
+use zesquad_core::{card, render};
 
 /// Cards kept, newest first; one is 50-150 KB.
 const KEPT: usize = 64;
 /// Item icons kept; one is a few KB.
 const ICONS_KEPT: usize = 256;
+/// How long an icon that couldn't be had isn't asked for again, so that cards don't all wait
+/// for a server that's down.
+const ICON_RETRY: Duration = Duration::from_secs(60);
 
 pub struct Cards {
     fonts: usvg::FontdbResolver,
@@ -22,32 +26,39 @@ pub struct Cards {
     icons: Option<Icons>,
 }
 
-type Icon = Option<Arc<Vec<u8>>>;
+/// An icon's bytes, or when it was tried if fetching it failed.
+type Icon = Result<Arc<Vec<u8>>, Instant>;
 
 /// Where item icons come from: Blizzard's render server, or nowhere (tests).
 struct Icons {
     http: reqwest::Client,
-    /// By URL; `None` when fetching it failed.
+    host: Url,
+    /// [`ICON_RETRY`], except in tests.
+    retry: Duration,
+    /// By URL.
     kept: Mutex<VecDeque<(String, Icon)>>,
 }
 
 impl Cards {
-    /// Cards with item icons fetched from their URLs when `icons`, else drawn without.
+    /// Cards with item icons fetched from `icon_host`, Blizzard's render host; with `None`,
+    /// drawn without.
     ///
     /// # Errors
     ///
     /// When the HTTP client can't be built.
-    pub fn new(icons: bool) -> anyhow::Result<Self> {
+    pub fn new(icon_host: Option<Url>) -> anyhow::Result<Self> {
         let mut fonts = usvg::fontdb::Database::new();
         fonts.load_font_data(include_bytes!("../fonts/Inter-Regular.ttf").to_vec());
         fonts.load_font_data(include_bytes!("../fonts/Inter-Bold.ttf").to_vec());
         fonts.set_sans_serif_family("Inter");
-        let icons = if icons {
+        let icons = if let Some(host) = icon_host {
             Some(Icons {
+                host,
                 http: reqwest::Client::builder()
                     .timeout(Duration::from_secs(5))
                     .user_agent(concat!("zesquad/", env!("CARGO_PKG_VERSION")))
                     .build()?,
+                retry: ICON_RETRY,
                 kept: Mutex::new(VecDeque::new()),
             })
         } else {
@@ -97,8 +108,15 @@ impl Cards {
         kept.truncate(KEPT);
     }
 
+    /// Whether cards get item icons at all.
+    #[must_use]
+    pub fn has_icons(&self) -> bool {
+        self.icons.is_some()
+    }
+
     /// The image at `url` (an item icon), fetched once and kept; `None` when icons are off or
-    /// it can't be had, and the card is drawn without.
+    /// it can't be had, and the card is drawn without. One that couldn't be had is tried again
+    /// after [`ICON_RETRY`].
     pub async fn icon(&self, url: &str) -> Option<Arc<Vec<u8>>> {
         let icons = self.icons.as_ref()?;
         {
@@ -106,14 +124,16 @@ impl Cards {
                 .kept
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some((_, icon)) = kept.iter().find(|(u, _)| u == url) {
-                return icon.clone();
+            match kept.iter().find(|(u, _)| u == url) {
+                Some((_, Ok(icon))) => return Some(icon.clone()),
+                Some((_, Err(tried))) if tried.elapsed() < icons.retry => return None,
+                _ => {}
             }
         }
         let fetched = async {
             let r = icons
                 .http
-                .get(url)
+                .get(icons.host.join(render::path(url)?).ok()?)
                 .send()
                 .await
                 .ok()?
@@ -129,7 +149,8 @@ impl Cards {
             .kept
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        kept.push_front((url.to_owned(), fetched.clone()));
+        kept.retain(|(u, _)| u != url);
+        kept.push_front((url.to_owned(), fetched.clone().ok_or_else(Instant::now)));
         kept.truncate(ICONS_KEPT);
         fetched
     }
@@ -186,7 +207,7 @@ mod tests {
     fn samples() {
         use zesquad_core::auctions::Money;
         let dir = std::env::var("CARD_DIR").unwrap();
-        let cards = Cards::new(false).unwrap();
+        let cards = Cards::new(None).unwrap();
         let line = zesquad_core::sparkline::sparkline(
             &(0..168_u64)
                 .map(|h| {
@@ -274,7 +295,7 @@ mod tests {
     #[ignore = "writes a sample guild card for a look"]
     fn guild_sample() {
         let dir = std::env::var("CARD_DIR").unwrap();
-        let cards = Cards::new(false).unwrap();
+        let cards = Cards::new(None).unwrap();
         let c = |k: &str, n: usize| {
             (
                 k.to_owned(),
@@ -308,7 +329,7 @@ mod tests {
 
     #[test]
     fn cards_are_drawn_as_png_and_kept() {
-        let cards = Cards::new(false).unwrap();
+        let cards = Cards::new(None).unwrap();
         assert!(cards.kept("site").is_none());
         let png = cards.draw("site", &card::site(), None).unwrap();
         assert!(png.starts_with(b"\x89PNG"));
@@ -339,7 +360,7 @@ mod tests {
     fn widths_are_what_inter_draws() {
         // The table counts each letter's whole advance, so it's a little wider than the ink,
         // never narrower.
-        let cards = Cards::new(false).unwrap();
+        let cards = Cards::new(None).unwrap();
         for (s, bold) in [
             ("2 Mage", true),
             ("14 Warrior", true),
@@ -357,7 +378,7 @@ mod tests {
 
     #[test]
     fn png_sizes_come_from_the_header() {
-        let png = Cards::new(false)
+        let png = Cards::new(None)
             .unwrap()
             .draw("site", &card::site(), None)
             .unwrap();
@@ -368,11 +389,42 @@ mod tests {
 
     #[test]
     fn only_the_newest_cards_are_kept() {
-        let cards = Cards::new(false).unwrap();
+        let cards = Cards::new(None).unwrap();
         for n in 0..=KEPT {
             cards.keep(&n.to_string(), Arc::new(vec![]));
         }
         assert!(cards.kept("0").is_none());
         assert!(cards.kept(&KEPT.to_string()).is_some());
+    }
+
+    #[tokio::test]
+    async fn an_icon_that_failed_is_asked_for_again() {
+        use axum::http::StatusCode;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let down = Arc::new(AtomicBool::new(true));
+        let seen = down.clone();
+        let router = axum::Router::new().fallback(move || {
+            let status = if seen.load(Ordering::SeqCst) {
+                StatusCode::SERVICE_UNAVAILABLE
+            } else {
+                StatusCode::OK
+            };
+            async move { (status, "an icon") }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await });
+
+        let url = zesquad_core::items::icon_url(Some(1), 56);
+        let mut cards = Cards::new(Some(host.parse().unwrap())).unwrap();
+        assert!(cards.icon(&url).await.is_none());
+        down.store(false, Ordering::SeqCst);
+        assert!(cards.icon(&url).await.is_none(), "not right away");
+        // As if the wait were over.
+        cards.icons.as_mut().unwrap().retry = Duration::ZERO;
+        assert!(cards.icon(&url).await.is_some());
+        down.store(true, Ordering::SeqCst);
+        assert!(cards.icon(&url).await.is_some(), "kept once it's there");
     }
 }

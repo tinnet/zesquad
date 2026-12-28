@@ -579,7 +579,9 @@ character's kept render); the SVG can't name files.
 A card's URL names the data it shows, so a URL's picture never changes: an item's has its
 snapshot (`?region=&house=&at=`), a squad's and a guild's a digest of the drawn card (`?v=`), a character's
 a digest of the card and which render it shows, the site's the version. Served with a year's `immutable` cache, Cloudflare and the apps keep each one, and the
-server keeps the latest 64 drawn. Asked for with other data (an older snapshot, a changed
+server keeps the latest 64 drawn. An item's card whose icon couldn't be fetched is drawn without
+and cached for a minute only; the icon is tried again after a minute (`cards::ICON_RETRY`).
+Asked for with other data (an older snapshot, a changed
 squad), it redirects to the current card, cached for five minutes. A chat app fetches the page
 when the link is posted, so it shows the card as of then; an old message keeps showing the
 price it was shared at, with its time on the card.
