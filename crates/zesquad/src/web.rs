@@ -2725,12 +2725,19 @@ async fn character_page(
         .map(|(now, then)| now.saturating_sub(then))
         .filter(|gain| *gain > 0);
     let (mut doll, professions, talents) = sheet(&m.profile);
-    let kept = db::character_snapshots(&state.db, character.region, &character.key).await?;
+    let kept = db::character_snapshots(
+        &state.db,
+        character.region,
+        &character.key,
+        character.history_from,
+    )
+    .await?;
     let (history, history_earlier) = history_view(&kept, (character.added_at, &squad.name), now);
     let entries = zesquad_core::history::history(
         &kept.levels,
         &kept.equipment,
         &kept.professions,
+        kept.from,
         character.added_at,
     );
     let new = zesquad_core::history::new_since(&entries, week_ago);
@@ -2738,7 +2745,7 @@ async fn character_page(
     let summary = zesquad_core::history::summarise(&entries);
     let since = SinceView {
         added: day(character.added_at, now),
-        levels: level_at(&kept.levels, character.added_at)
+        levels: zesquad_core::history::level_at(&kept.levels, kept.from, character.added_at)
             .zip(m.profile.level)
             .filter(|(from, to)| to > from),
         new_items: summary.new_items,
@@ -2859,19 +2866,6 @@ async fn character_of(
     Ok((character, m))
 }
 
-/// The character's level at `at`: the last one seen before then, or else the first seen from
-/// then on (a character is added before its first fetch).
-fn level_at(levels: &[(i64, u64)], at: i64) -> Option<u64> {
-    // Seconds are coarse: a refresh in the second it was added comes after, as in
-    // `db::levels_since`.
-    levels
-        .iter()
-        .rev()
-        .find(|(seen, _)| *seen < at)
-        .or_else(|| levels.iter().find(|(seen, _)| *seen >= at))
-        .map(|(_, level)| *level)
-}
-
 /// The character sheet, profession bars and talent bars of a profile.
 fn sheet(profile: &Profile) -> ([Vec<SlotView>; 3], Vec<ProfessionView>, Vec<TalentView>) {
     use zesquad_core::armory::{ARTISAN_MAX, doll, rank};
@@ -2924,44 +2918,47 @@ fn history_view(
     now: i64,
 ) -> (Vec<EntryView>, usize) {
     use zesquad_core::armory::CraftStep;
-    use zesquad_core::history::{Event, history};
+    use zesquad_core::history::{Event, history, level_at};
 
-    let mut entries: Vec<(i64, EntryView)> =
-        history(&kept.levels, &kept.equipment, &kept.professions, added.0)
-            .into_iter()
-            .map(|entry| {
-                let (kind, text, gear) = match entry.event {
-                    Event::Levelled { level } => {
-                        ("level", format!("Reached level {level}"), Vec::new())
-                    }
-                    Event::Geared { gear } => ("gear", "Put on".to_owned(), gear),
-                    Event::Crafted { craft } => (
-                        "craft",
-                        match craft.step {
-                            CraftStep::Mastered => format!("Mastered {}", craft.profession),
-                            CraftStep::Rank(rank) => format!("{rank} in {}", craft.profession),
-                        },
-                        Vec::new(),
-                    ),
-                };
-                let when = day(entry.at, now);
-                (
-                    entry.at,
-                    EntryView {
-                        when,
-                        kind,
-                        text,
-                        gear,
-                    },
-                )
-            })
-            .collect();
+    let mut entries: Vec<(i64, EntryView)> = history(
+        &kept.levels,
+        &kept.equipment,
+        &kept.professions,
+        kept.from,
+        added.0,
+    )
+    .into_iter()
+    .map(|entry| {
+        let (kind, text, gear) = match entry.event {
+            Event::Levelled { level } => ("level", format!("Reached level {level}"), Vec::new()),
+            Event::Geared { gear } => ("gear", "Put on".to_owned(), gear),
+            Event::Crafted { craft } => (
+                "craft",
+                match craft.step {
+                    CraftStep::Mastered => format!("Mastered {}", craft.profession),
+                    CraftStep::Rank(rank) => format!("{rank} in {}", craft.profession),
+                },
+                Vec::new(),
+            ),
+        };
+        let when = day(entry.at, now);
+        (
+            entry.at,
+            EntryView {
+                when,
+                kind,
+                text,
+                gear,
+            },
+        )
+    })
+    .collect();
     entries.push((
         added.0,
         EntryView {
             when: day(added.0, now),
             kind: "join",
-            text: match level_at(&kept.levels, added.0) {
+            text: match level_at(&kept.levels, kept.from, added.0) {
                 Some(level) => format!("Added to {} at level {level}", added.1),
                 None => format!("Added to {}", added.1),
             },
@@ -6571,6 +6568,7 @@ mod tests {
             .map(|i| (i64::try_from(i).unwrap() * 43_200 + 100, i + 1))
             .collect();
         let kept = db::CharacterSnapshots {
+            from: 0,
             levels,
             equipment: Vec::new(),
             professions: Vec::new(),

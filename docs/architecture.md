@@ -36,7 +36,8 @@ erDiagram
 - A character belongs to one squad; the same character in two squads is two rows.
 - `armory` holds one row per `(region, char_key)`, shared by every squad with that character, so
   each character is fetched once. Rows for characters no squad has any more are kept but not
-  refreshed.
+  refreshed. When a squad adds one of those again, its row starts over (`db::follow`): the last
+  data may be months old, so it isn't shown, and the first fetch isn't compared with it.
 - `tag_colours` holds the colours picked for a squad's tags, by tag key, separate from the
   tags themselves: a colour stays when a tag goes away and comes back.
 - `guilds` holds one row per `(region, slug)` someone opened a page for, apart from squads, and
@@ -88,10 +89,11 @@ second 401 fails the fetch.
 
 Every good fetch also writes each document to `armory_snapshots` when its JSON differs from that
 endpoint's last snapshot, so a character's gear, talents and levels over time are there to look
-at later. Unchanged refreshes add nothing, but the summary changes on every login
-(`last_login_timestamp`), so it's most of the rows. Snapshots have no foreign key to `armory`
-and stay when a character leaves every squad. The migration seeded them with the documents
-stored at the time. Nothing reads them yet except the Discord gear posts, which ask for every
+at later. The first good fetch after a character is new, or starts over, writes every document,
+changed or not: a squad's history of it starts there. Unchanged refreshes add nothing, but the
+summary changes on every login (`last_login_timestamp`), so it's most of the rows. Snapshots
+have no foreign key to `armory` and stay when a character leaves every squad. The migration
+seeded them with the documents stored at the time. Nothing reads them yet except the Discord gear posts, which ask for every
 item id a character was seen wearing (`db::worn_items`).
 
 Renders are kept the same way, in `armory_renders`: the full-body render cropped to the
@@ -485,7 +487,8 @@ A typed tag's key the squad already has keeps the spelling it was first given th
 added to a character that are too long are reported in its row, open, with what was typed kept to
 shorten; the others are added (`split_tags`). A character the Armory hasn't answered for, or no
 longer finds, can have its name fixed in its row (`/s/{squad}/characters/{id}/name`): same row,
-tags and page, counted as added then.
+tags and page, counted as added then. With only its capitals changed it's still the same
+character and keeps its data.
 
 On the roster, a character's row shows only its typed tags; the automatic ones are the words
 of its line (race, class, faction), which link to the roster filtered by them. The filter shows
@@ -510,7 +513,8 @@ by the form, through htmx.
 
 Each row says how many levels the character gained in the last week (`web::CHANGES_DAYS`),
 counted from the last summary snapshot before then, or the first after the squad added it if
-that's later (`db::levels_since`). Gear and profession ranks are on the character's page:
+that's later (`db::levels_since`); snapshots from before `characters.history_from` don't count
+(see the character's page). Gear and profession ranks are on the character's page:
 working them out reads every equipment snapshot, too much for a roster polled every 3
 seconds. Level is the
 default. Item levels aren't sorted by or shown at all: the Armory stopped giving them, and
@@ -561,7 +565,12 @@ seen by whoever can see the squad and 404s for a character the squad doesn't hav
 is 16 random hex digits per squad and character (`characters.page_id`), so pages can't be
 counted or guessed, and the same character has a different one in every squad. The page shows
 only what happened since the squad added the character: snapshots and renders are kept per
-character, and anything from before was seen because some other squad had it. It lays the
+character, and anything from before was seen because some other squad had it. The last snapshot
+from before is what the first one after is compared with, but only if another squad still had
+the character then. If none did, that snapshot can be months old, so the squad's history starts
+at the first fetch after the adding: `characters.history_from` is set to when it was added, and
+older snapshots only tell what gear it has worn. It's empty when another squad did, and for
+characters added before the column was there. The page lays the
 gear out like the in-game character sheet around the newest kept render (the avatar until
 there is one; `armory::doll`), shows professions as bars to 300 with the rank's cap shaded,
 and talents per tree. Its history (`zesquad_core::history`) is told from the snapshots: each
@@ -670,7 +679,8 @@ squad already had the character fetched), so it can be an embed: "Name joined", 
 Elf Rogue", the guild, the character in the corner, and a welcome in the footer. A character the
 Armory doesn't know, or that still couldn't be fetched after 15 minutes, gets the line of text
 instead, with the welcome in Discord's small print (`-# `); so does every join when Armory
-lookups are off.
+lookups are off. Until its join is posted, a squad gets no other post about a character: the
+join says how it is by then.
 
 A level-up is an embed: the squad on top, "Name reached level N", the class colour down the
 side, the character in the corner, and side by side the gear (uncommon or better) the
