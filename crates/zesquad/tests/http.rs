@@ -3873,6 +3873,57 @@ async fn sessions_last_a_month_and_are_extended_when_used() {
     assert!(!page.contains("Testhero#1234"), "{page}");
 }
 
+/// Puts every session in its second half, so its next use renews it.
+async fn age_sessions(app: &App) {
+    sqlx::query("UPDATE sessions SET expires_at = ?")
+        .bind(zesquad::db::now() + 86_400)
+        .execute(&app.db().await)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_card_anyone_may_keep_never_carries_a_session() {
+    let app = app_with_login(None).await;
+    let me = log_in_bnet(&app, "/").await;
+    let card = app.moved("/card.png").await;
+    age_sessions(&app).await;
+    let r = app.get_with(&card, &me).await;
+    assert_eq!(r.status(), StatusCode::OK);
+    let cache = r.headers()[header::CACHE_CONTROL].to_str().unwrap();
+    assert!(cache.starts_with("public"), "{cache}");
+    assert!(!r.headers().contains_key(header::SET_COOKIE));
+    // The next page renews it instead.
+    let r = app.get_with("/", &me).await;
+    assert_eq!(set_cookie(&r, "zesquad_user").unwrap(), me);
+}
+
+#[tokio::test]
+async fn logging_in_as_someone_else_replaces_an_old_session() {
+    let app = app_with_login(None).await;
+    let old = log_in_bnet(&app, "/").await;
+    // The old session gets to its second half while they're away at Battle.net.
+    let (login, state) = start_login(&app, "/").await;
+    age_sessions(&app).await;
+    let r = app
+        .get_with(
+            &format!("/auth/callback?code={FRIEND_CODE}&state={state}"),
+            &format!("{login}; {old}"),
+        )
+        .await;
+    // Of two cookies with one name, a browser keeps the last.
+    let set: Vec<&str> = r
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok()?.split(';').next())
+        .filter(|v| v.starts_with("zesquad_user="))
+        .collect();
+    assert_eq!(set.len(), 1, "{set:?}");
+    let (_, page) = app.page_as(set[0], "/").await;
+    assert!(page.contains("Friendly#5678"), "{page}");
+}
+
 impl App {
     /// POSTs `path` with `cookie` and no form.
     async fn post_with(&self, path: &str, cookie: &str) -> reqwest::Response {
@@ -3931,15 +3982,13 @@ async fn your_account_shows_what_is_kept_and_can_go() {
     assert_eq!(set_cookie(&r, "zesquad_user").unwrap(), "zesquad_user=");
     assert_eq!(count("SELECT COUNT(*) FROM users").await, 0);
     assert_eq!(count("SELECT COUNT(*) FROM sessions").await, 0);
-    // Without a session, the account actions only send you to log in.
-    let r = app.post_with("/account/delete", "").await;
-    assert_eq!(r.status(), StatusCode::SEE_OTHER);
-    assert!(
-        r.headers()[header::LOCATION]
-            .to_str()
-            .unwrap()
-            .starts_with("/auth/login")
-    );
+    // Without a session, the account actions only send you to log in, and back to the page:
+    // the forms' own addresses aren't pages.
+    for form in ["/account/delete", "/account/sessions/delete"] {
+        let r = app.post_with(form, "").await;
+        assert_eq!(r.status(), StatusCode::SEE_OTHER, "{form}");
+        assert_eq!(r.headers()[header::LOCATION], "/auth/login?next=%2Faccount");
+    }
 }
 
 #[tokio::test]
