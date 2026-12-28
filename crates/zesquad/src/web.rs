@@ -606,14 +606,15 @@ pub struct MemberView {
     pub tags: Vec<Chip>,
     pub status: Status,
     pub profile: Arc<Profile>,
-    /// The Armory answered at some point; still shown while a refresh is pending or failed.
+    /// The Armory answered at some point; still shown while a refresh is pending or failed, or
+    /// when the Armory no longer finds the character.
     pub has_profile: bool,
     pub class_key: String,
     pub last_login: Option<String>,
     pub checked: Option<String>,
     /// The page of the character's guild, when it has one and lookups are on.
     pub guild_link: Option<String>,
-    /// The character's page on Blizzard's Armory, once the Armory has answered for it.
+    /// The character's page on Blizzard's Armory, while the Armory knows it.
     pub armory_link: Option<String>,
     /// Its automatic tags' keys, with what each says about it.
     pub groups: Vec<(String, TagGroup)>,
@@ -645,7 +646,7 @@ impl MemberView {
         let surname = profile.surname.clone().unwrap_or(m.surname);
         // Blizzard's page is an error for characters it doesn't know, so only once it answered.
         let armory_link = region
-            .filter(|_| m.armory.answered)
+            .filter(|_| m.armory.answered && m.status != Status::NotFound)
             .map(|region| armory_url(region, &name, &surname));
         Self {
             guild_link,
@@ -696,6 +697,21 @@ impl MemberView {
     #[must_use]
     pub fn unresolved(&self) -> bool {
         !self.has_profile && self.status != Status::Found
+    }
+
+    /// Whether to offer another name for it: nothing was found under this one, or nothing is
+    /// any more.
+    #[must_use]
+    pub fn renamable(&self) -> bool {
+        self.unresolved() || self.status == Status::NotFound
+    }
+
+    /// When the Armory details shown were last confirmed; a 404 confirms nothing.
+    #[must_use]
+    pub fn updated(&self) -> Option<&str> {
+        self.checked
+            .as_deref()
+            .filter(|_| self.has_profile && self.status != Status::NotFound)
     }
 
     /// What the roster sorts this character by; `added` is its place in the squad.
@@ -2527,12 +2543,7 @@ impl CharacterPage {
     /// "played 1 day ago · updated 3 minutes ago": when the character last played and when the
     /// Armory last answered for it; empty with neither.
     fn freshness(&self) -> String {
-        let updated = self
-            .m
-            .checked
-            .as_ref()
-            .filter(|_| self.m.has_profile)
-            .map(|checked| format!("updated {checked}"));
+        let updated = self.m.updated().map(|updated| format!("updated {updated}"));
         self.m
             .last_login
             .as_ref()
@@ -6093,7 +6104,7 @@ impl GuildPage {
         self.guild.name.is_none()
     }
 
-    /// The same guild's page in the other regions, for a guild that isn't in this one.
+    /// The same guild's page in the other regions, for a guild that was never in this one.
     #[must_use]
     pub fn elsewhere(&self) -> Vec<(&'static str, String)> {
         Region::ALL
@@ -6425,7 +6436,7 @@ async fn guild_page(
             }
         })
         .collect();
-    let status = if stored.status == Status::NotFound {
+    let status = if stored.status == Status::NotFound && !data.answered {
         StatusCode::NOT_FOUND
     } else {
         StatusCode::OK
@@ -6500,7 +6511,7 @@ fn guild_card_path(region: Region, slug: &Slug, v: &str) -> String {
 /// 380 levelling" and its classes, most first.
 fn guild_card_of(region: Region, stored: &db::GuildPage) -> Option<card::GuildCard> {
     let data = &stored.data;
-    if stored.status == Status::NotFound || data.members.is_empty() {
+    if data.members.is_empty() {
         return None;
     }
     let everyone = guild::Query::default();

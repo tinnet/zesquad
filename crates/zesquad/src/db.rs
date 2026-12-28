@@ -1551,7 +1551,7 @@ pub struct Member {
 #[derive(Debug, Default, Clone)]
 pub struct Armory {
     pub profile: Arc<Profile>,
-    /// The Armory has answered for this character (kept through a failed refresh).
+    /// The Armory has answered for this character (kept when it later fails or says 404).
     pub answered: bool,
 }
 
@@ -1844,8 +1844,9 @@ pub enum Fetched<E = Endpoint> {
     Failed(String),
 }
 
-/// Records a fetch. A failure keeps the documents from the last good fetch. A good one also
-/// adds a snapshot of each document that differs from its last one.
+/// Records a fetch. Only a good one replaces the documents: a 404 doesn't say the character is
+/// gone, so like a failure it keeps what the last good fetch had. A good one also adds a
+/// snapshot of each document that differs from its last one.
 ///
 /// # Errors
 ///
@@ -1874,14 +1875,12 @@ pub async fn store(
     .bind(key)
     .execute(&mut *tx)
     .await?;
-    if !matches!(fetched, Fetched::Failed(_)) {
+    if let Fetched::Found(docs) = fetched {
         sqlx::query("DELETE FROM armory_documents WHERE region = ? AND char_key = ?")
             .bind(region)
             .bind(key)
             .execute(&mut *tx)
             .await?;
-    }
-    if let Fetched::Found(docs) = fetched {
         for (endpoint, body) in docs {
             let body = body.to_string();
             sqlx::query("INSERT INTO armory_documents (region, char_key, endpoint, body) VALUES (?, ?, ?, ?)")
@@ -1941,7 +1940,7 @@ pub struct GuildPage {
 pub struct GuildData {
     pub guild: Guild,
     pub members: Vec<GuildMember>,
-    /// The Armory has answered for this guild (kept through a failed refresh).
+    /// The Armory has answered for this guild (kept when it later fails or says 404).
     pub answered: bool,
 }
 
@@ -2088,7 +2087,7 @@ pub async fn due_guilds(
         .collect())
 }
 
-/// Records a guild fetch. A failure keeps the documents from the last good fetch.
+/// Records a guild fetch. A failure or a 404 keeps the documents from the last good fetch.
 ///
 /// # Errors
 ///
@@ -2116,14 +2115,12 @@ pub async fn store_guild(
     .bind(slug.as_str())
     .execute(&mut *tx)
     .await?;
-    if !matches!(fetched, Fetched::Failed(_)) {
+    if let Fetched::Found(docs) = fetched {
         sqlx::query("DELETE FROM guild_documents WHERE region = ? AND slug = ?")
             .bind(region.as_str())
             .bind(slug.as_str())
             .execute(&mut *tx)
             .await?;
-    }
-    if let Fetched::Found(docs) = fetched {
         for (endpoint, body) in docs {
             sqlx::query(
                 "INSERT INTO guild_documents (region, slug, endpoint, body) VALUES (?, ?, ?, ?)",

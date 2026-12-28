@@ -40,7 +40,8 @@
     {% endif %}
     {% match m.status %}
     {% when Status::NotFound %}
-    <p class="line status">Not on the Armory: check the spelling, or log the character out once so Battle.net publishes it. A misspelled one can be removed on <a href="{{ squad_base() }}">{{ squad_name }}</a> and added again.</p>
+    {% if m.has_profile %}<p class="line status">Not on the Armory right now{% if let Some(checked) = m.checked %} (checked {{ checked }}){% endif %}, so this is what it said before. If it has a new name, change it on <a href="{{ squad_base() }}">{{ squad_name }}</a>.</p>
+    {% else %}<p class="line status">Not on the Armory: check the spelling, or log the character out once so Battle.net publishes it. A misspelled one can be removed on <a href="{{ squad_base() }}">{{ squad_name }}</a> and added again.</p>{% endif %}
     {% when Status::Failed %}
     <p class="line status">Couldn't reach the Armory{% if let Some(checked) = m.checked %} ({{ checked }}){% endif %}{% if m.has_profile %}, so this is what it said before{% endif %}; trying again soon.</p>
     {% when Status::Pending %}

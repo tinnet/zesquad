@@ -21,7 +21,8 @@
     {% endif %}
     {% match m.status %}
     {% when Status::NotFound %}
-    <p class="line status">Not on the Armory: check the spelling{% if roster.editable %} (fix it under Details){% endif %}, or log the character out once so Battle.net publishes it.</p>
+    {% if m.has_profile %}<p class="line status">Not on the Armory right now{% if let Some(checked) = m.checked %} (checked {{ checked }}){% endif %}, so this is what it said before.{% if roster.editable %} If it has a new name, change it under Details.{% endif %}</p>
+    {% else %}<p class="line status">Not on the Armory: check the spelling{% if roster.editable %} (fix it under Details){% endif %}, or log the character out once so Battle.net publishes it.</p>{% endif %}
     {% when Status::Failed %}
     <p class="line status">Couldn't reach the Armory{% if let Some(checked) = m.checked %} ({{ checked }}){% endif %}{% if m.has_profile %}, so this is what it said before{% endif %}; trying again soon.</p>
     {% when Status::Pending %}
@@ -51,7 +52,7 @@
 
   <p class="seen">
     {%- if let Some(seen) = m.last_login %}<span>played {{ seen }}</span>{% endif %}
-    {%- if m.has_profile %}{% if let Some(checked) = m.checked %}<span class="checked" title="When the Armory last answered; Battle.net updates a character when it logs out">updated {{ checked }}</span>{% endif %}{% endif -%}
+    {%- if let Some(updated) = m.updated() %}<span class="checked" title="When the Armory last answered; Battle.net updates a character when it logs out">updated {{ updated }}</span>{% endif -%}
   </p>
 
   {%- let details = m.details_line() %}
@@ -93,7 +94,7 @@
       {% endif %}
 
       {% if roster.editable %}
-      {%- if m.unresolved() %}
+      {%- if m.renamable() %}
       {%- let name_error = roster.field_error(*m.id, "name") %}
       <form method="post" action="{{ base }}/characters/{{ m.id }}/name" class="fix-name row"
         hx-post="{{ base }}/characters/{{ m.id }}/name" hx-target="#roster" hx-swap="outerHTML" hx-disabled-elt="find button">
