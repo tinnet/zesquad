@@ -88,6 +88,52 @@ pub async fn close(db: &SqlitePool) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Writes a copy of the database at `path` to the new file `to`: everything stored when it
+/// starts, in one file. A server may be using the database meanwhile, and may be an older or
+/// newer version: it's opened read-only, so nothing is migrated or changed. The copy is written
+/// beside `to` first, so a backup that was interrupted never looks like a whole one.
+///
+/// # Errors
+///
+/// When `to` exists already, the database can't be read or the copy can't be written.
+pub async fn backup(path: &Path, to: &Path) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        !to.try_exists()?,
+        "{} exists already; name a new file",
+        to.display()
+    );
+    let mut partial = to.as_os_str().to_owned();
+    partial.push(".partial");
+    let partial = Path::new(&partial);
+    anyhow::ensure!(
+        !partial.try_exists()?,
+        "{} is there from a backup that is still running or was interrupted; name another file \
+         or remove it",
+        partial.display()
+    );
+    let mut db = SqliteConnectOptions::new()
+        .filename(path)
+        .read_only(true)
+        .connect()
+        .await
+        .with_context(|| format!("opening {}", path.display()))?;
+    let written = sqlx::query("VACUUM INTO ?")
+        .bind(partial.to_str().context("the file's name isn't UTF-8")?)
+        .execute(&mut db)
+        .await
+        .with_context(|| format!("copying {} to {}", path.display(), to.display()));
+    let _ = db.close().await;
+    if let Err(e) = written.and_then(|_| {
+        std::fs::File::open(partial)?.sync_all()?;
+        Ok(std::fs::rename(partial, to)?)
+    }) {
+        // Half a copy is no use to anyone, and may be what filled the disk.
+        let _ = std::fs::remove_file(partial);
+        return Err(e);
+    }
+    Ok(())
+}
+
 /// Starts a transaction that writes. `BEGIN IMMEDIATE` takes the write lock up front, waiting
 /// out the busy timeout if another connection holds it. A plain `BEGIN` takes it at the first
 /// write instead, and when another connection wrote since this one's first read, SQLite fails

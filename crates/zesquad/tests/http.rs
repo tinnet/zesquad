@@ -1083,6 +1083,45 @@ async fn a_request_that_never_ends_does_not_hold_up_a_stop() {
 }
 
 #[tokio::test]
+async fn a_backup_can_be_made_while_the_server_writes_and_be_started_from() {
+    let rules = |s: &mut Settings| s.limits.new_squad.max = u32::MAX;
+    let app = app_tweaked(false, None, false, false, rules).await;
+    app.squad("Raiders").await;
+    let backup = app.dir.path().join("backup.db");
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_zesquad"));
+    command.arg("backup").arg(&backup);
+    command.env("ZESQUAD_DATABASE", app.dir.path().join("zesquad.db"));
+    let mut running = tokio::task::spawn_blocking(move || command.output().unwrap());
+    let mut squads = 1;
+    let out = loop {
+        tokio::select! {
+            out = &mut running => break out.unwrap(),
+            _ = app.squad("Raiders") => squads += 1,
+        }
+    };
+    assert!(out.status.success(), "{out:?}");
+    app.squad("Too late").await;
+
+    let from_backup = |s: &mut Settings| s.database.clone_from(&backup);
+    let restored = app_tweaked(false, None, false, false, from_backup).await;
+    let db = zesquad::db::open(&backup, Region::Eu).await.unwrap();
+    let check: String = sqlx::query_scalar("PRAGMA quick_check")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(check, "ok");
+    let found: Vec<(String, String)> = sqlx::query_as("SELECT id, name FROM squads")
+        .fetch_all(&db)
+        .await
+        .unwrap();
+    assert!((1..=squads + 1).contains(&found.len()), "{}", found.len());
+    assert!(found.iter().all(|(_, name)| name == "Raiders"));
+    let (status, page) = restored.get(&format!("/s/{}", found[0].0)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains(">Raiders</h1>"), "{page}");
+}
+
+#[tokio::test]
 async fn creating_a_squad_leads_to_its_page() {
     let app = app(false).await;
     let squad = app.squad("  Thursday   raiders ").await;
