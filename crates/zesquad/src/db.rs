@@ -19,7 +19,7 @@ use zesquad_core::guild::{self, Guild, Member as GuildMember, Slug};
 use zesquad_core::refresh::{Status, is_due};
 use zesquad_core::sales;
 use zesquad_core::tags::Colour;
-use zesquad_core::{CharacterName, Region, SquadName, Tag};
+use zesquad_core::{CharacterName, MAX_TAGS, Region, SquadName, Tag};
 
 /// Statements taking longer than this are logged as warnings, with their SQL (sqlx's default
 /// is a second, too slow to notice what makes a page sluggish).
@@ -1232,7 +1232,7 @@ pub async fn rename_squad(db: &SqlitePool, id: &str, name: &SquadName) -> anyhow
 ///
 /// # Errors
 ///
-/// On database errors.
+/// On database errors, and for more than [`MAX_TAGS`] tags, which `parse_tags` never gives.
 #[tracing::instrument(skip_all, fields(%region))]
 pub async fn add_character(
     db: &SqlitePool,
@@ -1242,6 +1242,7 @@ pub async fn add_character(
     tags: &[Tag],
     announce: bool,
 ) -> anyhow::Result<bool> {
+    anyhow::ensure!(tags.len() <= MAX_TAGS, "too many tags");
     let mut tx = begin_write(db).await?;
     let inserted = sqlx::query(
         "INSERT INTO characters
@@ -1317,13 +1318,36 @@ pub async fn rename_character(
     Ok(true)
 }
 
+/// Tags a character. `false` when that would be new tags beyond [`MAX_TAGS`]: roll back then.
+/// One that has more from before there was a limit keeps them.
+async fn insert_tags(
+    tx: &mut sqlx::SqliteConnection,
+    character_id: i64,
+    tags: &[Tag],
+) -> anyhow::Result<bool> {
+    let mut added = false;
+    for tag in tags {
+        added |= insert_tag(tx, character_id, tag).await?;
+    }
+    if !added {
+        return Ok(true);
+    }
+    let total: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM character_tags WHERE character_id = ?")
+            .bind(character_id)
+            .fetch_one(tx)
+            .await?;
+    Ok(usize::try_from(total)? <= MAX_TAGS)
+}
+
+/// `false` when the character has the tag already.
 async fn insert_tag(
     tx: &mut sqlx::SqliteConnection,
     character_id: i64,
     tag: &Tag,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     // A tag the squad already has keeps the spelling it was first given, everywhere.
-    sqlx::query(
+    let inserted = sqlx::query(
         "INSERT INTO character_tags (character_id, tag_key, label)
          VALUES (?1, ?2, COALESCE(
              (SELECT t.label FROM character_tags t JOIN characters c ON c.id = t.character_id
@@ -1338,7 +1362,7 @@ async fn insert_tag(
     .bind(tag.label())
     .execute(tx)
     .await?;
-    Ok(())
+    Ok(inserted.rows_affected() > 0)
 }
 
 /// # Errors
@@ -1354,7 +1378,8 @@ pub async fn remove_character(db: &SqlitePool, squad_id: &str, id: i64) -> anyho
     Ok(())
 }
 
-/// Tags a character, if it's in the squad.
+/// Tags a character, if it's in the squad. `false`, and none added, when it would then have
+/// more than [`MAX_TAGS`].
 ///
 /// # Errors
 ///
@@ -1365,7 +1390,7 @@ pub async fn add_tags(
     squad_id: &str,
     id: i64,
     tags: &[Tag],
-) -> anyhow::Result<()> {
+) -> anyhow::Result<bool> {
     let mut tx = begin_write(db).await?;
     let in_squad: Option<i64> =
         sqlx::query_scalar("SELECT id FROM characters WHERE squad_id = ? AND id = ?")
@@ -1373,13 +1398,11 @@ pub async fn add_tags(
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
-    if in_squad.is_some() {
-        for tag in tags {
-            insert_tag(&mut tx, id, tag).await?;
-        }
+    if in_squad.is_some() && !insert_tags(&mut tx, id, tags).await? {
+        return Ok(false);
     }
     tx.commit().await?;
-    Ok(())
+    Ok(true)
 }
 
 /// # Errors

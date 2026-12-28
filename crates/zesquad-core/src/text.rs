@@ -5,6 +5,8 @@ use std::fmt;
 const MAX_SQUAD_NAME: usize = 64;
 /// The longest a tag can be, in characters.
 pub const MAX_TAG: usize = 32;
+/// The most tags people can give a character; the automatic ones don't count.
+pub const MAX_TAGS: usize = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum TextError {
@@ -14,6 +16,8 @@ pub enum TextError {
     LongName,
     #[error("tags are at most {MAX_TAG} characters")]
     LongTag,
+    #[error("a character has at most {MAX_TAGS} tags")]
+    ManyTags,
 }
 
 /// Trims and collapses runs of whitespace, and drops control characters, so that names that
@@ -103,14 +107,12 @@ impl fmt::Display for Tag {
 ///
 /// # Errors
 ///
-/// When any tag is too long.
+/// When any tag is too long, or there are more than a character can have.
 pub fn parse_tags(s: &str) -> Result<Vec<Tag>, TextError> {
-    let mut tags: Vec<Tag> = Vec::new();
+    let mut tags = Vec::new();
     for part in s.split(',') {
-        if let Some(tag) = Tag::new(part)?
-            && !tags.contains(&tag)
-        {
-            tags.push(tag);
+        if let Some(tag) = Tag::new(part)? {
+            push_tag(&mut tags, tag)?;
         }
     }
     Ok(tags)
@@ -118,18 +120,34 @@ pub fn parse_tags(s: &str) -> Result<Vec<Tag>, TextError> {
 
 /// [`parse_tags`], keeping what it can: the tags that are fine, and the parts too long to be
 /// one, trimmed, in the order typed.
-#[must_use]
-pub fn split_tags(s: &str) -> (Vec<Tag>, Vec<String>) {
-    let mut tags: Vec<Tag> = Vec::new();
+///
+/// # Errors
+///
+/// When there are more tags than a character can have.
+pub fn split_tags(s: &str) -> Result<(Vec<Tag>, Vec<String>), TextError> {
+    let mut tags = Vec::new();
     let mut rejected = Vec::new();
     for part in s.split(',') {
         match Tag::new(part) {
-            Ok(Some(tag)) if !tags.contains(&tag) => tags.push(tag),
-            Ok(_) => {}
+            Ok(Some(tag)) => push_tag(&mut tags, tag)?,
+            Ok(None) => {}
             Err(_) => rejected.push(tidy(part)),
         }
     }
-    (tags, rejected)
+    Ok((tags, rejected))
+}
+
+/// Adds a tag that isn't there yet; an error once there are [`MAX_TAGS`], so that a long list
+/// isn't read to its end.
+fn push_tag(tags: &mut Vec<Tag>, tag: Tag) -> Result<(), TextError> {
+    if tags.contains(&tag) {
+        return Ok(());
+    }
+    if tags.len() == MAX_TAGS {
+        return Err(TextError::ManyTags);
+    }
+    tags.push(tag);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -140,11 +158,25 @@ mod tests {
     #[test]
     fn splitting_keeps_the_good_tags() {
         let long = "x".repeat(33);
-        let (tags, rejected) = split_tags(&format!("raid, {long} ,tank, raid"));
+        let (tags, rejected) = split_tags(&format!("raid, {long} ,tank, raid")).unwrap();
         let labels: Vec<_> = tags.iter().map(Tag::label).collect();
         assert_eq!(labels, ["raid", "tank"]);
         assert_eq!(rejected, [long]);
-        assert_eq!(split_tags(" , "), (Vec::new(), Vec::new()));
+        assert_eq!(split_tags(" , "), Ok((Vec::new(), Vec::new())));
+    }
+
+    #[test]
+    fn a_list_has_at_most_30_tags() {
+        let list = |n: usize| {
+            let tags: Vec<_> = (1..=n).map(|i| format!("t{i}")).collect();
+            tags.join(", ")
+        };
+        let most = format!("{}, T1, t30", list(MAX_TAGS));
+        assert_eq!(parse_tags(&most).unwrap().len(), MAX_TAGS);
+        assert_eq!(split_tags(&most).unwrap().0.len(), MAX_TAGS);
+        let more = list(MAX_TAGS + 1);
+        assert_eq!(parse_tags(&more), Err(TextError::ManyTags));
+        assert_eq!(split_tags(&more), Err(TextError::ManyTags));
     }
 
     #[test]

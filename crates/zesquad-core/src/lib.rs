@@ -37,4 +37,4 @@ pub mod waylaid;
 
 pub use name::{CharacterName, NameError};
 pub use region::{Region, RegionError};
-pub use text::{MAX_TAG, SquadName, Tag, TextError, parse_tags, split_tags};
+pub use text::{MAX_TAG, MAX_TAGS, SquadName, Tag, TextError, parse_tags, split_tags};

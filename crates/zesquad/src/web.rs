@@ -37,7 +37,9 @@ use zesquad_core::sparkline::{Sparkline, sparkline};
 use zesquad_core::tags::{self, CharacterTag, Colour, TagGroup};
 use zesquad_core::theme::{self, Theme};
 use zesquad_core::time_of_day::{self, Zone};
-use zesquad_core::{CharacterName, MAX_TAG, Region, SquadName, Tag, parse_tags, split_tags};
+use zesquad_core::{
+    CharacterName, MAX_TAG, Region, SquadName, Tag, TextError, parse_tags, split_tags,
+};
 
 use crate::db;
 use crate::ranking::{self, Ranked};
@@ -2217,28 +2219,37 @@ async fn add_tags(
     Form(form): Form<TagsForm>,
 ) -> Result<Response> {
     let squad = &access.squad;
-    // The tags that are fine are added; the rest stay in the row's input to shorten.
-    let (tags, rejected) = split_tags(&form.tags);
-    db::add_tags(&state.db, &squad.id, path.id, &tags).await?;
-    let outcome = if rejected.is_empty() {
-        Outcome::default()
-    } else {
-        Outcome {
-            row_error: Some(RowError {
-                id: path.id,
-                field: "tags",
-                message: format!(
-                    "Not added: tags are at most {MAX_TAG} characters.{}",
-                    if tags.is_empty() {
-                        ""
-                    } else {
-                        " The others were."
-                    }
-                ),
-                input: rejected.join(", "),
-            }),
-            ..Outcome::default()
-        }
+    // The tags that are fine are added; the rest stay in the row's input to shorten. With more
+    // than the character can have, none are added and all of them stay.
+    let added = match split_tags(&form.tags) {
+        Ok((tags, rejected)) => db::add_tags(&state.db, &squad.id, path.id, &tags)
+            .await?
+            .then_some((tags, rejected)),
+        Err(_) => None,
+    };
+    let error = match added {
+        Some((_, rejected)) if rejected.is_empty() => None,
+        Some((tags, rejected)) => Some((
+            format!(
+                "Not added: tags are at most {MAX_TAG} characters.{}",
+                if tags.is_empty() {
+                    ""
+                } else {
+                    " The others were."
+                }
+            ),
+            rejected.join(", "),
+        )),
+        None => Some((format!("Not added: {}.", TextError::ManyTags), form.tags)),
+    };
+    let outcome = Outcome {
+        row_error: error.map(|(message, input)| RowError {
+            id: path.id,
+            field: "tags",
+            message,
+            input,
+        }),
+        ..Outcome::default()
     };
     respond(&state, htmx, &nav, access, &form.view, outcome).await
 }

@@ -456,6 +456,11 @@ of its line (race, class, faction), which link to the roster filtered by them. T
 the typed tags first and folds the automatic ones away below them, grouped by what they say
 (class, spec, race, faction, profession: `tags::TagGroup`), open while filtering by one.
 
+A character has at most 30 typed tags (`text::MAX_TAGS`). A form that would give it more adds
+none of them and is explained where it was filled in, with what was typed kept. Reading the form
+stops at the limit, and `db::insert_tags` counts inside the transaction. A character with more
+from before the limit keeps them and gets new ones once it's below.
+
 The roster can be sorted (`?sort=` level, name or last played; `zesquad_core::roster`) after
 filtering: numbers highest first, characters without one last, ties by name. Characters the
 Armory hasn't answered for (pending, not found, failed before ever answering) go after the
