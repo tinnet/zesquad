@@ -17,8 +17,9 @@
   <h2>Squads</h2>
   <ul>
     <li>Squads hold what people type in: a name, character names and tags. Character details come from the public Battle.net Armory.</li>
-    <li>A squad can post to a Discord channel. Then zesquad keeps that channel's webhook and sends it the names of characters who join and their new levels, nothing else.</li>
-    <li>A cookie (<code>zesquad_recent</code>) remembers which squads this browser opened, so the front page can list them. It never leaves your browser except to come back here.</li>
+    <li>zesquad keeps every version it has seen of a character's Armory details (such as level, gear, talents, guild and last login), and a picture of every new look. All of it is deleted once the Armory hasn't given the character's details for <strong>30 days</strong>: because it no longer has them, or because no squad here has the character any more, so zesquad stopped asking.</li>
+    <li>A squad can post to a Discord channel. Then zesquad keeps that channel's webhook and sends it the squad's name and its characters' news: who joins (level, race, class and guild), and new levels, gear, talents and professions, each with the character's picture and links to its page and the squad. Unless the squad is private, anyone in the channel can open those.</li>
+    <li>A cookie (<code>zesquad_recent</code>) remembers which squads this browser opened, so the Squads page can list them. It never leaves your browser except to come back here.</li>
   </ul>
 
   <h2>Guilds</h2>
@@ -27,7 +28,7 @@
   </ul>
 
   <h2>Nothing else</h2>
-  <p>If you pick a light or dark theme in the header, a cookie (<code>zesquad_theme</code>) remembers it. Picking Auto removes it.</p>
-  <p>No ads, no trackers, no analytics. The server's logs record requests (address, page, time) to keep it running. To slow down anyone hammering it, the server also counts logins, changes and newly opened guilds per address, in memory only, for an hour at most. zesquad is open source: <a href="https://github.com/tinnet/zesquad">github.com/tinnet/zesquad</a>.</p>
+  <p>If you pick a light or dark theme in the header, a cookie (<code>zesquad_theme</code>) remembers it. Picking Auto removes it. Two more remember the auction house you picked last (<code>zesquad_house</code>) and your browser's time zone (<code>zesquad_tz</code>), to show hours on your clock.{% if nav.password %} Another one (<code>zesquad_session</code>) remembers that you gave this site's password.{% endif %}</p>
+  <p>No ads, no trackers, no analytics. The server's logs record requests (address, page, time) to keep it running. To slow down anyone hammering it, the server also counts logins, changes and newly opened guilds per address, in memory only. zesquad is open source: <a href="https://github.com/tinnet/zesquad">github.com/tinnet/zesquad</a>.</p>
 </section>
 {% endblock %}

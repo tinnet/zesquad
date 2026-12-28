@@ -203,23 +203,25 @@ pub async fn end_session(state: &AppState, headers: &HeaderMap) -> anyhow::Resul
 #[derive(Debug, Clone, Default)]
 pub struct CurrentUser(pub Option<db::User>);
 
+/// Whose session the request carries, for pages drawn outside [`load`].
+pub async fn user(state: &AppState, headers: &HeaderMap) -> Option<db::User> {
+    state.login.as_ref()?;
+    let token = crate::auth::cookie(headers, COOKIE)?;
+    let session = db::session_user(&state.db, &hash(token)).await;
+    session.ok().flatten().map(|(user, _)| user)
+}
+
 /// Middleware: finds the session's user, and extends a session used in its second half.
 pub async fn load(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
-    let mut renewed = None;
+    let mut renew = None;
     let mut user = None;
     if let Some(login) = &state.login
         && let Some(token) = crate::auth::cookie(request.headers(), COOKIE)
     {
-        let token_hash = hash(token);
-        match db::session_user(&state.db, &token_hash).await {
+        match db::session_user(&state.db, &hash(token)).await {
             Ok(Some((found, expires))) => {
-                let now = db::now();
-                if expires - now < SESSION_DAYS * DAY / 2 {
-                    match db::extend_session(&state.db, &token_hash, now + SESSION_DAYS * DAY).await
-                    {
-                        Ok(()) => renewed = Some(session_cookie(login, token)),
-                        Err(e) => tracing::warn!("extending a session: {e:#}"),
-                    }
+                if expires - db::now() < SESSION_DAYS * DAY / 2 {
+                    renew = Some((login, token.to_owned()));
                 }
                 user = Some(found);
             }
@@ -229,8 +231,31 @@ pub async fn load(State(state): State<AppState>, mut request: Request, next: Nex
     }
     request.extensions_mut().insert(CurrentUser(user));
     let mut response = next.run(request).await;
-    if let Some(cookie) = renewed.and_then(|c| HeaderValue::from_str(&c).ok()) {
-        response.headers_mut().append(header::SET_COOKIE, cookie);
+    if let Some((login, token)) = renew
+        && may_renew(response.headers())
+    {
+        match db::extend_session(&state.db, &hash(&token), db::now() + SESSION_DAYS * DAY).await {
+            Ok(()) => {
+                if let Ok(cookie) = HeaderValue::from_str(&session_cookie(login, &token)) {
+                    response.headers_mut().append(header::SET_COOKIE, cookie);
+                }
+            }
+            Err(e) => tracing::warn!("extending a session: {e:#}"),
+        }
     }
     response
+}
+
+/// Whether an answer can carry the renewed session cookie. Not one that shared caches keep, as
+/// they'd hand the session to others, nor one that sets the cookie itself, by logging in or
+/// out. The next page renews it then.
+fn may_renew(answer: &HeaderMap) -> bool {
+    let public = answer
+        .get(header::CACHE_CONTROL)
+        .is_some_and(|v| v.as_bytes().starts_with(b"public"));
+    let sets_session = answer
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .any(|v| v.as_bytes().starts_with(COOKIE.as_bytes()));
+    !public && !sets_session
 }

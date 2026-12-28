@@ -38,7 +38,12 @@
     {%- else if access.allows(Action::Edit) %} Share this link with your squad: anyone who has it can see and edit the squad.
     {%- else %} Anyone with this link can look.
     {%- endif %}</p>
+  {%- if webhook_deleted() %}
+  <p class="error">This squad's news no longer reaches Discord: the webhook was deleted there. <a href="{{ roster.base() }}/settings#discord">Set up a new one or stop posting</a></p>
+  {%- endif %}
 </section>
 <script src="{{ crate::assets::base() }}/share.js" defer></script>
+<script src="{{ crate::assets::base() }}/roster.js" defer></script>
+<script src="{{ crate::assets::base() }}/keyboard.js" defer></script>
 {% include "roster.html" %}
 {% endblock %}

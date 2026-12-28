@@ -2,6 +2,57 @@
 
 What changed in each zesquad release. Versions are dates (CalVer).
 
+## 2026.12.27
+
+### Features
+
+- Back up the database with `zesquad backup`, also while it runs ([d349e45](https://github.com/tinnet/zesquad/commit/d349e45c4a8aadc2f9ed6ba00ce5c5fe81fdba71))
+
+### Fixes
+
+- **web**: Keep the character page as wide as the phone ([4666983](https://github.com/tinnet/zesquad/commit/4666983cae6b7d3d9a6ecde0437281f3d055484f))
+- **web**: Make the × that removes a tag easier to hit ([a7076b9](https://github.com/tinnet/zesquad/commit/a7076b95c70729d54cb080eef6652f800e37a3de))
+- **web**: Keep webhook tokens and squad links out of the logs ([8722f72](https://github.com/tinnet/zesquad/commit/8722f72c25c95a6ba288816d31688712b801a658))
+- **web**: Let nobody in with an invite link that was just reset ([48455a2](https://github.com/tinnet/zesquad/commit/48455a260be444dede135ccb3baca6504b88259b))
+- **web**: Limit a character to 30 tags ([20d607e](https://github.com/tinnet/zesquad/commit/20d607eb8eee91f29586c1c0f36379071c2ed322))
+- Leave invisible characters out of squad names and tags ([981c5e3](https://github.com/tinnet/zesquad/commit/981c5e3f3cdb8246bd0f8e620b7e20c2d2ae5fcf))
+- **web**: Show an item's icon on its link preview again after a failed download ([4de96fa](https://github.com/tinnet/zesquad/commit/4de96faaa0c6d6410dd2c89416cd094cd9ef6a70))
+- **web**: Stop other websites from logging you out or emptying your list of squads ([c680189](https://github.com/tinnet/zesquad/commit/c680189906c868dccf8334be35b8b2b1a1cc5e28))
+- **web**: Slow down made-up logins before they reach battle.net ([728b3d4](https://github.com/tinnet/zesquad/commit/728b3d49f17c6f07fe5668b45d7ec335e46b9aef))
+- **web**: Keep a renewed session off preview cards ([bbec55f](https://github.com/tinnet/zesquad/commit/bbec55f513eac17dd6cbe557d97aef24700f6e3a))
+- **web**: Come back to your account after logging in from an ended session ([1259605](https://github.com/tinnet/zesquad/commit/1259605d47aa9a35d1ae19b6b428e61cd89fab25))
+- **web**: Offer the login on error pages, and keep your theme there ([12237cb](https://github.com/tinnet/zesquad/commit/12237cb60e016057e50cdd04bdefa7407c17c1c3))
+- **db**: Keep everything in the database file when the server stops ([1397826](https://github.com/tinnet/zesquad/commit/13978268058a1a328b7d7b4cdefda4de804f5bc1))
+- **db**: Move the last changes over even if a connection is still open ([4ef8c18](https://github.com/tinnet/zesquad/commit/4ef8c18f9845c3b17bfe89dfa5805a90be6353cc))
+- Notice an unreadable database and restart lookups that crashed ([8a7a05e](https://github.com/tinnet/zesquad/commit/8a7a05e9fa69902414b6a0a0a5c5fd31255391da))
+- Keep auction sales right when a dump comes late or empty ([e8861e8](https://github.com/tinnet/zesquad/commit/e8861e859a791ef829b40ac0226ed79308c5abf6))
+- **web**: Keep days-old offers off the auction overview and rank it in time ([4a7aa6e](https://github.com/tinnet/zesquad/commit/4a7aa6e5102176d9bce7b5d15eadf5467e530d45))
+- **web**: Show the price a craft's profit comes from ([b0cceb9](https://github.com/tinnet/zesquad/commit/b0cceb92bada1b5cc34ed42fbd1b673260c9dfb5))
+- **web**: Say an unsold item has no wait, not "about inf days" ([f13b404](https://github.com/tinnet/zesquad/commit/f13b40494847dfd583c7cec8c76794a4dbdec748))
+- **web**: Compare a price's change only with one from about that long ago ([20e9fe6](https://github.com/tinnet/zesquad/commit/20e9fe66e5b9b28490c659873d95d63cdc9abf38))
+- **web**: Count the sale that sold an item out in its daily chart ([859a81f](https://github.com/tinnet/zesquad/commit/859a81fdf846fd6a2a38956641262cadfa6dc3ef))
+- **web**: Say so when a change fails, and send a form only once ([d0b30e0](https://github.com/tinnet/zesquad/commit/d0b30e076b6e7ffbaa3cc68e780ce03b747bc8a1))
+- **web**: Keep what you're doing on a squad page while it updates ([7799c3d](https://github.com/tinnet/zesquad/commit/7799c3d2f86cf93b00032acf4a1d6562ee098013))
+- **web**: Leave the keyboard where it was after a change ([9a7fd48](https://github.com/tinnet/zesquad/commit/9a7fd48c1cb99fbcfb3a861cff2f88a77a276fe3))
+- **web**: Go to the error when a discord webhook isn't taken ([cc8a9d8](https://github.com/tinnet/zesquad/commit/cc8a9d8ca1ace1a33238b4a7be4b26de1337b5bb))
+- **web**: Keep the search box filled on the way back ([1cb2339](https://github.com/tinnet/zesquad/commit/1cb23392a9ef8252b32433e16f28cc4f4f918a10))
+- **armory**: Keep a character's and a guild's data when the Armory answers 404 ([5e59629](https://github.com/tinnet/zesquad/commit/5e59629d32b7e5b276321a591098bb14ae534ea5))
+- **armory**: Look characters and guilds up again soon after Battle.net asks to wait ([c11c07d](https://github.com/tinnet/zesquad/commit/c11c07dc28f866368a52614b31f2cf5008948dd0))
+- **web**: Say how old a character's details are, not when they were last asked for ([fd67f8d](https://github.com/tinnet/zesquad/commit/fd67f8d66c4f3988607ba775791de6b1376a81c9))
+- Start fresh when a character is added again after a long break ([3ef91f8](https://github.com/tinnet/zesquad/commit/3ef91f8cfe3e8cc05f2eac941a75b2a9ce64a6c8))
+- Show the newest details when two lookups land in the same second ([29fca79](https://github.com/tinnet/zesquad/commit/29fca79e8f6d8800dc967b5c38a0f217bbf69507))
+- **web**: Tell the whole story on the privacy page ([3e423b4](https://github.com/tinnet/zesquad/commit/3e423b497606bcb1df4bc0fc083004389c0abbcc))
+- **armory**: Delete a character's data 30 days after the last answer ([1ca33e3](https://github.com/tinnet/zesquad/commit/1ca33e30c804255493e4718504b606194bfc0cb0))
+
+### Performance
+
+- **web**: Show item pages and search results faster ([225f5e5](https://github.com/tinnet/zesquad/commit/225f5e51991382839cd8d11801af5c8f0a1d4174))
+
+### Documentation
+
+- Leave the paragraph on limits as it was ([4b259c9](https://github.com/tinnet/zesquad/commit/4b259c995aa5404d6d3dfb8633197a74dc248384))
+- Say what Back does with a search next to the other scripts ([dbb23cb](https://github.com/tinnet/zesquad/commit/dbb23cbdab80ed36162139545908425348df794a))
+
 ## 2026.12.21
 
 ### Features

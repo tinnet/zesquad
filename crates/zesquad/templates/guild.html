@@ -34,10 +34,14 @@
 
 {%- match status %}
 {%- when Status::NotFound %}
+{%- if answered %}
+<p class="hint">Not on the Armory right now, so this is what it said before. It may have been disbanded.</p>
+{%- else %}
 <p class="empty">Not on the Armory: no guild is called that in {{ region.name() }}, or it was disbanded.</p>
 <p class="ways">Look for it in
   {%- for (name, href) in elsewhere() %}{% if !loop.first %}{% if loop.last %} or{% else %},{% endif %}{% endif %} <a href="{{ href }}">{{ name }}</a>{% endfor %},
   or go back to <a href="/squads">your squads</a>.</p>
+{%- endif %}
 {%- when Status::Pending %}
 {%- if !answered %}<p class="empty">Looking up the guild on the Armory…</p>{% endif %}
 {%- when Status::Failed %}

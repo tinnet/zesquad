@@ -12,7 +12,7 @@ use zesquad_core::discord;
 use zesquad_core::guild::{self, Slug};
 use zesquad_core::refresh::Status;
 
-use crate::armory::{Client, Lookup};
+use crate::armory::{Client, Lookup, RateLimited};
 use crate::db::{self, Fetched};
 use crate::discord::{Discord, Stale};
 
@@ -20,9 +20,14 @@ use crate::discord::{Discord, Stale};
 const TICK: Duration = Duration::from_secs(60);
 /// Guilds nobody opened for this long stop being refreshed.
 const GUILD_INTEREST: i64 = 7 * 86_400;
+/// How long a character's Armory data is kept after the Armory last gave it. Blizzard wants
+/// player data refreshed or deleted within 30 days, as the player may have asked for it to be
+/// erased (see "Keeping player data" in `docs/battlenet-api.md`).
+const DATA_LIFE: i64 = 30 * 86_400;
 /// How long the sync keeps checking for a character's new render (see `render_waits`).
 const RENDER_PATIENCE: i64 = 2 * 86_400;
-/// How long a join waits for a first fetch that keeps failing before it's posted as text.
+/// How long a join waits for a first fetch that keeps failing, or that Battle.net keeps asking
+/// us to put off, before it's posted as text.
 const JOIN_PATIENCE: i64 = 15 * 60;
 /// Pause between characters. With ~6 requests each this stays far below Battle.net's
 /// 100 requests per second, and a squad of 40 still refreshes in a few seconds.
@@ -41,13 +46,19 @@ pub struct Syncer {
 
 impl Syncer {
     /// Runs until the task is dropped.
-    pub async fn run(self) {
+    pub async fn run(self: Arc<Self>) {
         loop {
             if let Err(e) = db::forget_stale_cards(&self.db).await {
                 tracing::warn!("forgetting old Discord cards failed: {e:#}");
             }
             if let Err(e) = self.refresh_due().await {
                 tracing::warn!("armory refresh failed: {e:#}");
+            }
+            // After the refresh, so a server that was off for a month asks before it deletes.
+            match db::expire_armory(&self.db, db::now() - DATA_LIFE).await {
+                Ok(0) => {}
+                Ok(characters) => tracing::info!(characters, "deleted expired armory data"),
+                Err(e) => tracing::warn!("deleting expired armory data failed: {e:#}"),
             }
             if let Err(e) = self.announce_joins().await {
                 tracing::warn!("announcing joins failed: {e:#}");
@@ -63,24 +74,32 @@ impl Syncer {
     }
 
     /// Fetches every character that's due. Fails only on database errors; Battle.net errors
-    /// are stored per character instead.
+    /// are stored per character instead. When Battle.net asks us to slow down the round ends,
+    /// and whoever is left stays due for a later one.
     async fn refresh_due(&self) -> anyhow::Result<()> {
         let interval = i64::try_from(self.interval.as_secs()).unwrap_or(i64::MAX);
         let due = db::due(&self.db, db::now(), interval).await?;
         for (region, key) in &due {
-            self.refresh_one(*region, key).await?;
+            match self.refresh_one(*region, key).await {
+                Err(e) if e.is::<RateLimited>() => {
+                    tracing::debug!("armory refresh paused: {e}");
+                    break;
+                }
+                done => done?,
+            }
             tokio::time::sleep(PAUSE).await;
         }
         Ok(())
     }
 
-    /// Fetches one character, stores it, keeps its render and announces its news. The span
+    /// Fetches one character, stores it, keeps its render and announces its news. Fails with
+    /// [`RateLimited`], storing nothing, while Battle.net wants to be left alone. The span
     /// names only the region; a failed fetch's warning, in it, names the character.
     #[tracing::instrument(name = "armory refresh", skip(self, key))]
     async fn refresh_one(&self, region: Region, key: &str) -> anyhow::Result<()> {
         let before = db::armory_profile(&self.db, region, key).await?;
         let worn = db::worn_items(&self.db, region, key).await?;
-        let fetched = self.fetch(region, key).await;
+        let fetched = self.fetch(region, key).await?;
         if let Fetched::Failed(e) = &fetched {
             tracing::warn!(character = %key, %region, "armory fetch failed: {e}");
         }
@@ -180,14 +199,13 @@ impl Syncer {
     }
 
     /// Posts the characters that joined a squad, once their first fetch is done: a card when
-    /// the Armory knows them, the line of text when it doesn't (or keeps failing).
+    /// the Armory knows them, the line of text when it doesn't (or can't be asked for long).
     async fn announce_joins(&self) -> anyhow::Result<()> {
         let now = db::now();
         for join in db::pending_joins(&self.db).await? {
             let ready = match join.status {
                 Status::Found | Status::NotFound => true,
-                Status::Failed => now - join.added_at > JOIN_PATIENCE,
-                Status::Pending => false,
+                Status::Failed | Status::Pending => now - join.added_at > JOIN_PATIENCE,
             };
             if !ready {
                 continue;
@@ -217,39 +235,51 @@ impl Syncer {
         Ok(())
     }
 
-    /// Fetches every guild that's due and was viewed lately.
+    /// Fetches every guild that's due and was viewed lately, until Battle.net asks us to slow
+    /// down, like [`Self::refresh_due`].
     async fn refresh_guilds(&self) -> anyhow::Result<()> {
         let interval = i64::try_from(self.interval.as_secs()).unwrap_or(i64::MAX);
         let now = db::now();
         for (region, slug) in db::due_guilds(&self.db, now, interval, now - GUILD_INTEREST).await? {
-            async {
-                let fetched = self.fetch_guild(region, &slug).await;
+            let done = async {
+                let fetched = self.fetch_guild(region, &slug).await?;
                 if let Fetched::Failed(e) = &fetched {
                     tracing::warn!(guild = %slug, %region, "guild fetch failed: {e}");
                 }
                 db::store_guild(&self.db, region, &slug, fetched).await
             }
             .instrument(tracing::info_span!("guild refresh", %region))
-            .await?;
+            .await;
+            match done {
+                Err(e) if e.is::<RateLimited>() => {
+                    tracing::debug!("guild refresh paused: {e}");
+                    break;
+                }
+                done => done?,
+            }
             tokio::time::sleep(PAUSE).await;
         }
         Ok(())
     }
 
     /// The guild document decides whether the guild exists; a 404 on the roster leaves it out.
-    async fn fetch_guild(&self, region: Region, slug: &Slug) -> Fetched<guild::Endpoint> {
+    async fn fetch_guild(
+        &self,
+        region: Region,
+        slug: &Slug,
+    ) -> Result<Fetched<guild::Endpoint>, RateLimited> {
         let mut docs = Vec::new();
         for endpoint in guild::Endpoint::ALL {
             match self.client.guild(region, slug, endpoint).await {
                 Ok(Lookup::Found(doc)) => docs.push((endpoint, doc)),
                 Ok(Lookup::NotFound) if endpoint == guild::Endpoint::Guild => {
-                    return Fetched::NotFound;
+                    return Ok(Fetched::NotFound);
                 }
                 Ok(Lookup::NotFound) => {}
-                Err(e) => return Fetched::Failed(format!("{e:#}")),
+                Err(e) => return failed(e),
             }
         }
-        Fetched::Found(docs)
+        Ok(Fetched::Found(docs))
     }
 
     /// Tells every squad with this character and a Discord channel the news.
@@ -289,11 +319,11 @@ impl Syncer {
 
     /// The summary decides whether the character exists; the other endpoints are extras, so a
     /// 404 on one of them is skipped rather than failing the character.
-    async fn fetch(&self, region: Region, key: &str) -> Fetched {
+    async fn fetch(&self, region: Region, key: &str) -> Result<Fetched, RateLimited> {
         let summary = match self.client.character(region, key, Endpoint::Summary).await {
             Ok(Lookup::Found(doc)) => doc,
-            Ok(Lookup::NotFound) => return Fetched::NotFound,
-            Err(e) => return Fetched::Failed(format!("{e:#}")),
+            Ok(Lookup::NotFound) => return Ok(Fetched::NotFound),
+            Err(e) => return failed(e),
         };
         let mut docs = Vec::new();
         for endpoint in Endpoint::ALL {
@@ -303,10 +333,17 @@ impl Syncer {
             match self.client.character(region, key, endpoint).await {
                 Ok(Lookup::Found(doc)) => docs.push((endpoint, doc)),
                 Ok(Lookup::NotFound) => {}
-                Err(e) => return Fetched::Failed(format!("{e:#}")),
+                Err(e) => return failed(e),
             }
         }
         docs.push((Endpoint::Summary, summary));
-        Fetched::Found(docs)
+        Ok(Fetched::Found(docs))
     }
+}
+
+/// A fetch that broke off with `e`: failed, unless Battle.net only asked us to wait. That says
+/// nothing about the character or guild, so there's nothing to store.
+fn failed<E>(e: anyhow::Error) -> Result<Fetched<E>, RateLimited> {
+    e.downcast::<RateLimited>()
+        .map_or_else(|e| Ok(Fetched::Failed(format!("{e:#}"))), Err)
 }

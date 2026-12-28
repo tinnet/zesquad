@@ -125,7 +125,7 @@ impl Discord {
     }
 
     /// Discord's answer when it took the request, else an error. When the webhook was deleted in
-    /// Discord, squads stop posting to it, so their settings offer to set up a new one.
+    /// Discord, squads stop posting to it, and their pages say so.
     async fn accepted(
         &self,
         hook: &Webhook,

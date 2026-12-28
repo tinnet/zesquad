@@ -13,14 +13,31 @@ use zesquad::{Settings, armory};
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
-#[tokio::main]
-async fn main() -> ExitCode {
+/// How long work on other threads (a dump being compressed, a host name being looked up) may
+/// hold up the exit. Cut off, it's done again after the next start.
+const LAST_THREADS: Duration = Duration::from_secs(1);
+
+fn main() -> ExitCode {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(e) => {
+            eprintln!("zesquad: starting the async runtime: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let code = runtime.block_on(run_command());
+    runtime.shutdown_timeout(LAST_THREADS);
+    code
+}
+
+async fn run_command() -> ExitCode {
     // A missing .env is normal (containers use real environment variables).
     let _ = dotenvy::dotenv();
     let cli = Cli::parse();
     let result = match cli.command {
         Command::Serve(args) => serve(*args).await,
         Command::Healthcheck { listen } => return healthcheck(listen).await,
+        Command::Backup { file, database } => zesquad::db::backup(&database, &file).await,
         Command::Api {
             path,
             namespace,
