@@ -285,9 +285,11 @@ Blizzard's render host for the image, at 36 pixels shown at 18, and the game's q
 items without one. The roughly 7,600 items seen take about an hour. `/auctions` says how far it has got.
 
 When Battle.net answers 429, the client sends nothing more, for any page or task, until the
-`Retry-After` has passed (10 seconds when it doesn't say, at most an hour; `zesquad_core::retry`):
-the quota is per client. A round of item lookups that hits it just stops, without marking the item
-as failed.
+`Retry-After` has passed (10 seconds when it doesn't say, at most an hour;
+`zesquad_core::retry`): the quota is per client. A round of item lookups that hits it just stops,
+without marking the item as failed. So does a round of characters or guilds: the one it was at
+and those after it are left as they were, still due, and later rounds (at least one a minute) try
+again until Battle.net answers.
 
 A failed fetch is logged and stored in `auction_houses.error`, and tried again on the next
 check; the house's snapshots stay.
@@ -664,8 +666,8 @@ can't have webhooks, so it's a server channel or one of its threads (`?thread_id
 A hello is a line of text. A join waits for the character's first Armory fetch
 (`characters.announce_join`, posted by the sync after each round, or straight away when another
 squad already had the character fetched), so it can be an embed: "Name joined", "Level 26 Night
-Elf Rogue", the guild, the character in the corner, and a welcome in the footer. A character
-the Armory doesn't know, or whose fetch still fails after 15 minutes, gets the line of text
+Elf Rogue", the guild, the character in the corner, and a welcome in the footer. A character the
+Armory doesn't know, or that still couldn't be fetched after 15 minutes, gets the line of text
 instead, with the welcome in Discord's small print (`-# `); so does every join when Armory
 lookups are off.
 

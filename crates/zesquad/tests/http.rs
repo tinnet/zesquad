@@ -37,6 +37,8 @@ struct Fake {
     down: Arc<AtomicBool>,
     /// The known character and guild answer 404.
     gone: Arc<AtomicBool>,
+    /// Character and guild lookups answer 429 with `Retry-After: 1`.
+    limited: Arc<AtomicBool>,
     /// Auction dumps asked for, as `region/house[/commodities]`, with ` if-modified-since`
     /// for conditional requests.
     auction_requests: Arc<std::sync::Mutex<Vec<String>>>,
@@ -463,6 +465,9 @@ fn fake_character(
     if fake.down.load(Ordering::SeqCst) {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
+    if fake.limited.load(Ordering::SeqCst) {
+        return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "1")]).into_response();
+    }
     // The fake answers for every region; the known character is in EU only.
     let namespace = q.get("namespace").map_or("", String::as_str);
     let in_eu = match namespace {
@@ -784,6 +789,9 @@ async fn fake_guild(
     fake.guild_lookups.fetch_add(1, Ordering::SeqCst);
     if !authorised(&headers) {
         return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if fake.limited.load(Ordering::SeqCst) {
+        return (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "1")]).into_response();
     }
     let in_eu = q.get("namespace").map(String::as_str) == Some("profile-forever-eu");
     let fixture_name = match rest.split_once('/') {
@@ -1996,7 +2004,41 @@ async fn a_level_up_is_posted_after_the_armory_lost_a_character_for_a_while() {
     );
 }
 
+#[tokio::test]
+async fn a_join_is_posted_as_text_when_battle_net_keeps_asking_to_wait() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.fake.limited.store(true, Ordering::SeqCst);
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    app.lookups(1).await;
+    // A quarter of an hour later it still hasn't been looked up. Opening a guild wakes the sync.
+    sqlx::query("UPDATE characters SET added_at = added_at - 1000")
+        .execute(&app.db().await)
+        .await
+        .unwrap();
+    app.get(&format!("/g/eu/{GUILD}")).await;
+    let messages = app.discord_messages(2).await;
+    assert!(
+        messages[1].starts_with("**Aldric Thornwood** joined"),
+        "{messages:?}"
+    );
+}
+
 impl App {
+    /// Waits until the fake Armory was asked for characters `n` times.
+    async fn lookups(&self, n: usize) {
+        for _ in 0..100 {
+            if self.fake.lookups.load(Ordering::SeqCst) >= n {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("fewer than {n} character lookups");
+    }
+
     /// Refreshes a character and waits until its lookups are done and anything they'd post
     /// would have been posted.
     async fn refresh_quietly(&self, squad: &str, member: &str) {
@@ -2946,6 +2988,33 @@ async fn armory_details_stay_when_the_armory_no_longer_finds_a_character() {
     }
     assert!(!character.contains("updated "), "{character}");
     assert_eq!(og_image(&character), card, "the same preview card");
+}
+
+#[tokio::test]
+async fn a_429_leaves_characters_for_a_later_round() {
+    let app = app(true).await;
+    let squad = app.squad("Raiders").await;
+    app.fake.limited.store(true, Ordering::SeqCst);
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    app.lookups(1).await;
+    app.fake.limited.store(false, Ordering::SeqCst);
+
+    // Nothing was refused but the time: it's still being looked up, and once the second asked
+    // for has passed the next round has it. Refreshing another character starts a round.
+    app.add(&squad, "Brena-Ashvale", "").await;
+    let (_, page) = app.get(&squad).await;
+    let other = member_id(&page, 1);
+    for _ in 0..100 {
+        let (_, page) = app.get(&squad).await;
+        assert!(!page.contains("Couldn't reach the Armory"), "{page}");
+        if page.contains("Level 26") {
+            return;
+        }
+        app.post(&format!("{squad}/characters/{other}/refresh"), &[])
+            .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("never looked up again");
 }
 
 #[tokio::test]
@@ -10217,6 +10286,37 @@ async fn a_guild_the_armory_no_longer_finds_keeps_its_roster() {
     );
     assert_eq!(og_image(&page), card, "the same preview card");
     app.card(&card).await;
+}
+
+#[tokio::test]
+async fn a_429_leaves_guilds_for_a_later_round() {
+    let app = app(true).await;
+    let path = format!("/g/eu/{GUILD}");
+    app.fake.limited.store(true, Ordering::SeqCst);
+    app.get(&path).await;
+    for _ in 0..100 {
+        if app.fake.guild_lookups.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    app.fake.limited.store(false, Ordering::SeqCst);
+
+    // Still being looked up until the second asked for has passed; a refresh starts a round.
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Brena-Ashvale", "").await;
+    let member = member_id(&app.get(&squad).await.1, 0);
+    for _ in 0..100 {
+        let (_, page) = app.get(&path).await;
+        assert!(!page.contains("Couldn't reach the Armory"), "{page}");
+        if page.contains("Brannoc") {
+            return;
+        }
+        app.post(&format!("{squad}/characters/{member}/refresh"), &[])
+            .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("never looked up again");
 }
 
 #[tokio::test]
