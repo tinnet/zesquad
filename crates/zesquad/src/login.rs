@@ -203,6 +203,14 @@ pub async fn end_session(state: &AppState, headers: &HeaderMap) -> anyhow::Resul
 #[derive(Debug, Clone, Default)]
 pub struct CurrentUser(pub Option<db::User>);
 
+/// Whose session the request carries, for pages drawn outside [`load`].
+pub async fn user(state: &AppState, headers: &HeaderMap) -> Option<db::User> {
+    state.login.as_ref()?;
+    let token = crate::auth::cookie(headers, COOKIE)?;
+    let session = db::session_user(&state.db, &hash(token)).await;
+    session.ok().flatten().map(|(user, _)| user)
+}
+
 /// Middleware: finds the session's user, and extends a session used in its second half.
 pub async fn load(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     let mut renew = None;
