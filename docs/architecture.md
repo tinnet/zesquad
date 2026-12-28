@@ -691,7 +691,8 @@ it on; the squad page keeps only the view link (left out for a private squad, wh
 a 404 to anyone else). Opening it logged
 out sends you to log in and back; logged in, it asks "Join *squad*?" with one button. Only the
 POST joins, so a chat app previewing the link can't join anyone. The owner can **Reset** the
-token; the old link stops working, and members who joined with it stay.
+token; the old link stops working at once, even for someone joining in that moment (`db::join`
+takes the token, not the squad), and members who joined with it stay.
 
 The owner picks who can see the squad on its settings page: **Only members** (`private`), **Anyone
 with the link** (`unlisted`) or **Everyone** (`public`); `open` isn't offered. A private squad's

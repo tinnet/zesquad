@@ -1967,8 +1967,9 @@ async fn join(
     let Some(user) = &nav.user else {
         return Ok(login_first(&state, &nav));
     };
-    db::join(&state.db, &squad.id, user.id).await?;
-    tracing::info!(user = user.id, "joined a squad");
+    if db::join(&state.db, &token, user.id).await? {
+        tracing::info!(user = user.id, "joined a squad");
+    }
     Ok(Redirect::to(&squad_path(&squad.id)).into_response())
 }
 
