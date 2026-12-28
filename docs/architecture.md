@@ -535,6 +535,9 @@ both, and so do open Details when only tags changed. `static/keyboard.js` puts t
 where it was after either, or beside what's gone; each row's id (`member-<id>`, and
 `colour-<tag>` on the settings page) tells it which row that was.
 
+On every page with a search box, Back to an earlier search brings back what was typed
+(`static/search-back.js`).
+
 Static files are served under `/static/<version>/` with a one-year cache in release builds, so a
 new version is never stuck behind old CSS.
 

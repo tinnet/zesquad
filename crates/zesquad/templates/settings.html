@@ -130,12 +130,15 @@
   <form method="post" action="{{ base }}/discord" class="row">
     <label class="grow">
       <span class="visually-hidden">Discord webhook URL</span>
-      <input name="webhook" type="url" placeholder="https://discord.com/api/webhooks/…" required autocomplete="off">
+      {#- After an error the browser goes to it, far down the page. The URL is a secret, so it
+          isn't put back. #}
+      <input name="webhook" type="url" placeholder="https://discord.com/api/webhooks/…" required autocomplete="off"
+        {%- if discord_error.is_some() %} aria-invalid="true" aria-describedby="discord-error" autofocus{% endif %}>
     </label>
     <button type="submit">Start posting</button>
   </form>
   {%- endif %}
-  {% if let Some(error) = discord_error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+  {% if let Some(error) = discord_error %}<p class="error" role="alert" id="discord-error">{{ error }}</p>{% endif %}
   {%- endif %}
 
   {%- if access.allows(Action::Own) %}

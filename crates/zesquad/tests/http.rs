@@ -1018,14 +1018,14 @@ async fn health_version_and_static_files() {
         .unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(r.headers()[header::CONTENT_TYPE], "text/css");
-    // Every script the page asks for is there, the one that says a change failed and the one
-    // that sends a form once among them.
+    // Every script the page asks for is there, among them the ones that say a change failed,
+    // send a form once and fill the search box on the way back.
     let scripts: Vec<&str> = page
         .split("<script src=\"")
         .skip(1)
         .filter_map(|s| s.split('"').next())
         .collect();
-    for name in ["/slow-down.js", "/send-once.js"] {
+    for name in ["/slow-down.js", "/send-once.js", "/search-back.js"] {
         assert!(scripts.iter().any(|s| s.ends_with(name)), "{scripts:?}");
     }
     for script in scripts {
@@ -2762,8 +2762,20 @@ async fn only_working_discord_webhooks_are_kept() {
         let page = r.text().await.unwrap();
         assert!(page.contains(says), "{url}: {page}");
         assert!(page.contains("Post to Discord"), "{page}");
+        // The browser goes to the field, with the error under it; the URL may be a secret.
+        let field = page.split("<input name=\"webhook\"").nth(1).unwrap();
+        let field = field.split('>').next().unwrap();
+        assert!(field.ends_with(" autofocus"), "{field}");
+        assert!(
+            field.contains("aria-describedby=\"discord-error\""),
+            "{field}"
+        );
+        assert!(page.contains("id=\"discord-error\""), "{page}");
+        assert!(!page.contains(url), "{page}");
     }
     assert_eq!(app.fake.discord_messages(), Vec::<String>::new());
+    let (_, page) = app.get(&format!("{squad}/settings")).await;
+    assert!(!page.contains(" autofocus"), "only after an error: {page}");
 }
 
 #[tokio::test]
