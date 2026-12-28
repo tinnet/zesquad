@@ -611,7 +611,10 @@ pub struct MemberView {
     pub has_profile: bool,
     pub class_key: String,
     pub last_login: Option<String>,
+    /// When the Armory was last asked, whatever came of it.
     pub checked: Option<String>,
+    /// How old the details shown are: when the Armory sent them.
+    pub updated: Option<String>,
     /// The page of the character's guild, when it has one and lookups are on.
     pub guild_link: Option<String>,
     /// The character's page on Blizzard's Armory, while the Armory knows it.
@@ -657,6 +660,7 @@ impl MemberView {
             class_key: profile.class_key(),
             last_login: profile.last_login_ms.map(|ms| ago(now - ms / 1000)),
             checked: m.fetched_at.map(|t| ago(now - t)),
+            updated: m.answered_at.map(|t| ago(now - t)),
             name,
             surname,
             profile,
@@ -704,14 +708,6 @@ impl MemberView {
     #[must_use]
     pub fn renamable(&self) -> bool {
         self.unresolved() || self.status == Status::NotFound
-    }
-
-    /// When the Armory details shown were last confirmed; a 404 confirms nothing.
-    #[must_use]
-    pub fn updated(&self) -> Option<&str> {
-        self.checked
-            .as_deref()
-            .filter(|_| self.has_profile && self.status != Status::NotFound)
     }
 
     /// What the roster sorts this character by; `added` is its place in the squad.
@@ -1540,6 +1536,7 @@ fn example_roster() -> Roster {
                 .collect(),
             status: Status::Found,
             fetched_at: Some(now),
+            answered_at: Some(now),
             armory: db::Armory {
                 profile: Arc::new(profile),
                 answered: true,
@@ -2541,9 +2538,9 @@ impl CharacterPage {
     }
 
     /// "played 1 day ago · updated 3 minutes ago": when the character last played and when the
-    /// Armory last answered for it; empty with neither.
+    /// Armory last sent its details; empty with neither.
     fn freshness(&self) -> String {
-        let updated = self.m.updated().map(|updated| format!("updated {updated}"));
+        let updated = self.m.updated.as_ref().map(|t| format!("updated {t}"));
         self.m
             .last_login
             .as_ref()
