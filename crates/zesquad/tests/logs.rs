@@ -157,7 +157,11 @@ async fn squad_links_and_webhook_tokens_stay_out_of_the_logs() {
 
 #[tokio::test]
 async fn errors_from_discord_name_no_webhook_token() {
-    let discord = discord::Discord::new(discord_down()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let db = db::open(&dir.path().join("zesquad.db"), Region::Eu)
+        .await
+        .unwrap();
+    let discord = discord::Discord::new(discord_down(), db).unwrap();
     let hook = Webhook::parse(&webhook_url()).unwrap();
     let message = hello("Raiders", None).into();
     let posting = discord.post(&hook, &message).await.unwrap_err();

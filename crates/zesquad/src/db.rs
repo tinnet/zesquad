@@ -177,6 +177,10 @@ pub struct Squad {
     pub region: Region,
     /// The Discord webhook's path, as stored; see [`Squad::webhook`].
     discord_webhook: Option<String>,
+    /// When its webhook turned out to be deleted in Discord, until someone sets up another or
+    /// stops posting.
+    #[sqlx(rename = "discord_webhook_deleted_at")]
+    pub webhook_deleted_at: Option<i64>,
     #[sqlx(try_from = "String")]
     pub visibility: Visibility,
     /// The secret in its `/join/<token>` link; `None` for squads nobody owns yet.
@@ -204,11 +208,32 @@ pub async fn set_webhook(
     squad_id: &str,
     webhook: Option<&Webhook>,
 ) -> anyhow::Result<()> {
-    sqlx::query("UPDATE squads SET discord_webhook = ? WHERE id = ?")
-        .bind(webhook.map(Webhook::path))
-        .bind(squad_id)
-        .execute(db)
-        .await?;
+    sqlx::query(
+        "UPDATE squads SET discord_webhook = ?, discord_webhook_deleted_at = NULL WHERE id = ?",
+    )
+    .bind(webhook.map(Webhook::path))
+    .bind(squad_id)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Stops posting to a webhook that was deleted in Discord, for every squad that does, and
+/// keeps when, so their pages can say so. One set in its place meanwhile stays.
+///
+/// # Errors
+///
+/// On database errors.
+#[tracing::instrument(skip_all)]
+pub async fn forget_webhook(db: &SqlitePool, webhook: &Webhook) -> anyhow::Result<()> {
+    sqlx::query(
+        "UPDATE squads SET discord_webhook = NULL, discord_webhook_deleted_at = ?
+         WHERE discord_webhook = ?",
+    )
+    .bind(now())
+    .bind(webhook.path())
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -787,7 +812,8 @@ fn invite_token() -> String {
 #[tracing::instrument(skip_all)]
 pub async fn squad(db: &SqlitePool, id: &str) -> anyhow::Result<Option<Squad>> {
     Ok(sqlx::query_as(
-        "SELECT id, name, region, discord_webhook, visibility, invite_token
+        "SELECT id, name, region, discord_webhook, discord_webhook_deleted_at, visibility,
+                invite_token
              FROM squads WHERE id = ?",
     )
     .bind(id)
@@ -803,7 +829,8 @@ pub async fn squad(db: &SqlitePool, id: &str) -> anyhow::Result<Option<Squad>> {
 #[tracing::instrument(skip_all)]
 pub async fn squad_by_invite(db: &SqlitePool, token: &str) -> anyhow::Result<Option<Squad>> {
     Ok(sqlx::query_as(
-        "SELECT id, name, region, discord_webhook, visibility, invite_token
+        "SELECT id, name, region, discord_webhook, discord_webhook_deleted_at, visibility,
+                invite_token
          FROM squads WHERE invite_token = ?",
     )
     .bind(token)

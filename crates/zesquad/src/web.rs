@@ -1056,6 +1056,11 @@ impl SquadPage {
         self.access.squad.visibility != Visibility::Private
     }
 
+    /// The squad's Discord channel gets no news any more, and you're someone who can fix that.
+    fn webhook_deleted(&self) -> bool {
+        self.access.allows(Action::Configure) && self.access.squad.webhook_deleted_at.is_some()
+    }
+
     /// Whether the settings page has anything for you.
     fn shows_settings(&self) -> bool {
         has_settings(&self.access)
@@ -1151,6 +1156,12 @@ impl SettingsPage {
     /// The end of the squad's Discord webhook id, to recognise it by; never the token.
     fn webhook_hint(&self) -> Option<String> {
         self.access.squad.webhook().map(|hook| hook.hint())
+    }
+
+    /// When posting stopped because the webhook was deleted in Discord, as "3 days ago".
+    fn webhook_deleted(&self) -> Option<String> {
+        let at = self.access.squad.webhook_deleted_at?;
+        Some(ago(db::now() - at))
     }
 }
 

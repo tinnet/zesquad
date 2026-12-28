@@ -134,7 +134,7 @@ pub async fn start(
         .then(|| settings.discord.render_url.clone());
     let db = db::open(&settings.database, settings.default_region).await?;
     let wake = Arc::new(Notify::new());
-    let discord = Arc::new(discord::Discord::new(settings.discord)?);
+    let discord = Arc::new(discord::Discord::new(settings.discord, db.clone())?);
 
     let mut syncs = Vec::new();
     let mut auctions_enabled = false;

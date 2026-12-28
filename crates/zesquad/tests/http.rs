@@ -57,6 +57,12 @@ struct Fake {
     professions: Arc<std::sync::Mutex<std::collections::HashMap<String, (u64, u64)>>>,
     /// Messages posted to the fake Discord: the webhook path (with query) and the JSON body.
     discord: Arc<std::sync::Mutex<Vec<(String, serde_json::Value)>>>,
+    /// Posts to Discord wait while a test holds this for writing.
+    discord_gate: Arc<tokio::sync::RwLock<()>>,
+    /// Posts to Discord answer 404 with this error code; 0 takes them.
+    discord_error: Arc<AtomicU64>,
+    /// Posts to Discord refused.
+    discord_refused: Arc<AtomicUsize>,
     /// The picture uploaded with each of those messages, if any.
     discord_pictures: Arc<std::sync::Mutex<Vec<Option<Vec<u8>>>>>,
     /// The known character is a hunter, with the fixture's pets.
@@ -100,6 +106,9 @@ fn authorised(headers: &HeaderMap) -> bool {
 
 /// A webhook id the fake Discord says is gone (404), like a deleted webhook.
 const DELETED_WEBHOOK: &str = "404404404404404404";
+/// Discord's error codes for a webhook, and for a channel or thread, that doesn't exist.
+const UNKNOWN_WEBHOOK: u64 = 10015;
+const UNKNOWN_CHANNEL: u64 = 10003;
 
 /// Discord's webhook endpoint: takes JSON messages, or a picture and the JSON as multipart
 /// form data, except on the deleted webhook.
@@ -130,12 +139,15 @@ async fn fake_discord(
         }
         None => (serde_json::from_slice(&raw).unwrap(), None),
     };
-    if id == DELETED_WEBHOOK {
-        return (
-            StatusCode::NOT_FOUND,
-            r#"{"message":"Unknown Webhook","code":10015}"#,
-        )
-            .into_response();
+    let _open = fake.discord_gate.read().await;
+    let error = match fake.discord_error.load(Ordering::SeqCst) {
+        0 if id == DELETED_WEBHOOK => UNKNOWN_WEBHOOK,
+        error => error,
+    };
+    if error != 0 {
+        fake.discord_refused.fetch_add(1, Ordering::SeqCst);
+        let body = serde_json::json!({ "message": "Unknown", "code": error });
+        return (StatusCode::NOT_FOUND, axum::Json(body)).into_response();
     }
     let path = format!("/api/webhooks/{id}/{token}?{}", query.unwrap_or_default());
     let mut posts = fake.discord.lock().unwrap();
@@ -3021,6 +3033,126 @@ async fn profession_ranks_are_posted() {
         app.discord_messages(5).await[4],
         "Aldric Thornwood mastered Skinning"
     );
+}
+
+#[tokio::test]
+async fn a_webhook_deleted_in_discord_is_dropped() {
+    let app = app(false).await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    let first = app.squad("Raiders").await;
+    let second = app.squad("Thursday raiders").await;
+    for squad in [&first, &second] {
+        app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+            .await;
+    }
+
+    // Someone deletes it in Discord. While a post to it is on its way, the first squad gets
+    // another webhook.
+    app.fake
+        .discord_error
+        .store(UNKNOWN_WEBHOOK, Ordering::SeqCst);
+    let on_its_way = app.fake.discord_gate.write().await;
+    app.add(&first, "Brena-Ashvale", "").await;
+    let other = zesquad_core::discord::Webhook::parse(
+        "https://discord.com/api/webhooks/223456789012344321/other-Token_abc",
+    )
+    .unwrap();
+    let id = first.strip_prefix("/s/").unwrap();
+    zesquad::db::set_webhook(&app.db().await, id, Some(&other))
+        .await
+        .unwrap();
+    drop(on_its_way);
+
+    // Whoever still posts to the deleted one is told, and can set up a new one; the new one
+    // stays.
+    let gone = "the webhook was deleted";
+    let page = app.wait_for(&format!("{second}/settings"), gone).await;
+    assert!(
+        page.contains("Post to Discord") && !page.contains("Posting to Discord"),
+        "{page}"
+    );
+    let (_, page) = app.get(&second).await;
+    assert!(page.contains(gone), "{page}");
+    let (_, page) = app.get(&format!("{first}/settings")).await;
+    assert!(
+        page.contains("Posting to Discord") && page.contains("…4321"),
+        "{page}"
+    );
+    let (_, page) = app.get(&first).await;
+    assert!(!page.contains(gone), "{page}");
+
+    // It's said until someone sets up another webhook, or doesn't want one.
+    let says_so = async |squad: &str| {
+        let (_, page) = app.get(squad).await;
+        let (_, settings) = app.get(&format!("{squad}/settings")).await;
+        assert_eq!(page.contains(gone), settings.contains(gone));
+        page.contains(gone)
+    };
+    app.fake.discord_error.store(0, Ordering::SeqCst);
+    app.post(&format!("{second}/discord"), &[("webhook", url.as_str())])
+        .await;
+    assert!(!says_so(&second).await);
+    let hook = zesquad_core::discord::Webhook::parse(&url).unwrap();
+    zesquad::db::forget_webhook(&app.db().await, &hook)
+        .await
+        .unwrap();
+    assert!(says_so(&second).await);
+    app.post(&format!("{second}/discord/delete"), &[]).await;
+    assert!(!says_so(&second).await);
+}
+
+#[tokio::test]
+async fn only_who_can_fix_it_hears_that_the_webhook_was_deleted() {
+    let app = app_with_login(None).await;
+    let owner = log_in_as(&app, GOOD_CODE, "/").await;
+    let friend = log_in_as(&app, FRIEND_CODE, "/").await;
+    let squad = app.squad_as(&owner, "Thursday raiders").await;
+    let settings = format!("{squad}/settings");
+    let invite = invite_path(&app.page_as(&owner, &settings).await.1);
+    app.post_as(&friend, &invite, &[]).await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    let form = [("webhook", url.as_str())];
+    app.post_as(&owner, &format!("{squad}/discord"), &form)
+        .await;
+    let hook = zesquad_core::discord::Webhook::parse(&url).unwrap();
+    zesquad::db::forget_webhook(&app.db().await, &hook)
+        .await
+        .unwrap();
+
+    let gone = "the webhook was deleted";
+    for page in [&squad, &settings] {
+        assert!(app.page_as(&owner, page).await.1.contains(gone));
+        assert!(!app.page_as(&friend, page).await.1.contains(gone));
+    }
+    assert!(!app.get(&squad).await.1.contains(gone));
+}
+
+#[tokio::test]
+async fn a_thread_deleted_in_discord_leaves_the_webhook() {
+    let app = app(false).await;
+    let squad = app.squad("Raiders").await;
+    let url = format!(
+        "https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}?thread_id={WEBHOOK_ID}"
+    );
+    app.post(&format!("{squad}/discord"), &[("webhook", url.as_str())])
+        .await;
+    app.fake
+        .discord_error
+        .store(UNKNOWN_CHANNEL, Ordering::SeqCst);
+    app.add(&squad, "Brena-Ashvale", "").await;
+    for _ in 0..100 {
+        if app.fake.discord_refused.load(Ordering::SeqCst) > 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(app.fake.discord_refused.load(Ordering::SeqCst), 1);
+    // The next post is tried again.
+    app.fake.discord_error.store(0, Ordering::SeqCst);
+    app.add(&squad, "Corin-Ashvale", "").await;
+    assert!(app.discord_messages(2).await[1].contains("Corin Ashvale"));
+    let (_, page) = app.get(&format!("{squad}/settings")).await;
+    assert!(page.contains("Posting to Discord"), "{page}");
 }
 
 #[tokio::test]
