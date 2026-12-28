@@ -683,8 +683,9 @@ webhook's path is kept in `squads.discord_webhook`, and pages only ever show the
 since the token is a secret. Setting one up posts a hello and waits for it, so a wrong or
 deleted webhook is refused on the spot; later posts go in the background and a failure is only
 logged, without the token. When Discord answers that the webhook no longer exists (404 with its
-code 10015; a deleted thread or message has another), it's dropped from the squads posting there,
-and their settings offer to set up a new one. Messages turn mentions off (`allowed_mentions`) and escape Markdown, so names can't
+code 10015; a deleted thread or message has another), it's dropped from the squads posting there
+and `squads.discord_webhook_deleted_at` keeps when. The squad's page and settings say so to whoever
+may change it, until they set up a new one or say they don't want to post any more. Messages turn mentions off (`allowed_mentions`) and escape Markdown, so names can't
 ping anyone or add links, and they link the squad when `ZESQUAD_PUBLIC_URL` is set. Group DMs
 can't have webhooks, so it's a server channel or one of its threads (`?thread_id=`).
 

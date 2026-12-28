@@ -3063,16 +3063,68 @@ async fn a_webhook_deleted_in_discord_is_dropped() {
         .unwrap();
     drop(on_its_way);
 
-    // Whoever still posts to the deleted one can set up a new one; the new one stays.
-    let page = app
-        .wait_for(&format!("{second}/settings"), "Post to Discord")
-        .await;
-    assert!(!page.contains("Posting to Discord"), "{page}");
+    // Whoever still posts to the deleted one is told, and can set up a new one; the new one
+    // stays.
+    let gone = "the webhook was deleted";
+    let page = app.wait_for(&format!("{second}/settings"), gone).await;
+    assert!(
+        page.contains("Post to Discord") && !page.contains("Posting to Discord"),
+        "{page}"
+    );
+    let (_, page) = app.get(&second).await;
+    assert!(page.contains(gone), "{page}");
     let (_, page) = app.get(&format!("{first}/settings")).await;
     assert!(
         page.contains("Posting to Discord") && page.contains("…4321"),
         "{page}"
     );
+    let (_, page) = app.get(&first).await;
+    assert!(!page.contains(gone), "{page}");
+
+    // It's said until someone sets up another webhook, or doesn't want one.
+    let says_so = async |squad: &str| {
+        let (_, page) = app.get(squad).await;
+        let (_, settings) = app.get(&format!("{squad}/settings")).await;
+        assert_eq!(page.contains(gone), settings.contains(gone));
+        page.contains(gone)
+    };
+    app.fake.discord_error.store(0, Ordering::SeqCst);
+    app.post(&format!("{second}/discord"), &[("webhook", url.as_str())])
+        .await;
+    assert!(!says_so(&second).await);
+    let hook = zesquad_core::discord::Webhook::parse(&url).unwrap();
+    zesquad::db::forget_webhook(&app.db().await, &hook)
+        .await
+        .unwrap();
+    assert!(says_so(&second).await);
+    app.post(&format!("{second}/discord/delete"), &[]).await;
+    assert!(!says_so(&second).await);
+}
+
+#[tokio::test]
+async fn only_who_can_fix_it_hears_that_the_webhook_was_deleted() {
+    let app = app_with_login(None).await;
+    let owner = log_in_as(&app, GOOD_CODE, "/").await;
+    let friend = log_in_as(&app, FRIEND_CODE, "/").await;
+    let squad = app.squad_as(&owner, "Thursday raiders").await;
+    let settings = format!("{squad}/settings");
+    let invite = invite_path(&app.page_as(&owner, &settings).await.1);
+    app.post_as(&friend, &invite, &[]).await;
+    let url = format!("https://discord.com/api/webhooks/{WEBHOOK_ID}/{WEBHOOK_TOKEN}");
+    let form = [("webhook", url.as_str())];
+    app.post_as(&owner, &format!("{squad}/discord"), &form)
+        .await;
+    let hook = zesquad_core::discord::Webhook::parse(&url).unwrap();
+    zesquad::db::forget_webhook(&app.db().await, &hook)
+        .await
+        .unwrap();
+
+    let gone = "the webhook was deleted";
+    for page in [&squad, &settings] {
+        assert!(app.page_as(&owner, page).await.1.contains(gone));
+        assert!(!app.page_as(&friend, page).await.1.contains(gone));
+    }
+    assert!(!app.get(&squad).await.1.contains(gone));
 }
 
 #[tokio::test]
