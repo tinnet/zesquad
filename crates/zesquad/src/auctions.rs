@@ -53,6 +53,8 @@ impl AuctionSync {
             if let Err(e) = self.learn_items().await {
                 tracing::warn!("storing item details failed: {e:#}");
             }
+            // Again if that brought vendor prices, so the next visitor needn't wait for it.
+            self.rank().await;
             if let Err(e) = self.learn_icons().await {
                 tracing::warn!("storing item icons failed: {e:#}");
             }

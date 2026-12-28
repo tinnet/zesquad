@@ -4021,17 +4021,22 @@ pub async fn vendor_prices(db: &SqlitePool) -> anyhow::Result<HashMap<u32, u64>>
     Ok(rows.into_iter().map(|(id, p)| (id, uint(p))).collect())
 }
 
-/// When item details (and so vendor prices) were last stored; `None` before any were.
+/// When vendor prices were last stored and how many were then, as a round of lookups stores its
+/// items one by one under one time; `None` before any were. Items without a price don't count.
 ///
 /// # Errors
 ///
 /// On database errors.
 #[tracing::instrument(skip_all)]
-pub async fn items_changed_at(db: &SqlitePool) -> anyhow::Result<Option<i64>> {
-    let (at,): (Option<i64>,) = sqlx::query_as("SELECT MAX(fetched_at) FROM items")
-        .fetch_one(db)
-        .await?;
-    Ok(at)
+pub async fn vendor_prices_changed(db: &SqlitePool) -> anyhow::Result<Option<(i64, i64)>> {
+    // Read off the index on `fetched_at` from its end, so only the latest items are looked at.
+    Ok(sqlx::query_as(
+        "SELECT fetched_at, COUNT(*) FROM items
+         WHERE sell_price IS NOT NULL AND fetched_at IS NOT NULL
+         GROUP BY fetched_at ORDER BY fetched_at DESC LIMIT 1",
+    )
+    .fetch_optional(db)
+    .await?)
 }
 
 /// The last finished day condensed for a house (days since the epoch, UTC), if any.

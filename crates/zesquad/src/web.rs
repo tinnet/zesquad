@@ -5168,9 +5168,23 @@ async fn overview(
         .into_iter()
         .map(|f| (f.id, f))
         .collect();
-    let mut latest = None;
-    for house in auctions::followed().filter(|h| h.region == region && scope.contains(*h)) {
-        latest = latest.max(db::latest_snapshot_at(db, region, house.id).await?);
+    let mut latest_at = Vec::new();
+    for house in auctions::followed().filter(|h| h.region == region) {
+        latest_at.push((house, db::latest_snapshot_at(db, region, house.id).await?));
+    }
+    let newest = latest_at.iter().filter_map(|&(_, at)| at).max();
+    latest_at.retain(|&(house, _)| scope.contains(house));
+    let latest = latest_at.iter().filter_map(|&(_, at)| at).max();
+    let mut fresh = freshness(latest, ranked.last_day, now);
+    for (house, at) in latest_at {
+        if let Some(at) = at.filter(|&at| newest.is_some_and(|n| at < n - ranking::MAX_BEHIND)) {
+            let _ = write!(
+                fresh,
+                " {} is left out: its latest snapshot is from {}.",
+                house.label(),
+                ago(now - at)
+            );
+        }
     }
     let mut lists_for = remembered.filter(|h| h.region == region && scope.contains(*h));
     let picked = lists_for.is_some();
@@ -5184,7 +5198,7 @@ async fn overview(
     Ok(Overview {
         sections: auction_pages::sections(auction_pages::Section::Overview, region, scope),
         filters: scope_filters("/auctions", region, scope),
-        fresh: freshness(latest, ranked.last_day, now),
+        fresh,
         moves,
         lists,
     })
