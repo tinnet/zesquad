@@ -2991,7 +2991,7 @@ pub async fn price_series(
 
 /// A reading's row: time, median, lowest and highest median (`None` for a day condensed
 /// before its lowest was kept), lowest listing, units on sale, units sold (`None` when not
-/// compared).
+/// compared, or for a snapshot, whose sales are read on their own).
 type ReadingRow = (i64, i64, Option<i64>, Option<i64>, i64, i64, Option<i64>);
 
 /// One item's prices and sales in a house since `since`, for its chart.
@@ -3077,12 +3077,10 @@ pub async fn item_history(
     if let Some(from) = first_snapshot {
         let rows: Vec<ReadingRow> = sqlx::query_as(
             "SELECT t.at, s.median_price, s.median_price, s.median_price, s.min_price,
-                    s.quantity, x.sold
+                    s.quantity, NULL
              FROM auction_snapshot_times t
              JOIN auction_snapshots s
                ON s.region = t.region AND s.house = t.house AND s.at = t.at AND s.item = ?1
-             LEFT JOIN auction_sales x
-               ON x.region = t.region AND x.house = t.house AND x.at = t.at AND x.item = ?1
              WHERE t.region = ?2 AND t.house = ?3 AND t.at >= ?4
              ORDER BY t.at",
         )
@@ -3093,6 +3091,24 @@ pub async fn item_history(
         .fetch_all(db)
         .await?;
         rows.into_iter().for_each(&mut push);
+        // On their own: once an item sells out, its last sales come with a snapshot it isn't in.
+        let sales: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT t.at, x.sold
+             FROM auction_snapshot_times t
+             JOIN auction_sales x
+               ON x.region = t.region AND x.house = t.house AND x.at = t.at AND x.item = ?1
+             WHERE t.region = ?2 AND t.house = ?3 AND t.at >= ?4
+             ORDER BY t.at",
+        )
+        .bind(item)
+        .bind(region.as_str())
+        .bind(house)
+        .bind(from)
+        .fetch_all(db)
+        .await?;
+        history
+            .sales
+            .extend(sales.into_iter().map(|(at, sold)| (at, uint(sold))));
     }
     Ok(history)
 }

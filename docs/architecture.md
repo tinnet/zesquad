@@ -363,7 +363,9 @@ their notes beside them.
   median, so it doesn't stand in.
 - Under the candles, two panes, each on its own scale from zero: units on sale at each
   candle's last reading (a condensed day's average), as a line, and estimated units sold per
-  candle (see Sales) as bars; a candle with nothing compared reads 0.
+  candle (see Sales) as bars; a candle with nothing compared reads 0. The sale that sold an
+  item out comes with the first snapshot without it, so it counts in that day's and week's
+  candle; the hourly chart, with no price in that hour, has no candle to show it on.
 - The chart is SVG drawn on the server like the sparklines, the candles evenly spaced (gaps in
   collecting are left out, like a trading chart), the price levels round numbers just outside
   the range, a dashed line at the last close. Each candle's figures are its `<title>`, so
