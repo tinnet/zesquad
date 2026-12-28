@@ -391,15 +391,15 @@ pub async fn store_compared_snapshot(
 
 /// When a house's latest snapshot with any items was taken.
 pub async fn latest_snapshot_at(region: Region, id: u32) -> Option<i64> {
-    let mut house = house(region, id).await;
-    house.load(AuctionHouse::latest_snapshot).await.unwrap();
+    let house = house(region, id).await;
+    let latest = house.latest(None).await.unwrap()?;
 
-    house.latest_at()
+    Some(latest.taken_at.as_second())
 }
 
 pub async fn latest_snapshot(region: Region, id: u32) -> Option<(i64, Vec<ItemPrices>)> {
     let house = house(region, id).await;
-    let latest = house.latest_snapshot().first().await.unwrap()?;
+    let latest = house.latest(None).await.unwrap()?;
 
     Some((latest.taken_at.as_second(), latest.prices().await.unwrap()))
 }

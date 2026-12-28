@@ -17,7 +17,7 @@ use zesquad_core::crafting;
 use zesquad_core::market;
 use zesquad_core::sales::Sales;
 
-use crate::models::{AuctionHouse, AuctionRanking, Item, Text};
+use crate::models::{AuctionHouse, AuctionRanking, AuctionSnapshot, Item, Text};
 
 /// The stored format and ranking rules. Bump it when either changes, so rankings stored by an
 /// older version are ranked again instead of read.
@@ -85,10 +85,16 @@ fn houses(region: Region) -> Vec<House> {
 }
 
 /// The region's followed houses with their rows and latest snapshots, in `houses`' order.
-async fn followed(region: Region) -> laravel::Result<Vec<(House, AuctionHouse)>> {
-    let mut followed =
-        AuctionHouse::followed(AuctionHouse::query().with(AuctionHouse::latest_snapshot)).await?;
-    followed.retain(|(house, _)| house.region == region);
+pub async fn followed(
+    region: Region,
+) -> laravel::Result<Vec<(House, AuctionHouse, Option<AuctionSnapshot>)>> {
+    let mut followed = Vec::new();
+    for (house, row) in AuctionHouse::followed(AuctionHouse::query()).await? {
+        if house.region == region {
+            let latest = row.latest(None).await?;
+            followed.push((house, row, latest));
+        }
+    }
 
     Ok(followed)
 }
@@ -100,7 +106,10 @@ async fn source(region: Region) -> laravel::Result<String> {
     let houses: Vec<_> = followed(region)
         .await?
         .iter()
-        .map(|(house, row)| (house.id, row.latest_at(), row.condensed_through))
+        .map(|(house, row, latest)| {
+            let latest_at = latest.as_ref().map(|latest| latest.taken_at.as_second());
+            (house.id, latest_at, row.condensed_through)
+        })
         .collect();
     let items = Item::changed_at().await?.map(Timestamp::as_second);
 
@@ -130,22 +139,26 @@ struct Data {
 /// rankings only change with their [`source`].
 async fn read(region: Region) -> laravel::Result<Data> {
     let rows = followed(region).await?;
-    let houses: Vec<House> = rows.iter().map(|&(house, _)| house).collect();
+    let houses: Vec<House> = rows.iter().map(|&(house, ..)| house).collect();
     let vendor = Item::vendor_prices().await?;
-    let latest_at = rows.iter().filter_map(|(_, row)| row.latest_at()).max();
+    let latest_at = rows
+        .iter()
+        .filter_map(|(.., latest)| latest.as_ref())
+        .map(|latest| latest.taken_at.as_second())
+        .max();
     // Moves are from the region's last finished day; a house that's behind (its fetches failing,
     // say) is left out rather than mixing in an older day.
     let last_day = rows
         .iter()
-        .filter_map(|(_, row)| row.condensed_through)
+        .filter_map(|(_, row, _)| row.condensed_through)
         .max();
     // Priced from the listings, as the cooldowns page prices them.
     let crafted = crafting::items(crafting::cooldowns().map(|(r, _)| r));
 
     let (mut latest, mut sold) = (Vec::new(), Vec::new());
     let (mut moves, mut margins) = (Vec::new(), Vec::new());
-    for (i, (_, row)) in rows.iter().enumerate() {
-        latest.push(match row.latest_snapshot.as_ref() {
+    for (i, (_, row, snapshot)) in rows.iter().enumerate() {
+        latest.push(match snapshot {
             Some(snapshot) => snapshot.prices().await?,
             None => Vec::new(),
         });

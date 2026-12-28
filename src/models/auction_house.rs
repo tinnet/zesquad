@@ -42,9 +42,6 @@ pub struct AuctionHouse {
     pub snapshots: HasMany<AuctionSnapshot>,
     #[has_one(latest_of_many = AuctionSnapshot::taken_at)]
     pub last_snapshot: HasOne<Option<AuctionSnapshot>>,
-    /// The last one with anything on sale: what prices are read from.
-    #[has_one(latest_of_many = AuctionSnapshot::taken_at, filter = AuctionSnapshot::items_count.gt(0))]
-    pub latest_snapshot: HasOne<Option<AuctionSnapshot>>,
     #[has_many]
     pub days: HasMany<AuctionDay>,
     #[has_one]
@@ -103,11 +100,16 @@ impl AuctionHouse {
         paired(query.get().await?).ok_or_else(|| Error::msg("a followed auction house has no row"))
     }
 
-    /// When its latest snapshot with anything on sale was taken; needs `latest_snapshot` loaded.
-    pub fn latest_at(&self) -> Option<i64> {
-        self.latest_snapshot
-            .as_ref()
-            .map(|snapshot| snapshot.taken_at.as_second())
+    /// The last snapshot with anything on sale, what prices are read from; with `since`, unless
+    /// it was taken before. Not a relationship, which would read all the house's snapshots where
+    /// this takes the last from the index.
+    pub async fn latest(&self, since: Option<i64>) -> laravel::Result<Option<AuctionSnapshot>> {
+        self.snapshots()
+            .filter(AuctionSnapshot::items_count.gt(0))
+            .filter(since.map(AuctionSnapshot::since).transpose()?)
+            .latest(AuctionSnapshot::taken_at)
+            .first()
+            .await
     }
 
     /// Stores the snapshot taken at `at`, and with `turnover` its listings and sales, unless it
@@ -360,16 +362,7 @@ impl AuctionHouse {
         items: &[u32],
         since: Option<i64>,
     ) -> laravel::Result<Option<(i64, Vec<ItemPrices>)>> {
-        let recent = since.map(AuctionSnapshot::since).transpose()?;
-        // Straight from the index: `latest_snapshot()` reads all the house's snapshots.
-        let latest = self
-            .snapshots()
-            .filter(AuctionSnapshot::items_count.gt(0))
-            .filter(recent)
-            .latest(AuctionSnapshot::taken_at)
-            .first()
-            .await?;
-        let Some(latest) = latest else {
+        let Some(latest) = self.latest(since).await? else {
             return Ok(None);
         };
 

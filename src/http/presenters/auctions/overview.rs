@@ -235,11 +235,12 @@ async fn overview(
 ) -> laravel::Result<Overview> {
     let ranked = rankings::load(region, scope).await?;
     let known = Item::known(&ranked.items()).await?;
-    let latest = AuctionHouse::followed(AuctionHouse::query().with(AuctionHouse::latest_snapshot))
+    let latest = rankings::followed(region)
         .await?
-        .iter()
-        .filter(|(house, _)| house.region == region && scope.contains(*house))
-        .filter_map(|(_, row)| row.latest_at())
+        .into_iter()
+        .filter(|&(house, ..)| scope.contains(house))
+        .filter_map(|(.., latest)| latest)
+        .map(|latest| latest.taken_at.as_second())
         .max();
     let mut lists_for = remembered.filter(|h| h.region == region && scope.contains(*h));
     let picked = lists_for.is_some();
