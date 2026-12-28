@@ -521,8 +521,11 @@ them, `#tag-colours`; htmx follows that and swaps just that part in.
 ## Web
 
 Every action is a plain HTML form POST that redirects back (so it works without JavaScript).
+With script, clicking twice sends a plain form once (`static/send-once.js`).
 With htmx, the same forms post with `HX-Request` and get the re-rendered roster section back,
 which replaces the old one; validation errors come back the same way, with what was typed kept.
+A change that fails (no connection, a squad deleted meanwhile, a server error) says so in an
+alert (`static/slow-down.js`), as htmx doesn't swap error responses; a failed poll stays quiet.
 While any character is still pending, the roster polls itself every 3 seconds, skipping a tick
 while someone is typing into it or has a character's Details open, since the swap would undo
 either.
