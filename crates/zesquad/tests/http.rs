@@ -841,6 +841,21 @@ async fn app_tweaked(
     login: bool,
     tweak: impl FnOnce(&mut Settings),
 ) -> App {
+    let never = std::future::pending();
+    app_until(never, with_armory, password, auctions, login, tweak)
+        .await
+        .0
+}
+
+/// `app_tweaked`, stopping when `shutdown` completes; also gives back the running server.
+async fn app_until(
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    with_armory: bool,
+    password: Option<&str>,
+    auctions: bool,
+    login: bool,
+    tweak: impl FnOnce(&mut Settings),
+) -> (App, tokio::task::JoinHandle<anyhow::Result<()>>) {
     let dir = tempfile::tempdir().unwrap();
     let (fake_url, fake) = start_fake().await;
     let armory = with_armory.then(|| {
@@ -878,10 +893,8 @@ async fn app_tweaked(
         card_icons: false,
     };
     tweak(&mut settings);
-    let running = zesquad::start(settings, std::future::pending())
-        .await
-        .unwrap();
-    App {
+    let running = zesquad::start(settings, shutdown).await.unwrap();
+    let app = App {
         base: format!("http://{}", running.addr),
         http: reqwest::Client::builder()
             .redirect(Policy::none())
@@ -890,7 +903,8 @@ async fn app_tweaked(
         fake,
         fake_url,
         dir,
-    }
+    };
+    (app, running.server)
 }
 
 impl App {
@@ -996,6 +1010,76 @@ async fn health_version_and_static_files() {
     assert_eq!(r.status(), StatusCode::OK);
     assert_eq!(r.headers()[header::CONTENT_TYPE], "text/css");
     assert_eq!(app.get("/static/x/nope.js").await.0, StatusCode::NOT_FOUND);
+}
+
+/// How many squads a copy of the database file alone holds.
+async fn squads_in_a_copy(app: &App) -> i64 {
+    let copy = app.dir.path().join("copy.db");
+    std::fs::copy(app.dir.path().join("zesquad.db"), &copy).unwrap();
+    let db = zesquad::db::open(&copy, Region::Eu).await.unwrap();
+    sqlx::query_scalar("SELECT COUNT(*) FROM squads")
+        .fetch_one(&db)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn a_stopped_servers_database_file_holds_everything() {
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let stopped = stop.clone().notified_owned();
+    let (app, server) = app_until(stopped, true, None, false, false, |_| {}).await;
+    // Battle.net is taking its time: the sync is in the middle of a character.
+    let _held = app.fake.gate.write().await;
+    let squad = app.squad("Raiders").await;
+    app.add(&squad, "Aldric-Thornwood", "").await;
+    stop.notify_one();
+    server.await.unwrap().unwrap();
+    assert_eq!(squads_in_a_copy(&app).await, 1);
+}
+
+#[tokio::test]
+async fn a_stopped_servers_file_holds_everything_even_with_a_connection_left_open() {
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let stopped = stop.clone().notified_owned();
+    let (app, server) = app_until(stopped, false, None, false, false, |_| {}).await;
+    app.squad("Raiders").await;
+    // Has read the database and keeps it open, so the server's last connection isn't the last.
+    let path = app.dir.path().join("zesquad.db");
+    let other = zesquad::db::open(&path, Region::Eu).await.unwrap();
+    stop.notify_one();
+    server.await.unwrap().unwrap();
+    assert_eq!(squads_in_a_copy(&app).await, 1);
+    other.close().await;
+}
+
+#[tokio::test]
+async fn a_request_that_never_ends_does_not_hold_up_a_stop() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let stop = Arc::new(tokio::sync::Notify::new());
+    let stopped = stop.clone().notified_owned();
+    let (app, server) = app_until(stopped, false, None, false, false, |_| {}).await;
+    app.squad("Raiders").await;
+    // Announces a form and never sends it; the 100 says the server is waiting for it.
+    let mut slow = tokio::net::TcpStream::connect(app.base.trim_start_matches("http://"))
+        .await
+        .unwrap();
+    slow.write_all(
+        b"POST /squads HTTP/1.1\r\nHost: zesquad.test\r\nExpect: 100-continue\r\n\
+          Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 10\r\n\r\n",
+    )
+    .await
+    .unwrap();
+    let mut answer = [0; 12];
+    slow.read_exact(&mut answer).await.unwrap();
+    assert_eq!(&answer, b"HTTP/1.1 100");
+    stop.notify_one();
+    // Docker would kill it after ten seconds.
+    tokio::time::timeout(Duration::from_secs(8), server)
+        .await
+        .expect("still not stopped")
+        .unwrap()
+        .unwrap();
+    assert_eq!(squads_in_a_copy(&app).await, 1);
 }
 
 #[tokio::test]

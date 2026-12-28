@@ -30,6 +30,7 @@ use anyhow::Context as _;
 use axum::body::Body;
 use axum::extract::MatchedPath;
 use axum::http::{Request, Response, StatusCode};
+use sqlx::SqlitePool;
 use tokio::sync::Notify;
 use tower_http::compression::CompressionLayer;
 use tower_http::timeout::TimeoutLayer;
@@ -37,6 +38,14 @@ use tower_http::trace::TraceLayer;
 
 /// Responses slower than this are logged as warnings.
 const SLOW_RESPONSE: Duration = Duration::from_millis(250);
+
+// Docker kills a container ten seconds after asking it to stop. All of a stop fits well within
+// that: these two, then a second each for the last traces (`telemetry`) and for work left on
+// other threads (`main`).
+/// How long open requests get to finish once the server is told to stop.
+const LAST_REQUESTS: Duration = Duration::from_secs(4);
+/// How long closing the database may take after that.
+const CLOSE_DATABASE: Duration = Duration::from_secs(2);
 
 /// Each request's span, which slow statements and other events inside it are logged in. It
 /// names the route, not the URI: paths hold squad ids and invite tokens, which don't belong in
@@ -103,8 +112,8 @@ pub struct Running {
 }
 
 /// Opens the database, binds the listener and spawns the server, the Armory sync and, when
-/// asked for, the auction sync. The server stops (finishing open requests) when `shutdown`
-/// completes; the syncs stop with it.
+/// asked for, the auction sync. When `shutdown` completes the server stops: open requests get
+/// [`LAST_REQUESTS`] to finish, the syncs are aborted, and the database is closed.
 ///
 /// # Errors
 ///
@@ -175,7 +184,7 @@ pub async fn start(
     };
     let state = web::AppState {
         login,
-        db,
+        db: db.clone(),
         wake,
         default_region: settings.default_region,
         armory_enabled,
@@ -199,19 +208,58 @@ pub async fn start(
         .await
         .with_context(|| format!("listening on {}", settings.listen))?;
     let addr = listener.local_addr()?;
-    let server = tokio::spawn(async move {
-        let served = axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<SocketAddr>(),
-        )
-        .with_graceful_shutdown(shutdown)
-        .await;
-        for sync in syncs {
-            sync.abort();
-        }
-        served.context("serving HTTP")
-    });
+    let server = tokio::spawn(serve(listener, app, shutdown, db, syncs));
     Ok(Running { addr, server })
+}
+
+/// Serves until `shutdown` completes, then stops within [`LAST_REQUESTS`] and
+/// [`CLOSE_DATABASE`].
+async fn serve(
+    listener: tokio::net::TcpListener,
+    app: axum::Router,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+    db: SqlitePool,
+    syncs: Vec<tokio::task::JoinHandle<()>>,
+) -> anyhow::Result<()> {
+    let stopping = Arc::new(Notify::new());
+    let told = stopping.clone();
+    let serve = axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        shutdown.await;
+        told.notify_one();
+    });
+    let out_of_time = async {
+        stopping.notified().await;
+        tokio::time::sleep(LAST_REQUESTS).await;
+    };
+    let served = tokio::select! {
+        served = serve => served,
+        () = out_of_time => {
+            tracing::warn!("stopping with requests still open");
+            Ok(())
+        }
+    };
+    let closed = tokio::time::timeout(CLOSE_DATABASE, close(&db, syncs)).await;
+    if let Err(e) = closed.map_err(Into::into).flatten() {
+        tracing::warn!(
+            "closing the database failed, its last changes stay in the -wal file: {e:#}"
+        );
+    }
+    served.context("serving HTTP")
+}
+
+/// Stops the syncs and closes the database (see [`db::close`]).
+async fn close(db: &SqlitePool, syncs: Vec<tokio::task::JoinHandle<()>>) -> anyhow::Result<()> {
+    for sync in &syncs {
+        sync.abort();
+    }
+    for sync in syncs {
+        let _ = sync.await;
+    }
+    db::close(db).await
 }
 
 /// Resolves on SIGINT or SIGTERM.
