@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use askama::Template;
 use askama_web::WebTemplate;
-use axum::extract::{Form, FromRequestParts, Path, Query, RawPathParams, State};
+use axum::extract::{Form, FromRequestParts, Path, Query, RawPathParams, Request, State};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::Next;
 use axum::response::{AppendHeaders, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -149,7 +150,26 @@ pub fn router(state: AppState) -> Router {
             state.clone(),
             crate::limits::limit,
         ))
+        // Outside the limits, so what another site sends doesn't use up its visitor's changes.
+        .layer(axum::middleware::from_fn(own_forms_only))
         .with_state(state)
+}
+
+/// Middleware: refuses changes another website's page asked for. `SameSite=Lax` cookies already
+/// stay out of such a form, but not of one from a neighbouring subdomain, and logging out,
+/// forgetting a squad or picking a theme need no cookie for their answer to set one. Browsers
+/// say where a request comes from in `Sec-Fetch-Site` (`none` is the person themselves); what
+/// doesn't, like curl, an old browser or plain HTTP, passes.
+async fn own_forms_only(request: Request, next: Next) -> Response {
+    let ours = request
+        .headers()
+        .get("sec-fetch-site")
+        .is_none_or(|site| site == "same-origin" || site == "none");
+    if ours || request.method().is_safe() {
+        next.run(request).await
+    } else {
+        AppError::OtherSite.into_response()
+    }
 }
 
 /// A squad from the `{squad}` part of the path, and what the person asking may do with it.
@@ -424,6 +444,8 @@ pub enum AppError {
     Forbidden {
         htmx: bool,
     },
+    /// A form on another website, sent here.
+    OtherSite,
     /// Over a rate limit; try again in this many seconds.
     TooManyRequests {
         retry_after: u64,
@@ -457,6 +479,11 @@ impl IntoResponse for AppError {
                 StatusCode::FORBIDDEN,
                 "Only members can change this squad",
                 "Ask a member of the squad for its invite link, then log in and join.",
+            ),
+            Self::OtherSite => (
+                StatusCode::FORBIDDEN,
+                "Nothing changed",
+                "A page on another website tried to change something here, so zesquad ignored it.",
             ),
             Self::TooManyRequests { retry_after } => {
                 let page = ErrorPage {
