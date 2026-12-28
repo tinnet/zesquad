@@ -3900,9 +3900,12 @@ const HOURS_SIZE: time_of_day::Size = time_of_day::Size {
 const HEAT_ROW_H: f64 = 20.0;
 const HEAT_LABELS_W: f64 = 76.0;
 
-/// How far back an item page reads prices for its tiles: the longest change (7 days), and
-/// two hours more so the snapshot before it is there whatever the minute.
-const TILE_REACH: i64 = 7 * auctions::DAY + 2 * 3_600;
+/// How much longer ago than a change says its first price may be: enough for the snapshot
+/// before, or a few missed ones. Older than that and there's no change to show.
+const CHANGE_SLACK: i64 = 6 * 3_600;
+/// How far before the last snapshot an item page reads prices for its tiles: the longest
+/// change (7 days).
+const TILE_REACH: i64 = 7 * auctions::DAY + CHANGE_SLACK;
 
 /// The cookie the page's script keeps the browser's time zone in (`static/time-zone.js`).
 const TZ_COOKIE: &str = "zesquad_tz";
@@ -4004,7 +4007,7 @@ async fn item_page(
     let clock = Clock::new(query.tz.as_deref(), &headers, house.region);
     let card_at = taken.unwrap_or(0);
     // When the snapshot the figures are from was taken, on the page's clock.
-    let taken = taken.map(|at| vec![format!("{},", clock.zone.time(at)), ago(now - at)]);
+    let taken_note = taken.map(|at| vec![format!("{},", clock.zone.time(at)), ago(now - at)]);
     let picked = clock.picked.as_ref();
     let search = query.q.as_deref().and_then(items::search);
     let head = ItemHead {
@@ -4021,7 +4024,7 @@ async fn item_page(
         return Ok(ItemSearchPage { nav, head, found }.into_response());
     }
 
-    let (history, candles) = item_history(&state.db, house, id, res, now).await?;
+    let (history, candles) = item_history(&state.db, house, id, res, (taken, now)).await?;
     let sold = db::sales_since(
         &state.db,
         house.region,
@@ -4044,7 +4047,7 @@ async fn item_page(
     // shown muted or not at all.
     let thin = market::thin(current.map(|p| p.auctions), sold_a_day(&sold, id));
     let hours = hours.filter(|_| !thin);
-    let tiles = item_stats(current, taken, &history.readings, &sold, (id, thin));
+    let tiles = item_stats(current, taken_note, &history.readings, &sold, (id, thin));
     let price = current.map(|p| p.median_price);
     let preview = item_preview(&nav, (&head.name, id), (house, card_at, price), &tiles);
     Ok(ItemPage {
@@ -4089,20 +4092,20 @@ async fn item_search(
     .await
 }
 
-/// Item `id`'s readings in `house`, from a week before its last for the tiles, and its
-/// candles at `res` over the chart's span.
+/// Item `id`'s readings in `house`, from a week before the snapshot at `taken` (its last, if
+/// it's on sale) for the tiles, and its candles at `res` over the chart's span.
 async fn item_history(
     db: &SqlitePool,
     house: auctions::House,
     id: u32,
     res: candles::Resolution,
-    now: i64,
+    (taken, now): (Option<i64>, i64),
 ) -> Result<(db::ItemHistory, Vec<candles::Candle>)> {
     let since = res.start(now - res.span());
-    // The 7 days tile needs a price from a week before the last snapshot, a little before
-    // the hourly chart's first candle: read from then, but chart from `since`.
-    let history =
-        db::item_history(db, house.region, house.id, id, since.min(now - TILE_REACH)).await?;
+    // The 7 days tile needs a price from a week before the last snapshot, which is before the
+    // hourly chart's first candle: read from then, but chart from `since`.
+    let from = taken.map_or(since, |at| since.min(at - TILE_REACH));
+    let history = db::item_history(db, house.region, house.id, id, from).await?;
     let charted = |at: i64| at >= since;
     let readings: Vec<_> = history
         .readings
@@ -4374,6 +4377,22 @@ fn sold_a_day(sold: &sales::Sales, item: u32) -> Option<f64> {
     sales::per_day(units, sold.seconds)
 }
 
+/// The price a change over `ago` seconds up to `last` starts from: the newest of `prices`
+/// (time and price, oldest first) at least that long before. `None` when that's over
+/// [`CHANGE_SLACK`] older still, as when the item wasn't on sale in between.
+fn price_before(
+    prices: impl DoubleEndedIterator<Item = (i64, u64)>,
+    last: i64,
+    ago: i64,
+) -> Option<u64> {
+    let then = last - ago;
+    prices
+        .rev()
+        .find(|&(at, _)| at <= then)
+        .filter(|&(at, _)| at >= then - CHANGE_SLACK)
+        .map(|(_, price)| price)
+}
+
 /// The figures above the chart: the item in the house now, how it moved, how it sells. In a
 /// `thin` market the moves are muted and say so.
 fn item_stats(
@@ -4395,15 +4414,17 @@ fn item_stats(
         about: "",
         note: Vec::new(),
     };
-    let last = readings.last();
+    // Not on sale now, it has no price to have changed.
+    let last = readings.last().filter(|_| now.is_some());
     let change = |label: &'static str, ago: i64| {
-        let before = last.and_then(|l| readings.iter().rev().find(|r| r.at <= l.at - ago));
+        let prices = || readings.iter().map(|r| (r.at, r.median));
+        let before = last.and_then(|l| price_before(prices(), l.at, ago));
         match (before, last) {
-            (Some(b), Some(l)) => Stat {
+            (Some(before), Some(l)) => Stat {
                 label,
                 money: None,
-                text: market::change(b.median, l.median),
-                class: match l.median.cmp(&b.median) {
+                text: market::change(before, l.median),
+                class: match l.median.cmp(&before) {
                     _ if thin => "thin",
                     std::cmp::Ordering::Greater => "up",
                     std::cmp::Ordering::Less => "down",
@@ -4416,7 +4437,7 @@ fn item_stats(
                     Vec::new()
                 },
             },
-            // Prices are only kept while it's on sale: none that long before the last.
+            // Prices are only kept while it's on sale: none from about that long before the last.
             _ => Stat {
                 label,
                 money: None,
@@ -5767,11 +5788,10 @@ fn item_card_of(
     icon: bool,
 ) -> card::ItemCard {
     let points: Vec<(i64, u64)> = series.iter().map(|p| (p.at, p.median)).collect();
-    let change = points.last().and_then(|&(last_at, last)| {
-        let &(_, before) = points
-            .iter()
-            .rev()
-            .find(|&&(at, _)| at <= last_at - auctions::DAY)?;
+    // Not on sale now, it has no price to have changed.
+    let last = points.last().filter(|_| latest.is_some());
+    let change = last.and_then(|&(last_at, last)| {
+        let before = price_before(points.iter().copied(), last_at, auctions::DAY)?;
         Some((market::change(before, last), last >= before))
     });
     let mut facts = Vec::new();
@@ -6563,6 +6583,40 @@ mod tests {
         let unique: std::collections::HashSet<&&str> = said.iter().collect();
         assert_eq!(said.len(), unique.len(), "no day twice: {said:?}");
         assert!(said.len() < shown.len() / 2 + 2, "{said:?}");
+    }
+
+    #[test]
+    fn an_items_card_shows_a_change_only_from_about_a_day_before() {
+        let last = 100 * auctions::DAY;
+        let house = auctions::followed().next().unwrap();
+        let change = |before: i64, on_sale: bool| {
+            let series = [(before, 100), (last, 500)].map(|(at, median)| db::PricePoint {
+                item: 1,
+                at,
+                median,
+            });
+            let latest = on_sale.then_some((
+                last,
+                auctions::ItemPrices {
+                    item: 1,
+                    min_price: 500,
+                    median_price: 500,
+                    quantity: 5,
+                    auctions: 5,
+                },
+            ));
+            let sold = sales::Sales::default();
+            item_card_of(1, house, None, latest, (&series, &sold), false).change
+        };
+        let day_before = last - auctions::DAY;
+        let up = Some(("+400%".to_owned(), true));
+        assert_eq!(change(day_before, true), up);
+        // A few snapshots missed.
+        assert_eq!(change(day_before - CHANGE_SLACK, true), up);
+        assert_eq!(change(day_before - CHANGE_SLACK - 1, true), None);
+        assert_eq!(change(day_before + 1, true), None);
+        // Sold out since.
+        assert_eq!(change(day_before, false), None);
     }
 
     #[test]
