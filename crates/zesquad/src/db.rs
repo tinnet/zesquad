@@ -65,6 +65,24 @@ pub async fn open(path: &Path, default_region: Region) -> anyhow::Result<SqliteP
     Ok(pool)
 }
 
+/// Checks that the database can still be read, from the file and not from what SQLite remembers
+/// of it.
+///
+/// # Errors
+///
+/// When it can't be read.
+pub async fn check(db: &SqlitePool) -> anyhow::Result<()> {
+    let mut connection = db.acquire().await?;
+    // Forgets the connection's cached pages, or an unreadable file would go unnoticed.
+    sqlx::query("PRAGMA shrink_memory")
+        .execute(&mut *connection)
+        .await?;
+    sqlx::query("SELECT name FROM settings LIMIT 1")
+        .execute(&mut *connection)
+        .await?;
+    Ok(())
+}
+
 /// Closes the database and moves what's still in the `-wal` file into the database file, which
 /// then holds everything on its own.
 ///

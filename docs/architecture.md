@@ -61,6 +61,13 @@ that a stopped server's file holds everything on its own. When it can't be close
 the process is killed, the changes stay in the `-wal` file and the next start reads them from
 there. Sending the last traces and work left on other threads get a second each.
 
+## Noticing trouble
+
+`/healthz` reads a row from the database file, dropping what SQLite has cached first (a plain
+query is answered from memory even when the file is unreadable). It says nothing about the
+background tasks. One that panics is logged as an error and started again a minute later
+(`keep_running`), while the site stays up; if it panics every time, so does the error.
+
 ## Armory sync
 
 One task loops: fetch every due character, then sleep until woken (a character added or a
