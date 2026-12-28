@@ -2767,10 +2767,10 @@ async fn only_working_discord_webhooks_are_kept() {
 }
 
 #[tokio::test]
-async fn polling_waits_while_someone_is_typing() {
+async fn polling_leaves_the_box_for_adding_alone() {
     let app = app(true).await;
     let squad = app.squad("Raiders").await;
-    let _held = app.fake.gate.write().await;
+    let held = app.fake.gate.write().await;
     let (_, roster) = app
         .htmx(
             &format!("{squad}/characters"),
@@ -2778,23 +2778,32 @@ async fn polling_waits_while_someone_is_typing() {
         )
         .await;
     assert!(roster.contains("Looking up on the Armory"), "{roster}");
-    // The poll's filter skips a tick while an input is focused, a text input is not empty, or
-    // a character's Details is open (the swap would close it). Every text input needs a
-    // placeholder for `:placeholder-shown` to tell.
-    assert!(
-        roster.contains(
-            "hx-trigger=\"every 3s [!this.querySelector('input:not([type=hidden]):focus, \
-             input:not([type=hidden]):not(:placeholder-shown):not(details *), details.more[open]')]\""
-        ),
-        "{roster}"
-    );
-    for input in roster.split("<input").skip(1) {
-        let input = input.split('>').next().unwrap();
-        assert!(
-            input.contains("type=\"hidden\"") || input.contains("placeholder=\""),
-            "text input without a placeholder: <input{input}>"
-        );
+    // Only the list asks for itself and is swapped, so the poll can't take what someone is
+    // typing above it. What's in the list doesn't inherit the poll's `hx-select`: the forms'
+    // answers replace the whole roster.
+    let (above, list) = roster.split_once("<div id=\"roster-list\"").unwrap();
+    assert!(above.contains("placeholder=\"Name-Surname\""), "{above}");
+    assert!(!above.contains("hx-get="), "{above}");
+    let (attributes, rows) = list.split_once('>').unwrap();
+    for attribute in [
+        &*format!("hx-get=\"{squad}/roster\""),
+        "hx-select=\"#roster-list\"",
+        "hx-trigger=\"every 3s\"",
+        "hx-disinherit=\"hx-select\"",
+    ] {
+        assert!(attributes.contains(attribute), "{attribute}: {attributes}");
     }
+    assert!(rows.contains("hx-target=\"#roster\""), "{rows}");
+    // The script that keeps polls and forms out of each other's way is on the page.
+    let (_, page) = app.get(&squad).await;
+    assert!(page.contains("/roster.js\""), "{page}");
+    let (_, polled) = app.get(&format!("{squad}/roster")).await;
+    assert!(polled.contains("<div id=\"roster-list\""), "{polled}");
+
+    // Nothing pending, nothing to ask for.
+    drop(held);
+    let page = app.wait_for(&squad, "Level 26").await;
+    assert!(page.contains("<div id=\"roster-list\">"), "{page}");
 }
 
 #[tokio::test]

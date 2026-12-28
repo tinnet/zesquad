@@ -526,9 +526,12 @@ With htmx, the same forms post with `HX-Request` and get the re-rendered roster 
 which replaces the old one; validation errors come back the same way, with what was typed kept.
 A change that fails (no connection, a squad deleted meanwhile, a server error) says so in an
 alert (`static/slow-down.js`), as htmx doesn't swap error responses; a failed poll stays quiet.
-While any character is still pending, the roster polls itself every 3 seconds, skipping a tick
-while someone is typing into it or has a character's Details open, since the swap would undo
-either.
+While any character shown is still pending, the list of characters (`#roster-list`: the filters,
+the summary and the rows, not the box for adding) polls itself every 3 seconds. `static/roster.js`
+decides what may replace what: a poll waits, and one already asked for is dropped, while a form is
+under way or a character's Details is open; a form's answer always comes in, and a second form is
+sent once the first is answered. Armory filters opened by hand, a name being typed and the
+keyboard's place in the list survive a poll.
 
 Static files are served under `/static/<version>/` with a one-year cache in release builds, so a
 new version is never stuck behind old CSS.
