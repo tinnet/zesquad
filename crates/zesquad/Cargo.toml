@@ -21,7 +21,7 @@ httpdate = "1.0.3"
 log = "0.4.35"
 mime_guess = "2.0.5"
 # musl's malloc is slow under concurrent load.
-mimalloc = "0.1.52"
+mimalloc = "3.7.3"
 # Traces to an OpenTelemetry collector such as Honeycomb, when OTEL_EXPORTER_OTLP_ENDPOINT is
 # set (see crate::telemetry). OTLP over HTTP with the blocking reqwest client: the batch exporter
 # runs on its own thread, outside tokio, and reqwest's rustls keeps the musl build static.
